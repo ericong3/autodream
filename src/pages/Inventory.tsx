@@ -66,32 +66,33 @@ import { companyBankPaymentsEnabled } from '../lib/companyBankPayments';
 import { REGISTRATION_KEYS as INVESTOR_REGISTRATION_KEYS } from '../lib/companyPurchases';
 import { consignmentBasisPoints } from '../../shared/consignmentRules.mjs';
 import { SkeletonCard, SkeletonRow } from '../components/Skeleton';
+import '../components/carSummary.css';
+import './inventory.css';
 import { GlassSheet, GSection, GField, GGrid, Seg, Choices, SwitchRow, Chips, COMING_SOON_TYPES, Plate, Slip, SlipRule, SlipCaption, SlipBill, SlipTotal, Checklist, gInput, rm } from '../components/carForm/Glass';
 
 
-// Loan/deal pipeline badge — based purely on case/loan progress, not car location
-interface DealBadge { cls: string; label: string }
+// Loan/deal status on the card — based purely on case/loan progress, not car location.
+// Grey = nothing happening yet, blue = with a bank, gold = act now, green = sold.
+interface DealBadge { tone: 'grey' | 'gold' | 'green' | 'blue'; label: string }
 
 function getDealBadge(car: Car): DealBadge {
-  if (car.status === 'coming_soon') {
-    return { cls: 'bg-gray-500/80 text-white', label: 'Coming Soon' };
-  }
-  if (car.status === 'delivered') {
-    return { cls: 'bg-violet-500/90 text-white', label: 'Sold · Delivered' };
-  }
-  if (car.status === 'sold' || car.finalDeal?.approvalStatus === 'approved') {
-    return { cls: 'bg-violet-500/90 text-white', label: 'Sold · Pending Delivery' };
-  }
-
+  if (car.status === 'coming_soon') return { tone: 'grey', label: 'Coming soon' };
+  if (car.status === 'delivered') return { tone: 'green', label: 'Delivered' };
+  if (car.status === 'sold' || car.finalDeal?.approvalStatus === 'approved') return { tone: 'green', label: 'Sold' };
   const submissions = car.loanSubmissions ?? [];
-  const hasApproval = submissions.some((s) => s.status === 'approved');
-  const hasPending  = submissions.some((s) => s.status === 'submitted');
-
-  if (hasApproval) return { cls: 'bg-emerald-500/90 text-white', label: 'Approval Received' };
-  if (hasPending)  return { cls: 'bg-blue-500/90 text-white',    label: 'Loan in Process' };
-
-  return { cls: 'bg-teal-500/90 text-white', label: 'Available' };
+  if (submissions.some((s) => s.status === 'approved')) return { tone: 'gold', label: 'Loan approved' };
+  if (submissions.some((s) => s.status === 'submitted')) return { tone: 'blue', label: 'Loan in process' };
+  return { tone: 'grey', label: 'Available' };
 }
+
+// How a coming-soon car is arriving.
+const COMING_SOON_TAG: Record<string, { tone: string; label: string }> = {
+  trade_in: { tone: 'is-gold', label: 'Trade-in' },
+  direct_purchase: { tone: 'is-blue', label: 'Direct purchase' },
+  pending_shipment: { tone: 'is-amber', label: 'Pending shipment' },
+  in_shipment: { tone: 'is-green', label: 'In shipment' },
+};
+const comingSoonTag = (car: Car) => car.comingSoonType ? (COMING_SOON_TAG[car.comingSoonType] ?? COMING_SOON_TAG.in_shipment) : null;
 
 const CAR_MAKES = ['All', 'Perodua', 'Proton', 'Honda', 'Toyota', 'Nissan', 'Other'];
 
@@ -155,20 +156,13 @@ function SortableCarItem({ id, children }: { id: string; children: React.ReactNo
 function DragGhostCard({ car }: { car: Car }) {
   const photo = car.photos?.[0] || car.photo;
   return (
-    <div
-      className="bg-obsidian-900 rounded-xl overflow-hidden shadow-2xl border border-gold-500/50 pointer-events-none"
-      style={{ width: 220, transform: 'rotate(2deg) scale(1.05)' }}
-    >
-      <div className="relative h-28">
-        {photo
-          ? <img src={photo} alt="" className="w-full h-full object-cover" />
-          : <div className="w-full h-full bg-obsidian-800 flex items-center justify-center"><CarIcon size={28} className="text-gray-700" /></div>
-        }
-        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-        <div className="absolute bottom-0 left-0 right-0 p-2.5">
-          <p className="text-white text-xs font-semibold line-clamp-1">{car.year} {car.make} {car.model}</p>
-          <p className="text-gold-400 text-xs font-bold mt-0.5">{formatRM(car.sellingPrice)}</p>
-        </div>
+    <div className="inv-card pointer-events-none" style={{ width: 230, transform: 'rotate(2deg) scale(1.04)' }}>
+      <div className="inv-photo">
+        {photo ? <img src={photo} alt="" /> : <div className="inv-nophoto"><CarIcon size={28} /></div>}
+      </div>
+      <div className="inv-body">
+        <p className="inv-name">{car.year} {car.make} {car.model}</p>
+        <p className="inv-price mt-1">{formatRM(car.sellingPrice)}</p>
       </div>
     </div>
   );
@@ -750,160 +744,145 @@ export default function Inventory() {
     }
   };
 
+  const filtering = search.trim() !== '' || filterMake !== 'All' || filterTransmission !== 'All' || filterStatus !== '' || filterComingSoonType !== 'all';
+  const clearFilters = () => { setSearch(''); setFilterMake('All'); setFilterTransmission('All'); setFilterStatus(''); setFilterComingSoonType('all'); };
+  const stockCount = cars.filter(c => c.status !== 'delivered' && c.status !== 'coming_soon' && c.status !== 'deal_pending' && !c.outgoingConsignment).length;
+  const comingSoonCount = cars.filter(c => c.status === 'coming_soon').length;
+
   return (
-    <div>
+    <div className="inv-page">
 
-      {/* Sticky header: tabs + search/filter row */}
-      <div className="sticky -top-4 md:-top-6 z-10 bg-obsidian-950/95 backdrop-blur-sm -mx-4 px-4 md:-mx-6 md:px-6 pt-3 pb-3 border-b border-obsidian-400/20 space-y-3">
-        {/* Tabs */}
-        <div className="flex gap-1 bg-[#0F0E0C] border border-obsidian-400/60 rounded-lg p-1 w-full sm:w-fit">
-          <button
-            onClick={() => { setInventoryTab('stock'); setSearchParams({}); setFilterComingSoonType('all'); }}
-            className={`flex-1 sm:flex-none min-w-0 px-2 sm:px-4 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors flex items-center justify-center gap-1.5 ${inventoryTab === 'stock' ? 'bg-gold-500 text-white' : 'text-gray-400 hover:text-white'}`}
-          >
-            Stock
-            <span className={`shrink-0 text-[10px] sm:text-xs px-1.5 py-0.5 rounded-full font-semibold ${inventoryTab === 'stock' ? 'bg-white/20' : 'bg-obsidian-600/60'}`}>
-              {cars.filter(c => c.status !== 'delivered' && c.status !== 'coming_soon' && c.status !== 'deal_pending' && !c.outgoingConsignment).length}
-            </span>
-            {stockUnreadCount > 0 && <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />}
-          </button>
-          <button
-            onClick={() => { setInventoryTab('coming_soon'); setSearchParams({ tab: 'coming_soon' }); }}
-            className={`flex-1 sm:flex-none min-w-0 px-2 sm:px-4 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors flex items-center justify-center gap-1.5 ${inventoryTab === 'coming_soon' ? 'bg-purple-600 text-white' : 'text-gray-400 hover:text-white'}`}
-          >
-            <span className="hidden sm:inline">Coming Soon</span>
-            <span className="sm:hidden">Soon</span>
-            {cars.filter(c => c.status === 'coming_soon').length > 0 && (
-              <span className={`shrink-0 text-[10px] sm:text-xs px-1.5 py-0.5 rounded-full font-semibold ${inventoryTab === 'coming_soon' ? 'bg-white/20' : 'bg-purple-500/20 text-purple-400'}`}>
-                {cars.filter(c => c.status === 'coming_soon').length}
-              </span>
-            )}
-            {comingSoonUnreadCount > 0 && <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />}
-          </button>
-          <button
-            onClick={() => { setInventoryTab('pending_delivery'); setSearchParams({ tab: 'pending_delivery' }); setFilterComingSoonType('all'); }}
-            className={`flex-1 sm:flex-none min-w-0 px-2 sm:px-4 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors flex items-center justify-center gap-1.5 ${inventoryTab === 'pending_delivery' ? 'bg-green-600 text-white' : 'text-gray-400 hover:text-white'}`}
-          >
-            <span className="hidden sm:inline">Pending Delivery</span>
-            <span className="sm:hidden">Delivery</span>
-            {pendingDelivery.length > 0 && (
-              <span className={`shrink-0 text-[10px] sm:text-xs px-1.5 py-0.5 rounded-full font-semibold ${inventoryTab === 'pending_delivery' ? 'bg-white/20' : 'bg-green-500/20 text-green-400'}`}>
-                {pendingDelivery.length}
-              </span>
-            )}
-            {pendingUnreadCount > 0 && <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />}
-          </button>
-        </div>
-
-        {/* Search + filters row */}
-        <div className="flex flex-wrap gap-3">
-          {/* Search */}
-          <div className="relative flex-1 min-w-[200px]">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
-            <input
-              type="text"
-              placeholder="Search cars..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="input pl-9 pr-4 py-2.5"
-            />
+      {/* Sticky header: tabs, search and filters */}
+      <div className="inv-head sticky -top-4 md:-top-6 z-10 -mx-4 px-4 md:-mx-6 md:px-6 pt-3 pb-3 space-y-3">
+        <div className="flex items-center gap-2">
+          <div className="cs-tabs cs-tabs-fill flex-1 min-w-0 sm:flex-none" role="tablist" aria-label="Inventory">
+            {([
+              ['stock', 'Stock', 'Stock', stockCount, stockUnreadCount],
+              ['coming_soon', 'Coming soon', 'Soon', comingSoonCount, comingSoonUnreadCount],
+              ['pending_delivery', 'Pending delivery', 'Delivery', pendingDelivery.length, pendingUnreadCount],
+            ] as const).map(([key, long, short, n, unread]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={inventoryTab === key}
+                onClick={() => { setInventoryTab(key); setSearchParams(key === 'stock' ? {} : { tab: key }); if (key !== 'coming_soon') setFilterComingSoonType('all'); }}
+                className="cs-tab inv-tab min-w-0 px-2 sm:px-4"
+              >
+                <span className="hidden sm:inline">{long}</span>
+                <span className="sm:hidden">{short}</span>
+                {n > 0 && <span className="inv-count">{n}</span>}
+                {unread > 0 && <span className="inv-dot" aria-label="New updates" />}
+              </button>
+            ))}
           </div>
-
-          {/* Filters */}
-          <Select value={filterMake} onChange={setFilterMake} options={CAR_MAKES} placeholder="Brand" />
-          {inventoryTab === 'coming_soon' && (
-            <Select
-              value={filterComingSoonType}
-              onChange={setFilterComingSoonType}
-              options={['all', 'trade_in', 'direct_purchase', 'pending_shipment', 'in_shipment']}
-              labels={['All Types', 'Trade In', 'Direct Purchase', 'Pending Shipment', 'In Shipment']}
-              placeholder="Type"
-            />
-          )}
-          {inventoryTab === 'stock' && (
-            <Select
-              value={filterTransmission}
-              onChange={setFilterTransmission}
-              options={['All', 'auto', 'manual']}
-              placeholder="Transmission"
-            />
-          )}
-          {inventoryTab === 'stock' && (
-            <Select
-              value={filterStatus}
-              onChange={setFilterStatus}
-              options={['', 'available', 'coming_soon', 'in_workshop', 'ready', 'photo_complete', 'submitted', 'deal_pending', 'reserved', 'sold', 'delivered']}
-              labels={['All Status', 'Available', 'Coming Soon', 'In Workshop', 'Ready', 'Photo Done', 'Submitted', 'Deal Pending', 'Reserved', 'Sold', 'Delivered']}
-              placeholder="Status"
-            />
-          )}
-          <Select
-            value={sortBy}
-            onChange={setSortBy}
-            options={['dateAdded-desc', 'dateAdded-asc', 'price-asc', 'price-desc', 'brand-asc']}
-            labels={['Newest First', 'Oldest First', 'Price: Low-High', 'Price: High-Low', 'Brand: A–Z']}
-            placeholder="Sort"
-          />
-
-          {/* View toggle */}
-          <div className="flex border border-obsidian-400/60 rounded-lg p-1 gap-1" style={{background:'#0E0D0B'}}>
-            <button
-              onClick={() => setViewPreference(currentUser!.id, 'inventory', 'grid')}
-              className={`p-1.5 rounded-md transition-colors ${view === 'grid' ? 'bg-gold-500 text-white' : 'text-gray-400 hover:text-white'}`}
-              title="Grid view"
-            >
-              <LayoutGrid size={16} />
-            </button>
-            <button
-              onClick={() => setViewPreference(currentUser!.id, 'inventory', 'list')}
-              className={`p-1.5 rounded-md transition-colors ${view === 'list' ? 'bg-gold-500 text-white' : 'text-gray-400 hover:text-white'}`}
-              title="List view"
-            >
-              <List size={16} />
-            </button>
-          </div>
-
           {canAddCar && (
             <button
+              type="button"
               onClick={() => { setForm(emptyForm); setErrors({}); setSubmitError(''); setShowModal(true); }}
-              className="flex items-center gap-2 btn-gold px-4 py-2.5 rounded-lg text-sm"
+              className="cs-btn-gold ml-auto shrink-0 !px-3 sm:!px-[18px]"
+              aria-label="Add car"
             >
-              <Plus size={16} />
-              Add Car
+              <Plus size={17} />
+              <span className="hidden sm:inline">Add car</span>
             </button>
           )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          <div className="relative flex-1 min-w-0 sm:min-w-[200px]">
+            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8D929C] pointer-events-none" />
+            <input
+              type="text"
+              placeholder="Search cars"
+              aria-label="Search cars"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="inv-search"
+            />
+          </div>
+          <div className="inv-scroll flex gap-2 -mx-4 px-4 sm:mx-0 sm:px-0">
+            <Select value={filterMake} onChange={setFilterMake} options={CAR_MAKES} placeholder="Brand" />
+            {inventoryTab === 'coming_soon' && (
+              <Select
+                value={filterComingSoonType}
+                onChange={setFilterComingSoonType}
+                options={['all', 'trade_in', 'direct_purchase', 'pending_shipment', 'in_shipment']}
+                labels={['All types', 'Trade-in', 'Direct purchase', 'Pending shipment', 'In shipment']}
+                placeholder="Type"
+              />
+            )}
+            {inventoryTab === 'stock' && (
+              <Select
+                value={filterTransmission}
+                onChange={setFilterTransmission}
+                options={['All', 'auto', 'manual']}
+                labels={['Gearbox', 'Auto', 'Manual']}
+                placeholder="Gearbox"
+              />
+            )}
+            {inventoryTab === 'stock' && (
+              <Select
+                value={filterStatus}
+                onChange={setFilterStatus}
+                options={['', 'available', 'coming_soon', 'in_workshop', 'ready', 'photo_complete', 'submitted', 'deal_pending', 'reserved', 'sold', 'delivered']}
+                labels={['All status', 'Available', 'Coming soon', 'In workshop', 'Ready', 'Photo done', 'Submitted', 'Deal pending', 'Reserved', 'Sold', 'Delivered']}
+                placeholder="Status"
+              />
+            )}
+            <Select
+              value={sortBy}
+              onChange={setSortBy}
+              options={['dateAdded-desc', 'dateAdded-asc', 'price-asc', 'price-desc', 'brand-asc']}
+              labels={['Newest', 'Oldest', 'Price: low to high', 'Price: high to low', 'Brand A–Z']}
+              placeholder="Sort"
+            />
+            <div className="cs-tabs shrink-0" style={{ padding: 3 }} role="radiogroup" aria-label="View">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={view === 'grid'}
+                onClick={() => setViewPreference(currentUser!.id, 'inventory', 'grid')}
+                className="cs-tab inv-icon-tab"
+                title="Grid view"
+                aria-label="Grid view"
+              >
+                <LayoutGrid size={16} />
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={view === 'list'}
+                onClick={() => setViewPreference(currentUser!.id, 'inventory', 'list')}
+                className="cs-tab inv-icon-tab"
+                title="List view"
+                aria-label="List view"
+              >
+                <List size={16} />
+              </button>
+            </div>
+          </div>
         </div>
 
       </div>
 
       <div className="space-y-4 pt-4">
 
-      {/* Count */}
-      <p className="text-gray-500 text-sm">
-        {inventoryTab === 'coming_soon'
-          ? <>Showing <span className="text-white font-medium">{comingSoonFiltered.length}</span> coming soon</>
-          : inventoryTab === 'pending_delivery'
-          ? <><span className="text-green-400 font-medium">{pendingDelivery.length}</span> car{pendingDelivery.length !== 1 ? 's' : ''} sold, awaiting delivery</>
-          : stockView === 'consignment'
-          ? <><span className="text-white font-medium">{consignmentOrdered.length}</span> consignment car{consignmentOrdered.length !== 1 ? 's' : ''}</>
-          : stockView === 'out'
-          ? <><span className="text-red-400 font-medium">{outOrdered.length}</span> car{outOrdered.length !== 1 ? 's' : ''} currently out</>
-          : stockView === 'unpriced'
-          ? <><span className="text-blue-400 font-medium">{unpricedOrdered.length}</span> car{unpricedOrdered.length !== 1 ? 's' : ''} waiting on a price</>
-          : <>Showing <span className="text-white font-medium">{ownStockOrdered.length}</span> of {cars.filter(c => c.status !== 'delivered' && c.status !== 'coming_soon' && c.status !== 'deal_pending' && !c.outgoingConsignment && !c.consignment).length} own stock</>
-        }
-      </p>
+      {/* Count, only while searching or filtering */}
+      {filtering && inventoryTab !== 'pending_delivery' && (
+        <p className="inv-summary">
+          <b>{inventoryTab === 'coming_soon' ? comingSoonFiltered.length : (stockView === 'own' ? ownStockOrdered : stockView === 'out' ? outOrdered : stockView === 'unpriced' ? unpricedOrdered : consignmentOrdered).length}</b> found
+          <button type="button" onClick={clearFilters} className="ml-3 text-[#F2CF5B] hover:text-[#F7DA72] font-medium">Clear</button>
+        </p>
+      )}
 
       {/* ── Pending Delivery tab ── */}
       {inventoryTab === 'pending_delivery' && (
         <>
           {pendingDelivery.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-24 text-center">
-              <div className="w-20 h-20 rounded-2xl bg-obsidian-800/60 border border-obsidian-400/30 flex items-center justify-center mb-5">
-                <Clock size={36} className="text-gray-600" />
-              </div>
-              <p className="text-white font-semibold text-base">No pending deliveries</p>
-              <p className="text-gray-500 text-sm mt-1.5">Cars with a submitted work order will appear here</p>
+            <div className="inv-empty">
+              <div className="inv-empty-icon"><Clock size={30} /></div>
+              <p className="inv-empty-title">Nothing to deliver</p>
             </div>
           ) : view === 'grid' ? (
             <DndContext
@@ -939,101 +918,72 @@ export default function Inventory() {
                     const blockers = deliveryBlockers(car, buyer);
                     return (
                       <SortableCarItem key={car.id} id={car.id}>
-                        <div className="relative">
-                        <div
-                          onClick={() => navigate(`/inventory/${car.id}`, { state: { inventoryTab } })}
-                          className={`bg-card-gradient rounded-xl shadow-card overflow-hidden cursor-pointer hover:shadow-xl transition-all group ${hasUnread ? 'border border-red-500/50 ring-1 ring-red-500/20' : 'border border-green-500/30 hover:border-green-400/60'}`}
-                        >
-                      {/* Photo */}
-                      <div className="h-36 bg-obsidian-700/60 flex items-center justify-center relative">
-                        {car.photo ? (
-                          <img
-                            src={car.photo}
-                            alt={`${car.make} ${car.model}`}
-                            className="w-full h-full object-cover opacity-0 transition-opacity duration-300"
-                            loading="lazy"
-                            onLoad={(e) => e.currentTarget.classList.replace('opacity-0', 'opacity-100')}
-                          />
-                        ) : (
-                          <CarIcon size={40} className="text-gray-700 group-hover:text-gray-600 transition-colors" />
-                        )}
-                        <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full text-xs font-semibold bg-green-500/20 text-green-300 border border-green-500/30">
-                          Pending
-                        </span>
-                        {needsApproval && (
-                          <span className="absolute top-2 left-2 flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                            <AlertCircle size={10} />Approval
-                          </span>
-                        )}
-                        {/* Post-it note — what's blocking this car from being marked Delivered.
-                            Jumps straight to Progress & Post-Sale, since that's where every one
-                            of these blockers actually gets resolved. */}
-                        {blockers.length > 0 && (
+                        <div className="inv-cell">
                           <div
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (buyer) { setWoTab('postsale'); setWoViewCar({ car, buyer }); }
-                              else navigate(`/inventory/${car.id}`, { state: { inventoryTab } });
-                            }}
-                            className="absolute bottom-1.5 right-1.5 w-24 rotate-2 bg-yellow-300 hover:bg-yellow-200 text-obsidian-950 rounded-sm px-2 py-1 text-[10px] font-semibold leading-snug shadow-[2px_3px_6px_rgba(0,0,0,0.5)] cursor-pointer transition-transform hover:rotate-0 hover:scale-105"
+                            onClick={() => navigate(`/inventory/${car.id}`, { state: { inventoryTab } })}
+                            className={`inv-card${hasUnread ? ' is-alert' : ''}`}
                           >
-                            <div className="text-center leading-none mb-0.5">📌</div>
-                            {blockers.join(' + ')}
-                          </div>
-                        )}
-                      </div>
-                      {/* Info */}
-                      <div className="p-4">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-white font-semibold text-sm truncate">{car.year} {car.make} {car.model}</p>
-                            {car.carPlate && <p className="text-gray-500 text-xs truncate">{car.carPlate}</p>}
-                          </div>
-                          <span className={`shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full ${isLoan ? 'bg-blue-500/15 text-blue-400' : 'bg-green-500/15 text-green-400'}`}>
-                            {isLoan ? (wo as any)?.bank ?? 'Loan' : 'Cash'}
-                          </span>
-                        </div>
-                        <div className="mt-3 pt-3 border-t border-obsidian-400/40 space-y-1.5">
-                          <p className="text-white font-bold">{formatRM(((wo?.sellingPrice ?? car.finalDeal?.dealPrice ?? car.sellingPrice) - (wo?.discount ?? 0)) || car.sellingPrice)}</p>
-                          {buyer && (
-                            <div className="flex items-center gap-1.5">
-                              <Users size={11} className="text-gray-500" />
-                              <span className="text-gray-300 text-xs truncate">{buyer.name}</span>
+                            <div className="inv-photo">
+                              {car.photo
+                                ? <img src={thumbUrl(car.photo, 640, 72)!} alt="" loading="lazy" />
+                                : <div className="inv-nophoto"><CarIcon size={36} /></div>}
+                              {needsApproval && <span className="inv-on-photo top-2 left-2 inv-pill is-gold">Needs approval</span>}
+                              {car.carPlate && <span className="inv-on-photo bottom-2 left-2 cs-plate inv-plate">{car.carPlate}</span>}
+                              {/* Post-it note — what's blocking this car from being marked Delivered.
+                                  Jumps straight to Progress & Post-Sale, since that's where every one
+                                  of these blockers actually gets resolved. */}
+                              {blockers.length > 0 && (
+                                <div
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (buyer) { setWoTab('postsale'); setWoViewCar({ car, buyer }); }
+                                    else navigate(`/inventory/${car.id}`, { state: { inventoryTab } });
+                                  }}
+                                  className="absolute z-[2] bottom-1.5 right-1.5 w-24 rotate-2 bg-yellow-300 hover:bg-yellow-200 text-obsidian-950 rounded-sm px-2 py-1 text-[10px] font-semibold leading-snug shadow-[2px_3px_6px_rgba(0,0,0,0.5)] cursor-pointer transition-transform hover:rotate-0 hover:scale-105"
+                                >
+                                  <div className="text-center leading-none mb-0.5">📌</div>
+                                  {blockers.join(' + ')}
+                                </div>
+                              )}
                             </div>
-                          )}
-                          {daysPending !== null && (
-                            <div className="flex items-center gap-1.5 text-gray-500 text-xs">
-                              <Clock size={11} />
-                              {daysPending === 0 ? 'Today' : `${daysPending}d ago`}
+                            <div className="inv-body">
+                              <p className="inv-name">{car.year} {car.make} {car.model}</p>
+                              <p className="inv-sub">{buyer ? buyer.name : car.colour}</p>
+                              <div className="inv-price-row">
+                                <p className="inv-price">{formatRM(((wo?.sellingPrice ?? car.finalDeal?.dealPrice ?? car.sellingPrice) - (wo?.discount ?? 0)) || car.sellingPrice)}</p>
+                                <span className={`inv-tag ${isLoan ? 'is-blue' : 'is-green'}`}>{isLoan ? (wo as any)?.bank ?? 'Loan' : 'Cash'}</span>
+                              </div>
+                              <div className="inv-meta">
+                                {daysPending !== null && <span className="inv-tag"><Clock size={10} />{daysPending === 0 ? 'Today' : `${daysPending}d ago`}</span>}
+                              </div>
+                              {isDirector && car.finalDeal && car.finalDeal.approvalStatus !== 'approved' ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); buyer ? setWoViewCar({ car, buyer }) : setReviewDealCar(car); }}
+                                  className="inv-act is-gold"
+                                >
+                                  <AlertCircle size={14} />
+                                  Review deal
+                                </button>
+                              ) : buyer && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); setWoViewCar({ car, buyer }); }}
+                                  className="inv-act is-green"
+                                >
+                                  <ClipboardList size={14} />
+                                  Final deal
+                                </button>
+                              )}
+                              {latestUnread && (
+                                <div className="inv-alert">
+                                  <span className="inv-alert-dot" />
+                                  <span>{latestUnread.title}</span>
+                                  {unreadNotifs.length > 1 && <span className="ml-auto shrink-0 font-semibold">+{unreadNotifs.length - 1}</span>}
+                                </div>
+                              )}
                             </div>
-                          )}
-                          {isDirector && car.finalDeal && car.finalDeal.approvalStatus !== 'approved' ? (
-                            <button
-                              onClick={(e) => { e.stopPropagation(); buyer ? setWoViewCar({ car, buyer }) : setReviewDealCar(car); }}
-                              className="w-full mt-1 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-400 text-xs font-semibold transition-colors touch-manipulation"
-                            >
-                              <AlertCircle size={12} />
-                              Review Deal
-                            </button>
-                          ) : buyer && (
-                            <button
-                              onClick={(e) => { e.stopPropagation(); setWoViewCar({ car, buyer }); }}
-                              className="w-full mt-1 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-green-500/15 hover:bg-green-500/25 border border-green-500/30 text-green-400 text-xs font-semibold transition-colors touch-manipulation"
-                            >
-                              <ClipboardList size={12} />
-                              Final Deal
-                            </button>
-                          )}
-                        {latestUnread && (
-                          <div className="flex items-center gap-1.5 mt-2 pt-2 border-t border-red-500/20">
-                            <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
-                            <span className="text-red-300 text-[11px] truncate">{latestUnread.title}</span>
-                            {unreadNotifs.length > 1 && <span className="ml-auto shrink-0 text-red-400 text-[10px] font-bold">+{unreadNotifs.length - 1}</span>}
                           </div>
-                        )}
-                        </div>
-                      </div>
-                        </div>
                         </div>
                       </SortableCarItem>
                     );
@@ -1062,7 +1012,7 @@ export default function Inventory() {
                 onDragCancel={() => { dragActiveRef.current = false; setDragActiveId(null); }}
               >
               <SortableContext items={pendingOrdered.map(c => c.id)} strategy={verticalListSortingStrategy}>
-              <div className="space-y-3">
+              <div className="space-y-2">
                 {pendingOrdered.map((car) => {
                   const buyer = customers.find(c => c.interestedCarId === car.id && (c.loanWorkOrder || c.cashWorkOrder));
                   const isLoan = !!buyer?.loanWorkOrder;
@@ -1075,29 +1025,27 @@ export default function Inventory() {
                   const hasUnread = unreadNotifs.length > 0;
                   const latestUnread = unreadNotifs[0] ?? null;
                   const blockers = deliveryBlockers(car, buyer);
+                  const openBlockers = (e: React.MouseEvent) => {
+                    e.stopPropagation();
+                    if (buyer) { setWoTab('postsale'); setWoViewCar({ car, buyer }); }
+                    else navigate(`/inventory/${car.id}`, { state: { inventoryTab } });
+                  };
                   return (
                     <SortableCarItem key={car.id} id={car.id}>
                     <div
                       onClick={() => navigate(`/inventory/${car.id}`, { state: { inventoryTab } })}
-                      className={`flex flex-col gap-0 rounded-2xl bg-obsidian-800/60 cursor-pointer transition-colors group ${hasUnread ? 'border border-red-500/50 ring-1 ring-red-500/20' : 'border border-obsidian-400/40 hover:border-green-500/40'}`}
+                      className={`inv-row${hasUnread ? ' is-alert' : ''}`}
                     >
-                    <div className="flex gap-4 p-4">
-                      {/* Car photo */}
+                    <div className="flex gap-3">
                       <div className="relative shrink-0">
-                        {car.photo ? (
-                          <img src={car.photo} alt="" className="w-20 h-14 rounded-xl object-cover" />
-                        ) : (
-                          <div className="w-20 h-14 rounded-xl bg-obsidian-700/60 flex items-center justify-center">
-                            <CarIcon size={20} className="text-gray-600" />
-                          </div>
-                        )}
+                        <div className="inv-thumb">
+                          {car.photo
+                            ? <img src={thumbUrl(car.photo, 300, 72)!} alt="" loading="lazy" />
+                            : <CarIcon size={20} />}
+                        </div>
                         {blockers.length > 0 && (
                           <div
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (buyer) { setWoTab('postsale'); setWoViewCar({ car, buyer }); }
-                              else navigate(`/inventory/${car.id}`, { state: { inventoryTab } });
-                            }}
+                            onClick={openBlockers}
                             className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rotate-6 bg-yellow-300 hover:bg-yellow-200 rounded-sm shadow-[1px_2px_4px_rgba(0,0,0,0.5)] flex items-center justify-center text-[11px] cursor-pointer transition-transform hover:rotate-0 hover:scale-110"
                             title={blockers.join(' + ')}
                           >
@@ -1106,83 +1054,58 @@ export default function Inventory() {
                         )}
                       </div>
 
-                      {/* Info */}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <p className="text-white font-semibold text-sm leading-snug">{car.year} {car.make} {car.model}</p>
-                            <p className="text-gray-500 text-xs mt-0.5">{car.carPlate ?? '—'} · {car.colour}</p>
+                          <div className="min-w-0">
+                            <p className="inv-row-name truncate">{car.year} {car.make} {car.model}</p>
+                            <div className="flex items-center gap-2 mt-1 flex-wrap">
+                              {car.carPlate && <span className="cs-plate inv-plate">{car.carPlate}</span>}
+                              <span className="text-xs text-[#A7ACB6]">{car.colour}</span>
+                            </div>
                           </div>
                           <div className="text-right shrink-0">
-                            <p className="text-white font-bold text-sm">{formatRM(((wo?.sellingPrice ?? car.finalDeal?.dealPrice ?? car.sellingPrice) - (wo?.discount ?? 0)) || car.sellingPrice)}</p>
-                            <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${isLoan ? 'bg-blue-500/15 text-blue-400' : 'bg-green-500/15 text-green-400'}`}>
-                              {isLoan ? (wo as any)?.bank ?? 'Loan' : 'Cash'}
-                            </span>
+                            <p className="inv-row-price">{formatRM(((wo?.sellingPrice ?? car.finalDeal?.dealPrice ?? car.sellingPrice) - (wo?.discount ?? 0)) || car.sellingPrice)}</p>
+                            <span className={`inv-tag mt-1 ${isLoan ? 'is-blue' : 'is-green'}`}>{isLoan ? (wo as any)?.bank ?? 'Loan' : 'Cash'}</span>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-3 mt-2 flex-wrap">
-                          {buyer && (
-                            <div className="flex items-center gap-1.5">
-                              <Users size={11} className="text-gray-500" />
-                              <span className="text-gray-300 text-xs font-medium">{buyer.name}</span>
-                            </div>
-                          )}
-                          {needsApproval && (
-                            <span className="flex items-center gap-1 text-amber-400 text-xs font-semibold">
-                              <AlertCircle size={11} />Awaiting director approval
-                            </span>
-                          )}
-                          {!needsApproval && daysPending !== null && (
-                            <span className="flex items-center gap-1 text-gray-500 text-xs">
-                              <Clock size={11} />
-                              {daysPending === 0 ? 'Today' : `${daysPending}d ago`}
-                            </span>
-                          )}
-                          {!car.greenCard && (
-                            <span className="flex items-center gap-1 text-orange-400 text-[10px] font-medium">
-                              <AlertCircle size={9} />No GC
-                            </span>
-                          )}
-                          {car.sellerThumbprintSaved && (
-                            <span className="text-emerald-400 text-[10px] font-medium">Thumbprint ✓</span>
-                          )}
+                        <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                          {buyer && <span className="inv-tag"><Users size={10} />{buyer.name}</span>}
+                          {needsApproval && <span className="inv-tag is-gold"><AlertCircle size={10} />Needs approval</span>}
+                          {!needsApproval && daysPending !== null && <span className="inv-tag"><Clock size={10} />{daysPending === 0 ? 'Today' : `${daysPending}d ago`}</span>}
+                          {!car.greenCard && <span className="inv-tag is-red">No GC</span>}
+                          {car.sellerThumbprintSaved && <span className="inv-tag is-green">Thumbprint ✓</span>}
                         </div>
                         {isDirector && car.finalDeal && car.finalDeal.approvalStatus !== 'approved' ? (
                           <button
+                            type="button"
                             onClick={(e) => { e.stopPropagation(); setReviewDealCar(car); }}
-                            className="mt-3 w-full flex items-center justify-center gap-1.5 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-400 text-xs font-semibold transition-colors touch-manipulation"
+                            className="inv-act is-gold"
                           >
-                            <AlertCircle size={12} />
-                            Review Deal
+                            <AlertCircle size={14} />
+                            Review deal
                           </button>
                         ) : buyer && (
                           <button
+                            type="button"
                             onClick={(e) => { e.stopPropagation(); setWoViewCar({ car, buyer }); }}
-                            className="mt-3 w-full flex items-center justify-center gap-1.5 py-2 rounded-lg bg-green-500/15 hover:bg-green-500/25 border border-green-500/30 text-green-400 text-xs font-semibold transition-colors touch-manipulation"
+                            className="inv-act is-green"
                           >
-                            <ClipboardList size={12} />
-                            Final Deal
+                            <ClipboardList size={14} />
+                            Final deal
                           </button>
                         )}
                       </div>
                     </div>
                     {latestUnread && (
-                      <div className="flex items-center gap-2 px-4 py-2 border-t border-red-500/20 bg-red-500/5 rounded-b-2xl">
-                        <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
-                        <span className="text-red-300 text-xs truncate">{latestUnread.title}{latestUnread.body ? ` — ${latestUnread.body}` : ''}</span>
-                        {unreadNotifs.length > 1 && <span className="ml-auto shrink-0 text-red-400 text-[10px] font-bold">+{unreadNotifs.length - 1}</span>}
+                      <div className="inv-alert">
+                        <span className="inv-alert-dot" />
+                        <span>{latestUnread.title}{latestUnread.body ? ` — ${latestUnread.body}` : ''}</span>
+                        {unreadNotifs.length > 1 && <span className="ml-auto shrink-0 font-semibold">+{unreadNotifs.length - 1}</span>}
                       </div>
                     )}
                     {blockers.length > 0 && (
-                      <p
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (buyer) { setWoTab('postsale'); setWoViewCar({ car, buyer }); }
-                          else navigate(`/inventory/${car.id}`, { state: { inventoryTab } });
-                        }}
-                        className="px-4 pb-3 text-[11px] text-yellow-300 cursor-pointer hover:text-yellow-200"
-                      >
+                      <p onClick={openBlockers} className="mt-2 text-[11.5px] text-yellow-300 cursor-pointer hover:text-yellow-200">
                         📌 Need: {blockers.join(' + ')}
                       </p>
                     )}
@@ -1201,21 +1124,15 @@ export default function Inventory() {
       {inventoryTab === 'coming_soon' && (
         <>
           {/* Sub-tab toggle: Cars vs Shipments */}
-          <div className="flex items-center gap-2 mb-4">
-            <button
-              onClick={() => setComingSoonView('cars')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${comingSoonView === 'cars' ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40' : 'text-gray-500 hover:text-gray-300'}`}
-            >
-              <CarIcon size={14} />
+          <div className="cs-tabs w-fit" role="tablist" aria-label="Coming soon">
+            <button type="button" role="tab" aria-selected={comingSoonView === 'cars'} onClick={() => setComingSoonView('cars')} className="cs-tab inv-tab">
+              <CarIcon size={15} />
               Cars
             </button>
-            <button
-              onClick={() => setComingSoonView('shipments')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${comingSoonView === 'shipments' ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40' : 'text-gray-500 hover:text-gray-300'}`}
-            >
-              <Ship size={14} />
+            <button type="button" role="tab" aria-selected={comingSoonView === 'shipments'} onClick={() => setComingSoonView('shipments')} className="cs-tab inv-tab">
+              <Ship size={15} />
               Shipments
-              {shipments.length > 0 && <span className="text-[10px] font-bold bg-sky-500/30 text-sky-300 px-1.5 py-0.5 rounded-full">{shipments.length}</span>}
+              {shipments.length > 0 && <span className="inv-count">{shipments.length}</span>}
             </button>
           </div>
 
@@ -1235,10 +1152,9 @@ export default function Inventory() {
 
           {/* ── Cars view ── */}
           {comingSoonView === 'cars' && (comingSoonFiltered.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-20 text-center">
-              <CarIcon size={40} className="text-gray-600 mb-3" />
-              <p className="text-gray-400 font-medium">No coming soon cars</p>
-              <p className="text-gray-500 text-sm mt-1">Add a car and mark it as Coming Soon</p>
+            <div className="inv-empty">
+              <div className="inv-empty-icon"><CarIcon size={30} /></div>
+              <p className="inv-empty-title">No coming soon cars</p>
             </div>
           ) : view === 'grid' ? (
             <DndContext
@@ -1265,94 +1181,67 @@ export default function Inventory() {
                     const unreadNotifs = carNotifs(car.id);
                     const hasUnread = unreadNotifs.length > 0;
                     const latestUnread = unreadNotifs[0] ?? null;
+                    const tag = comingSoonTag(car);
                     return (
                       <SortableCarItem key={car.id} id={car.id}>
-                        <div className="relative group/card">
-                    {isDirector && (
-                      <button
-                        onClick={(e) => { e.stopPropagation(); setDeleteCarId(car.id); }}
-                        className="absolute top-2 right-2 z-10 p-1.5 bg-red-500/80 hover:bg-red-500 text-white rounded-lg opacity-0 group-hover/card:opacity-100 transition-opacity"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    )}
-                    <div
-                      onClick={() => navigate(`/inventory/${car.id}`, { state: { inventoryTab } })}
-                      className={`bg-card-gradient rounded-xl shadow-card overflow-hidden cursor-pointer hover:shadow-xl transition-all group ${hasUnread ? 'border border-red-500/50 ring-1 ring-red-500/20' : 'border border-purple-500/30 hover:border-purple-400/60'}`}
-                    >
-                      {/* Photo */}
-                      <div className="h-36 bg-obsidian-700/60 flex items-center justify-center relative">
-                        {car.photo ? (
-                          <img
-                            src={car.photo}
-                            alt={`${car.make} ${car.model}`}
-                            className="w-full h-full object-cover opacity-0 transition-opacity duration-300"
-                            loading="lazy"
-                            onLoad={(e) => e.currentTarget.classList.replace('opacity-0', 'opacity-100')}
-                          />
-                        ) : (
-                          <CarIcon size={40} className="text-gray-700 group-hover:text-gray-600 transition-colors" />
-                        )}
-                        <div className="absolute top-2 right-2 flex flex-col items-end gap-1">
-                          <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-500/20 text-purple-300 border border-purple-500/30">Coming Soon</span>
-                          {car.comingSoonType && (
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                              car.comingSoonType === 'trade_in'         ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' :
-                              car.comingSoonType === 'direct_purchase'  ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' :
-                              car.comingSoonType === 'pending_shipment' ? 'bg-yellow-500/15 text-yellow-300 border-yellow-500/30' :
-                                                                          'bg-green-500/15 text-green-300 border-green-500/30'
-                            }`}>
-                              {car.comingSoonType === 'trade_in' ? 'Trade In' : car.comingSoonType === 'direct_purchase' ? 'Direct Purchase' : car.comingSoonType === 'pending_shipment' ? 'Pending Shipment' : 'In Shipment'}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      {/* Info */}
-                      <div className="p-4">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-white font-semibold text-sm truncate">{car.year} {car.make} {car.model}</p>
-                            {car.variant && <p className="text-gray-500 text-xs truncate">{car.variant}</p>}
-                          </div>
-                          {car.carPlate && (
-                            <span className="shrink-0 text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#2C2415] text-gold-300 border border-[#3C321E] tracking-wider">
-                              {car.carPlate}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-gray-500 text-xs mt-1">{car.colour} · {car.transmission}</p>
-                        {isDirectorView && inv && (
-                          <p className="text-amber-400/80 text-xs mt-1">{inv.name} · {car.investorSplit ?? 50}%</p>
-                        )}
-                        <div className="mt-3 pt-3 border-t border-obsidian-400/40 space-y-2">
-                          <p className="text-gold-400 font-bold">{formatRM(car.sellingPrice)}</p>
-                          {isDirectorView && (
-                            <p className="text-gray-600 text-xs">Cost: {formatRM(car.purchasePrice)}</p>
-                          )}
+                        <div className="inv-cell">
                           {isDirector && (
                             <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                updateCar(car.id, { status: 'available', carInDate: new Date().toISOString().split('T')[0] });
-                                setInventoryTab('stock');
-                                setSearchParams({});
-                              }}
-                              className="w-full mt-1 px-3 py-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 text-xs font-semibold rounded-lg transition-colors"
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); setDeleteCarId(car.id); }}
+                              className="inv-del"
+                              title="Delete car"
+                              aria-label="Delete car"
                             >
-                              Car In ✓
+                              <Trash2 size={14} />
                             </button>
                           )}
-                        {latestUnread && (
-                          <div className="flex items-center gap-1.5 pt-2 mt-2 border-t border-red-500/20">
-                            <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
-                            <span className="text-red-300 text-[11px] truncate">{latestUnread.title}</span>
-                            {unreadNotifs.length > 1 && <span className="ml-auto shrink-0 text-red-400 text-[10px] font-bold">+{unreadNotifs.length - 1}</span>}
+                          <div
+                            onClick={() => navigate(`/inventory/${car.id}`, { state: { inventoryTab } })}
+                            className={`inv-card${hasUnread ? ' is-alert' : ''}`}
+                          >
+                            <div className="inv-photo">
+                              {car.photo
+                                ? <img src={thumbUrl(car.photo, 640, 72)!} alt="" loading="lazy" />
+                                : <div className="inv-nophoto"><CarIcon size={36} /></div>}
+                              <span className={`inv-on-photo top-2 left-2 inv-pill ${tag?.tone ?? ''}`}>{tag?.label ?? 'Coming soon'}</span>
+                              {car.carPlate && <span className="inv-on-photo bottom-2 left-2 cs-plate inv-plate">{car.carPlate}</span>}
+                            </div>
+                            <div className="inv-body">
+                              <p className="inv-name">{car.year} {car.make} {car.model}</p>
+                              <p className="inv-sub">{[car.variant, car.colour, car.transmission].filter(Boolean).join(' · ')}</p>
+                              <div className="inv-price-row">
+                                <p className="inv-price">{formatRM(car.sellingPrice)}</p>
+                                {isDirectorView && <p className="inv-cost">Cost {formatRM(car.purchasePrice)}</p>}
+                              </div>
+                              <div className="inv-meta">
+                                {isDirectorView && inv && <span className="inv-tag is-gold">{inv.name} · {car.investorSplit ?? 50}%</span>}
+                              </div>
+                              {isDirector && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    updateCar(car.id, { status: 'available', carInDate: new Date().toISOString().split('T')[0] });
+                                    setInventoryTab('stock');
+                                    setSearchParams({});
+                                  }}
+                                  className="inv-act is-green"
+                                >
+                                  <Check size={14} />
+                                  Car in
+                                </button>
+                              )}
+                              {latestUnread && (
+                                <div className="inv-alert">
+                                  <span className="inv-alert-dot" />
+                                  <span>{latestUnread.title}</span>
+                                  {unreadNotifs.length > 1 && <span className="ml-auto shrink-0 font-semibold">+{unreadNotifs.length - 1}</span>}
+                                </div>
+                              )}
+                            </div>
                           </div>
-                        )}
                         </div>
-                      </div>
-                    </div>
-                      </div>
                       </SortableCarItem>
                     );
                   })}
@@ -1380,96 +1269,71 @@ export default function Inventory() {
               onDragCancel={() => { dragActiveRef.current = false; setDragActiveId(null); }}
             >
             <SortableContext items={comingSoonOrdered.map(c => c.id)} strategy={verticalListSortingStrategy}>
-            <div className="bg-card-gradient border border-purple-500/20 rounded-xl shadow-card divide-y divide-obsidian-400/60">
+            <div className="space-y-2">
               {comingSoonOrdered.map((car) => {
                 const inv = car.investorId ? users.find(u => u.id === car.investorId) : null;
                 const unreadNotifs = carNotifs(car.id);
                 const hasUnread = unreadNotifs.length > 0;
                 const latestUnread = unreadNotifs[0] ?? null;
+                const tag = comingSoonTag(car);
                 return (
                   <SortableCarItem key={car.id} id={car.id}>
                   <div
                     onClick={() => navigate(`/inventory/${car.id}`, { state: { inventoryTab } })}
-                    className={`flex flex-col cursor-pointer transition-colors ${hasUnread ? 'bg-red-500/5' : 'hover:bg-obsidian-700/40'}`}
+                    className={`inv-row${hasUnread ? ' is-alert' : ''}`}
                   >
-                  <div className="flex items-center gap-4 px-4 py-3">
-                    {/* Thumbnail */}
-                    <div className="w-16 h-11 bg-obsidian-700/60 rounded-lg flex-shrink-0 flex items-center justify-center">
+                  <div className="flex items-center gap-3">
+                    <div className="inv-thumb">
                       {car.photo
-                        ? <img src={thumbUrl(car.photo, 200, 70)!} alt="" className="w-full h-full object-cover rounded-lg" loading="lazy" />
-                        : <CarIcon size={18} className="text-gray-600" />
-                      }
+                        ? <img src={thumbUrl(car.photo, 200, 70)!} alt="" loading="lazy" />
+                        : <CarIcon size={18} />}
                     </div>
 
-                    {/* Info */}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-white font-semibold text-sm">{car.year} {car.make} {car.model}</span>
-                        {car.variant && <span className="text-gray-500 text-xs">{car.variant}</span>}
-                        {car.carPlate && (
-                          <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#2C2415] text-gold-300 border border-[#3C321E] tracking-wider">
-                            {car.carPlate}
-                          </span>
-                        )}
+                        <span className="inv-row-name">{car.year} {car.make} {car.model}</span>
+                        {car.carPlate && <span className="cs-plate inv-plate">{car.carPlate}</span>}
                       </div>
-                      <div className="flex items-center gap-3 mt-0.5 text-xs text-gray-500 flex-wrap">
-                        <span>{car.colour} · {car.transmission}</span>
-                        {car.notes && <span className="truncate max-w-[200px] italic">{car.notes}</span>}
-                        {isDirectorView && inv && (
-                          <span className="text-amber-400/80">{inv.name} · {car.investorSplit ?? 50}%</span>
-                        )}
+                      <p className="text-xs text-[#A7ACB6] mt-1 truncate">{[car.variant, car.colour, car.transmission].filter(Boolean).join(' · ')}</p>
+                      <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                        {tag && <span className={`inv-tag ${tag.tone}`}>{tag.label}</span>}
+                        {isDirectorView && inv && <span className="inv-tag is-gold">{inv.name} · {car.investorSplit ?? 50}%</span>}
+                        {car.notes && <span className="text-xs text-[#8D929C] italic truncate max-w-[200px]">{car.notes}</span>}
                       </div>
                     </div>
 
                     {/* Price + actions */}
-                    <div className="flex items-center gap-3 shrink-0" onClick={e => e.stopPropagation()}>
+                    <div className="flex items-center gap-2 shrink-0" onClick={e => e.stopPropagation()}>
                       <div className="text-right">
-                        <p className="text-gold-400 font-bold text-sm">{formatRM(car.sellingPrice)}</p>
-                        {isDirectorView && (
-                          <p className="text-gray-600 text-xs">Cost: {formatRM(car.purchasePrice)}</p>
-                        )}
-                      </div>
-                      <div className="flex flex-col items-end gap-1">
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 whitespace-nowrap">Coming Soon</span>
-                        {car.comingSoonType && (
-                          <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${
-                            car.comingSoonType === 'trade_in'         ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' :
-                            car.comingSoonType === 'direct_purchase'  ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' :
-                            car.comingSoonType === 'pending_shipment' ? 'bg-yellow-500/15 text-yellow-300 border-yellow-500/30' :
-                                                                        'bg-green-500/15 text-green-300 border-green-500/30'
-                          }`}>
-                            {car.comingSoonType === 'trade_in' ? 'Trade In' : car.comingSoonType === 'direct_purchase' ? 'Direct Purchase' : car.comingSoonType === 'pending_shipment' ? 'Pending Shipment' : 'In Shipment'}
-                          </span>
-                        )}
+                        <p className="inv-row-price">{formatRM(car.sellingPrice)}</p>
+                        {isDirectorView && <p className="inv-cost">Cost {formatRM(car.purchasePrice)}</p>}
                       </div>
                       {isDirector && (
                         <button
+                          type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             updateCar(car.id, { status: 'available', carInDate: new Date().toISOString().split('T')[0] });
                             setInventoryTab('stock');
                             setSearchParams({});
                           }}
-                          className="px-3 py-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap"
+                          className="inv-mini is-green"
                         >
-                          Car In ✓
+                          Car in
                         </button>
                       )}
                       {isDirector && (
-                        <button
-                          onClick={() => setDeleteCarId(car.id)}
-                          className="p-1.5 text-gray-600 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
-                        >
+                        <button type="button" onClick={() => setDeleteCarId(car.id)} className="inv-icon-btn" title="Delete car" aria-label="Delete car">
                           <Trash2 size={14} />
                         </button>
                       )}
                     </div>
                   </div>
                   {latestUnread && (
-                    <div className="flex items-center gap-2 px-4 py-2 border-t border-red-500/20">
-                      <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
-                      <span className="text-red-300 text-xs truncate">{latestUnread.title}{latestUnread.body ? ` — ${latestUnread.body}` : ''}</span>
-                      {unreadNotifs.length > 1 && <span className="ml-auto shrink-0 text-red-400 text-[10px] font-bold">+{unreadNotifs.length - 1}</span>}
+                    <div className="inv-alert">
+                      <span className="inv-alert-dot" />
+                      <span>{latestUnread.title}{latestUnread.body ? ` — ${latestUnread.body}` : ''}</span>
+                      {unreadNotifs.length > 1 && <span className="ml-auto shrink-0 font-semibold">+{unreadNotifs.length - 1}</span>}
                     </div>
                   )}
                   </div>
@@ -1487,56 +1351,35 @@ export default function Inventory() {
       {inventoryTab === 'stock' && <>
 
       {/* Sub-tab toggle */}
-      <div className="flex items-center gap-2 mb-1 flex-wrap">
-        <button
-          onClick={() => setStockView('own')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${stockView === 'own' ? 'bg-gold-500/20 text-gold-300 border border-gold-500/40' : 'text-gray-500 hover:text-gray-300'}`}
-        >
-          <CarIcon size={14} />
-          Own Stock
-          {ownStockOrdered.length > 0 && <span className="text-[10px] font-bold bg-gold-500/30 text-gold-300 px-1.5 py-0.5 rounded-full">{ownStockOrdered.length}</span>}
-        </button>
-        <button
-          onClick={() => setStockView('consignment')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${stockView === 'consignment' ? 'bg-violet-500/20 text-violet-300 border border-violet-500/40' : 'text-gray-500 hover:text-gray-300'}`}
-        >
-          <Users size={14} />
-          Consignment
-          {consignmentOrdered.length > 0 && <span className="text-[10px] font-bold bg-violet-500/30 text-violet-300 px-1.5 py-0.5 rounded-full">{consignmentOrdered.length}</span>}
-        </button>
-        <button
-          onClick={() => setStockView('out')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${stockView === 'out' ? 'bg-red-500/20 text-red-300 border border-red-500/40' : 'text-gray-500 hover:text-gray-300'}`}
-        >
-          <LogOut size={14} />
-          Out
-          {outOrdered.length > 0 && <span className="text-[10px] font-bold bg-red-500/30 text-red-300 px-1.5 py-0.5 rounded-full">{outOrdered.length}</span>}
-        </button>
-        {isDirectorView && (
-          <button
-            onClick={() => setStockView('unpriced')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${stockView === 'unpriced' ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40' : 'text-gray-500 hover:text-gray-300'}`}
-          >
-            <AlertCircle size={14} />
-            Unpriced
-            {unpricedOrdered.length > 0 && <span className="text-[10px] font-bold bg-blue-500/30 text-blue-300 px-1.5 py-0.5 rounded-full">{unpricedOrdered.length}</span>}
-          </button>
-        )}
+      <div className="flex items-center gap-2">
+        <div className="inv-scroll min-w-0 -mx-4 px-4 sm:mx-0 sm:px-0">
+          <div className="cs-tabs w-max" role="tablist" aria-label="Stock">
+            {([
+              ['own', 'Own stock', CarIcon, ownStockOrdered.length],
+              ['consignment', 'Consignment', Users, consignmentOrdered.length],
+              ['out', 'Out', LogOut, outOrdered.length],
+              ['unpriced', 'Unpriced', AlertCircle, unpricedOrdered.length],
+            ] as const).filter(([key]) => key !== 'unpriced' || isDirectorView).map(([key, label, Icon, n]) => (
+              <button key={key} type="button" role="tab" aria-selected={stockView === key} onClick={() => setStockView(key)} className="cs-tab inv-tab">
+                <Icon size={15} />
+                {label}
+                {n > 0 && <span className="inv-count">{n}</span>}
+              </button>
+            ))}
+          </div>
+        </div>
         {(stockView === 'consignment' || stockView === 'out' || stockView === 'unpriced') && isDirector && (
-          <button
-            onClick={() => setShowQR(true)}
-            className="ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-obsidian-700/60 border border-obsidian-400/60 text-gray-400 hover:text-white transition-colors"
-          >
-            <QrCode size={14} /> Movement QR
+          <button type="button" onClick={() => setShowQR(true)} className="cs-btn ml-auto shrink-0" aria-label="Movement QR">
+            <QrCode size={15} />
+            <span className="hidden sm:inline">Movement QR</span>
           </button>
         )}
       </div>
       {stockView === 'consignment' && consignmentDealers.length > 1 && (
-        <div className="flex flex-wrap gap-1.5 -mt-1" role="group" aria-label="Filter consignment cars by dealer">
+        <div className="inv-scroll flex gap-1.5 -mt-1 -mx-4 px-4 sm:mx-0 sm:px-0" role="group" aria-label="Filter consignment cars by dealer">
           {[['All', consignmentAll.length] as [string, number], ...consignmentDealers].map(([name, count]) => (
-            <button key={name} type="button" aria-pressed={consignmentDealer === name} onClick={() => setConsignmentDealer(name)}
-              className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${consignmentDealer === name ? 'bg-violet-500/20 text-violet-200 border-violet-500/40' : 'text-gray-400 border-obsidian-400/60 hover:text-gray-200'}`}>
-              {name} <span className="opacity-60">{count}</span>
+            <button key={name} type="button" aria-pressed={consignmentDealer === name} onClick={() => setConsignmentDealer(name)} className="inv-chip shrink-0">
+              {name} <span className="inv-chip-n">{count}</span>
             </button>
           ))}
         </div>
@@ -1593,18 +1436,10 @@ export default function Inventory() {
 
       {/* Empty state */}
       {!initialLoad && (stockView === 'own' ? ownStockOrdered : stockView === 'out' ? outOrdered : stockView === 'unpriced' ? unpricedOrdered : consignmentOrdered).length === 0 && (
-        <div className="flex flex-col items-center justify-center py-24 text-center">
-          <div className="w-20 h-20 rounded-2xl bg-obsidian-800/60 border border-obsidian-400/30 flex items-center justify-center mb-5">
-            <CarIcon size={36} className="text-gray-600" />
-          </div>
-          <p className="text-white font-semibold text-base">{stockView === 'consignment' ? 'No consignment cars' : stockView === 'out' ? 'No cars out' : stockView === 'unpriced' ? 'No unpriced cars' : 'No cars found'}</p>
-          <p className="text-gray-500 text-sm mt-1.5 max-w-xs">{stockView === 'consignment' ? 'Dealer consignment cars will appear here' : stockView === 'out' ? 'All consignment cars are in the showroom' : stockView === 'unpriced' ? 'Consignment intakes waiting on a price will appear here' : 'Try adjusting your filters or search term'}</p>
-          <button
-            onClick={() => { setSearch(''); setFilterStatus(''); setFilterMake('All'); }}
-            className="mt-4 px-4 py-2 text-sm text-gold-400 border border-gold-500/30 rounded-lg hover:bg-gold-500/10 transition-colors"
-          >
-            Clear filters
-          </button>
+        <div className="inv-empty">
+          <div className="inv-empty-icon"><CarIcon size={30} /></div>
+          <p className="inv-empty-title">{stockView === 'consignment' ? 'No consignment cars' : stockView === 'out' ? 'No cars out' : stockView === 'unpriced' ? 'No unpriced cars' : 'No cars found'}</p>
+          {filtering && <button type="button" onClick={clearFilters} className="cs-btn mt-4">Clear filters</button>}
         </div>
       )}
 
@@ -1645,202 +1480,82 @@ export default function Inventory() {
                 const unreadNotifs = carNotifs(car.id);
                 const hasUnread = unreadNotifs.length > 0;
                 const latestUnread = unreadNotifs[0] ?? null;
+                const badge = getDealBadge(car);
+                const dealPrice = confirmedDealPrice[car.id];
+                const profit = carProfitMap[car.id] ?? 0;
+                const showProfit = isDirectorView && !(car.consignment && !car.purchasePrice);
+                const leadCount = carStats[car.id]?.leadCount ?? 0;
+                const caseCount = carCaseCounts[car.id] ?? 0;
+                const pendingBanks = (car.loanSubmissions ?? []).filter((s) => s.status === 'submitted').length;
+                const isOut = !!car.consignment && carMovements.find((m) => m.carId === car.id || (car.carPlate && m.carPlate === car.carPlate))?.type === 'out';
+                const days = car.status === 'delivered' || car.status === 'sold' ? 0 : Math.floor((Date.now() - new Date(car.dateAdded).getTime()) / 86400000);
+                const missing = stockView === 'unpriced' ? missingPriceFields(car) : [];
                 return (
                 <SortableCarItem key={car.id} id={car.id}>
-                  <div className={`relative group/card stagger-enter stagger-${Math.min(idx + 1, 12)}`}>
-              {isDirector && (
-                <button
-                  onClick={(e) => { e.stopPropagation(); setDeleteCarId(car.id); }}
-                  className="absolute top-2 right-2 z-10 p-1.5 bg-red-500/80 hover:bg-red-500 text-white rounded-lg opacity-0 group-hover/card:opacity-100 transition-opacity"
-                  title="Delete car"
-                >
-                  <Trash2 size={13} />
-                </button>
-              )}
-            <div
-              onClick={() => navigate(`/inventory/${car.id}`, { state: { inventoryTab } })}
-              className={`relative bg-obsidian-900 rounded-xl overflow-hidden cursor-pointer aspect-[4/3] shadow-card transition-colors duration-300 group card-lift card-streak ${hasUnread ? 'border border-red-500/60 ring-1 ring-red-500/20' : 'border border-obsidian-400/50 hover:border-gold-500/30'}`}
-            >
-              {/* Full-bleed photo */}
-              <div className="absolute inset-0">
-                {car.photo
-                  ? <img src={thumbUrl(car.photo, 640, 72)!} alt="" className="w-full h-full object-cover" loading="lazy" />
-                  : <div className="w-full h-full flex items-center justify-center bg-obsidian-800">
-                      <CarIcon size={40} className="text-gray-700" />
-                    </div>
-                }
-              </div>
-
-              {/* Gradient overlay — darkens bottom for text legibility */}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
-
-              {/* SOLD watermark overlay — only for delivered cars */}
-              {car.status === 'delivered' && (
-                <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
-                  <div className="border-4 border-red-500/70 rounded-lg px-4 py-1 rotate-[-20deg]">
-                    <span className="text-red-500/90 font-display font-bold text-2xl tracking-widest">SOLD</span>
-                  </div>
-                </div>
-              )}
-
-              {/* Top badges row */}
-              {(() => {
-                const statusBadge = getDealBadge(car);
-                return (
-                  <div className="absolute top-2 left-2 right-2 flex items-start justify-between gap-1">
-                    <div className="flex flex-col gap-1">
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${statusBadge.cls}`}>
-                        {statusBadge.label}
-                      </span>
-                        {!car.greenCard && car.status !== 'coming_soon' && (
-                        <span className="flex items-center gap-1 bg-orange-500/80 border border-orange-400 text-white px-2 py-0.5 rounded-full text-[10px] font-medium w-fit">
-                          <AlertCircle size={10} /> No GC
-                        </span>
-                      )}
-                      {car.consignment && (
-                        <span className="bg-violet-500/80 text-white px-2 py-0.5 rounded-full text-[10px] font-medium w-fit truncate max-w-[100px]">
-                          {car.consignment.dealer}
-                        </span>
-                      )}
-                      {car.consignment && (() => {
-                        const lastMove = carMovements.find((m) => m.carId === car.id || (car.carPlate && m.carPlate === car.carPlate));
-                        return lastMove?.type === 'out' ? (
-                          <span className="flex items-center gap-1 bg-red-500/80 text-white px-2 py-0.5 rounded-full text-[10px] font-medium w-fit">
-                            <LogOut size={9} /> Out
-                          </span>
-                        ) : null;
-                      })()}
-                    </div>
-                    {car.carPlate && (
-                      <span className="text-[10px] font-mono text-gold-300 bg-black/60 backdrop-blur-sm px-1.5 py-0.5 rounded border border-gold-500/20">
-                        {car.carPlate}
-                      </span>
+                  <div className={`inv-cell stagger-enter stagger-${Math.min(idx + 1, 12)}`}>
+                    {isDirector && (
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); setDeleteCarId(car.id); }}
+                        className="inv-del"
+                        title="Delete car"
+                        aria-label="Delete car"
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     )}
-                  </div>
-                );
-              })()}
-
-              {/* Post-it note — stuck on the photo, not a banner below it */}
-              {stockView === 'unpriced' && (() => {
-                const missing = missingPriceFields(car);
-                if (missing.length === 0) return null;
-                return (
-                  <div
-                    onClick={(e) => { e.stopPropagation(); navigate(`/inventory/${car.id}`, { state: { inventoryTab, openEditForPricing: true } }); }}
-                    className="absolute top-9 right-2 w-24 rotate-3 bg-yellow-300 hover:bg-yellow-200 text-obsidian-950 rounded-sm px-2 py-1.5 text-[10px] font-semibold leading-snug shadow-[2px_3px_6px_rgba(0,0,0,0.5)] cursor-pointer transition-transform hover:rotate-0 hover:scale-105"
-                  >
-                    <div className="text-center leading-none mb-1">📌</div>
-                    Need: {missing.join(' + ')}
-                  </div>
-                );
-              })()}
-
-              {/* Bottom info overlay */}
-              <div className="absolute bottom-0 left-0 right-0 p-3">
-                <p className="text-white font-semibold text-sm leading-tight line-clamp-1">
-                  {car.year} {car.make} {car.model}
-                </p>
-                {car.variant && <p className="text-gray-400 text-[11px] mt-0.5 line-clamp-1">{car.variant}</p>}
-                <div className="flex items-center gap-2 mt-0.5">
-                  <p className="text-gray-500 text-[10px]">{car.colour} · {car.transmission} · {formatMileage(car.mileage)}</p>
-                  {(() => {
-                    if (car.status === 'delivered' || car.status === 'sold') return null;
-                    const days = Math.floor((Date.now() - new Date(car.dateAdded).getTime()) / 86400000);
-                    if (days < 30) return null;
-                    const ageCls = days >= 90
-                      ? 'bg-red-500/20 text-red-400 border-red-500/30'
-                      : days >= 60
-                      ? 'bg-orange-500/20 text-orange-400 border-orange-500/30'
-                      : 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30';
-                    return (
-                      <span className={`flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded border font-medium ${ageCls}`}>
-                        <Clock size={9} />{days}d
-                      </span>
-                    );
-                  })()}
-                </div>
-                <div className="flex items-center justify-between mt-1.5">
-                  <div>
-                    {confirmedDealPrice[car.id] != null ? (
-                      <div>
-                        {confirmedDealPrice[car.id] !== car.sellingPrice && (
-                          <p className="text-gray-500 text-[10px] line-through">{formatRM(car.sellingPrice)}</p>
+                    <div
+                      onClick={() => navigate(`/inventory/${car.id}`, { state: { inventoryTab } })}
+                      className={`inv-card${hasUnread ? ' is-alert' : ''}`}
+                    >
+                      <div className="inv-photo">
+                        {car.photo
+                          ? <img src={thumbUrl(car.photo, 640, 72)!} alt="" loading="lazy" />
+                          : <div className="inv-nophoto"><CarIcon size={36} /></div>}
+                        <span className={`inv-on-photo top-2 left-2 inv-pill is-${badge.tone}`}>{badge.label}</span>
+                        {car.carPlate && <span className="inv-on-photo bottom-2 left-2 cs-plate inv-plate">{car.carPlate}</span>}
+                        {car.status === 'delivered' && <div className="inv-sold"><span>SOLD</span></div>}
+                        {/* Post-it note — stuck on the photo, not a banner below it */}
+                        {missing.length > 0 && (
+                          <div
+                            onClick={(e) => { e.stopPropagation(); navigate(`/inventory/${car.id}`, { state: { inventoryTab, openEditForPricing: true } }); }}
+                            className="absolute z-[2] top-10 right-2 w-24 rotate-3 bg-yellow-300 hover:bg-yellow-200 text-obsidian-950 rounded-sm px-2 py-1.5 text-[10px] font-semibold leading-snug shadow-[2px_3px_6px_rgba(0,0,0,0.5)] cursor-pointer transition-transform hover:rotate-0 hover:scale-105"
+                          >
+                            <div className="text-center leading-none mb-1">📌</div>
+                            Need: {missing.join(' + ')}
+                          </div>
                         )}
-                        <p className="text-gold-400 font-bold text-base"
-                           style={{animation: 'priceIn 0.5s ease forwards', animationDelay: `${filtered.indexOf(car) * 0.05}s`, opacity: 0}}>
-                          {formatRM(confirmedDealPrice[car.id])}
-                        </p>
                       </div>
-                    ) : (
-                      <p className="text-gold-400 font-bold text-base"
-                         style={{animation: 'priceIn 0.5s ease forwards', animationDelay: `${filtered.indexOf(car) * 0.05}s`, opacity: 0}}>
-                        {formatRM(car.sellingPrice)}
-                      </p>
-                    )}
-                  </div>
-                  {isDirectorView && !(car.consignment && !car.purchasePrice) && (
-                    <p className={`text-xs font-semibold ${(carProfitMap[car.id] ?? 0) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                      {formatRM(carProfitMap[car.id] ?? 0)}
-                    </p>
-                  )}
-                </div>
 
-                {/* Deal summary strip */}
-                {(() => {
-                  const leadCount = carStats[car.id]?.leadCount ?? 0;
-                  const caseCount = carCaseCounts[car.id] ?? 0;
-                  const submissions = car.loanSubmissions ?? [];
-                  const approvedBanks = submissions.filter((s) => s.status === 'approved');
-                  const pendingBanks  = submissions.filter((s) => s.status === 'submitted');
-                  const deal = car.finalDeal;
-
-                  if (leadCount === 0 && caseCount === 0 && submissions.length === 0 && !deal) return null;
-
-                  return (
-                    <div className="mt-1.5 pt-1.5 border-t border-white/10 flex flex-wrap gap-x-2 gap-y-0.5">
-                      {leadCount > 0 && (
-                        <span className="flex items-center gap-0.5 text-[10px] text-gray-400">
-                          <Users size={9} /> {leadCount} lead{leadCount > 1 ? 's' : ''}
-                        </span>
-                      )}
-                      {caseCount > 0 && (
-                        <span className="flex items-center gap-0.5 text-[10px] text-purple-400">
-                          {caseCount} ongoing case{caseCount > 1 ? 's' : ''}
-                        </span>
-                      )}
-                      {pendingBanks.length > 0 && (
-                        <p className="text-[10px] text-blue-400">
-                          {pendingBanks.length} pending
-                        </p>
-                      )}
-                      {approvedBanks.length > 0 && (
-                        <p className="text-[10px] text-emerald-400">Approved</p>
-                      )}
-                      {deal && (
-                        <p className="text-[10px] text-violet-400 font-medium truncate">
-                          {deal.bank}
-                        </p>
-                      )}
+                      <div className="inv-body">
+                        <p className="inv-name">{car.year} {car.make} {car.model}</p>
+                        <p className="inv-sub">{[car.variant, car.colour, car.transmission, formatMileage(car.mileage)].filter(Boolean).join(' · ')}</p>
+                        <div className="inv-price-row">
+                          <div className="min-w-0">
+                            {dealPrice != null && dealPrice !== car.sellingPrice && <p className="inv-was">{formatRM(car.sellingPrice)}</p>}
+                            <p className="inv-price">{formatRM(dealPrice ?? car.sellingPrice)}</p>
+                          </div>
+                          {showProfit && <p className={`inv-profit${profit < 0 ? ' is-neg' : ''}`}>{profit >= 0 ? '+' : ''}{formatRM(profit)}</p>}
+                        </div>
+                        <div className="inv-meta">
+                          {car.consignment && <span className="inv-tag"><Users size={10} />{car.consignment.dealer}</span>}
+                          {isOut && <span className="inv-tag is-red"><LogOut size={10} />Out</span>}
+                          {!car.greenCard && car.status !== 'coming_soon' && <span className="inv-tag is-red">No GC</span>}
+                          {days >= 30 && <span className={`inv-tag ${days >= 90 ? 'is-red' : days >= 60 ? 'is-amber' : 'is-gold'}`}><Clock size={10} />{days}d</span>}
+                          {leadCount > 0 && <span className="inv-tag">{leadCount} lead{leadCount > 1 ? 's' : ''}</span>}
+                          {caseCount > 0 && <span className="inv-tag">{caseCount} case{caseCount > 1 ? 's' : ''}</span>}
+                          {pendingBanks > 0 && <span className="inv-tag is-blue">{pendingBanks} pending</span>}
+                          {car.finalDeal?.bank && <span className="inv-tag">{car.finalDeal.bank}</span>}
+                        </div>
+                        {latestUnread && (
+                          <div className="inv-alert">
+                            <span className="inv-alert-dot" />
+                            <span>{latestUnread.title}</span>
+                            {unreadNotifs.length > 1 && <span className="ml-auto shrink-0 font-semibold">+{unreadNotifs.length - 1}</span>}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  );
-                })()}
-                {latestUnread && (
-                  <div className="flex items-center gap-1.5 mt-1.5 pt-1.5 border-t border-red-500/30">
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
-                    <span className="text-red-300 text-[10px] truncate leading-tight">{latestUnread.title}</span>
-                    {unreadNotifs.length > 1 && <span className="ml-auto shrink-0 text-red-300 text-[9px]">+{unreadNotifs.length - 1}</span>}
-                  </div>
-                )}
-              </div>
-
-              {/* Light streak on hover */}
-              <div className="absolute inset-0 opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity duration-300"
-                style={{background: 'linear-gradient(105deg, transparent 40%, rgba(234,184,32,0.06) 50%, transparent 60%)'}}>
-              </div>
-
-              {/* Bottom gold line on hover */}
-              <div className="absolute inset-x-0 bottom-0 h-1 bg-gradient-to-r from-transparent via-gold-500/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-            </div>
                   </div>
                 </SortableCarItem>
               );})}
@@ -1873,7 +1588,7 @@ export default function Inventory() {
         <SortableContext items={(stockView === 'own' ? ownStockOrdered : stockView === 'out' ? outOrdered : stockView === 'unpriced' ? unpricedOrdered : consignmentOrdered).map(c => c.id)} strategy={verticalListSortingStrategy}>
         <div className="space-y-2">
           {(stockView === 'own' ? ownStockOrdered : stockView === 'out' ? outOrdered : stockView === 'unpriced' ? unpricedOrdered : consignmentOrdered).map((car, idx) => {
-            const { cls, label } = getDealBadge(car);
+            const badge = getDealBadge(car);
             const leadCount = carStats[car.id]?.leadCount ?? 0;
             const submissions = car.loanSubmissions ?? [];
             const approved = submissions.filter((s) => s.status === 'approved');
@@ -1885,124 +1600,105 @@ export default function Inventory() {
             const hasUnread = unreadNotifs.length > 0;
             const latestUnread = unreadNotifs[0] ?? null;
             const missing = stockView === 'unpriced' ? missingPriceFields(car) : [];
+            const isOut = !!car.consignment && carMovements.find((m) => m.carId === car.id || (car.carPlate && m.carPlate === car.carPlate))?.type === 'out';
+            const days = car.status === 'delivered' || car.status === 'sold' ? 0 : Math.floor((Date.now() - new Date(car.dateAdded).getTime()) / 86400000);
 
             return (
               <SortableCarItem key={car.id} id={car.id}>
               <div
                 onClick={() => navigate(`/inventory/${car.id}`, { state: { inventoryTab } })}
-                className={`row-item bg-card-gradient rounded-xl shadow-card cursor-pointer hover:bg-obsidian-700/30 transition-all flex flex-col px-4 py-3 relative stagger-enter stagger-${Math.min(idx + 1, 12)}${car.status === 'delivered' ? ' opacity-60' : ''} ${hasUnread ? 'border border-red-500/50 ring-1 ring-red-500/20' : 'border border-obsidian-400/70 hover:border-gold-500/40'}`}
+                className={`inv-row stagger-enter stagger-${Math.min(idx + 1, 12)}${car.status === 'delivered' ? ' is-muted' : ''}${hasUnread ? ' is-alert' : ''}`}
               >
-              <div className="flex items-center gap-4">
-                {/* Thumbnail */}
-                <div className="relative flex-shrink-0">
-                <div className="w-24 h-16 bg-obsidian-700/60 rounded-lg overflow-hidden flex items-center justify-center relative">
-                  {car.photo
-                    ? <img src={thumbUrl(car.photo, 300, 72)!} alt={`${car.make} ${car.model}`} className="w-full h-full object-cover" loading="lazy" />
-                    : <CarIcon size={20} className="text-gray-600" />
-                  }
-                  {car.status === 'delivered' && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/40">
-                      <span className="text-[9px] font-bold text-red-400 border border-red-500/60 rounded px-1 py-0.5 rotate-[-15deg] tracking-widest">SOLD</span>
+              <div className="flex items-center gap-3 sm:gap-4">
+                <div className="relative shrink-0">
+                  <div className="inv-thumb">
+                    {car.photo
+                      ? <img src={thumbUrl(car.photo, 300, 72)!} alt={`${car.make} ${car.model}`} loading="lazy" />
+                      : <CarIcon size={20} />}
+                    {car.status === 'delivered' && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/40">
+                        <span className="text-[9px] font-bold text-red-300 border border-red-400/60 rounded px-1 py-0.5 rotate-[-15deg] tracking-widest">SOLD</span>
+                      </div>
+                    )}
+                  </div>
+                  {/* Post-it pin — full note is too small to read stuck on a 96x64 thumbnail,
+                      so this is a "stuck on the photo" cue; the readable note sits beside it */}
+                  {missing.length > 0 && (
+                    <div
+                      onClick={(e) => { e.stopPropagation(); navigate(`/inventory/${car.id}`, { state: { inventoryTab, openEditForPricing: true } }); }}
+                      className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rotate-6 bg-yellow-300 hover:bg-yellow-200 rounded-sm shadow-[1px_2px_4px_rgba(0,0,0,0.5)] flex items-center justify-center text-[11px] cursor-pointer transition-transform hover:rotate-0 hover:scale-110"
+                      title={`Need: ${missing.join(' + ')}`}
+                    >
+                      📌
                     </div>
                   )}
-                </div>
-                {/* Post-it pin — full note is too small to read stuck on a 96x64 thumbnail,
-                    so this is a "stuck on the photo" cue; the readable note sits beside it */}
-                {missing.length > 0 && (
-                  <div
-                    onClick={(e) => { e.stopPropagation(); navigate(`/inventory/${car.id}`, { state: { inventoryTab, openEditForPricing: true } }); }}
-                    className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rotate-6 bg-yellow-300 hover:bg-yellow-200 rounded-sm shadow-[1px_2px_4px_rgba(0,0,0,0.5)] flex items-center justify-center text-[11px] cursor-pointer transition-transform hover:rotate-0 hover:scale-110"
-                    title={`Need: ${missing.join(' + ')}`}
-                  >
-                    📌
-                  </div>
-                )}
                 </div>
 
                 {/* Car name + details */}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-white font-semibold text-sm">{car.year} {car.make} {car.model}{car.variant ? ` ${car.variant}` : ''}</span>
-                    {car.carPlate && (
-                      <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded bg-[#2C2415] text-gold-300 border border-[#3C321E] tracking-wider">{car.carPlate}</span>
-                    )}
+                    <span className="inv-row-name">{car.year} {car.make} {car.model}{car.variant ? ` ${car.variant}` : ''}</span>
+                    {car.carPlate && <span className="cs-plate inv-plate">{car.carPlate}</span>}
                   </div>
-                  <div className="flex items-center gap-3 mt-1 flex-wrap">
-                    <span className="text-gray-500 text-xs">{car.colour} · {car.transmission} · {formatMileage(car.mileage)}</span>
+                  <div className="flex items-center gap-x-3 gap-y-1 mt-1 flex-wrap text-xs text-[#A7ACB6]">
+                    <span>{car.colour} · {car.transmission} · {formatMileage(car.mileage)}</span>
                     {car.status !== 'coming_soon' && (
-                      <span className="flex items-center gap-1 text-gray-500 text-xs">
-                        <MapPin size={10} />{getLocation(car)}
-                      </span>
+                      <span className="flex items-center gap-1"><MapPin size={11} />{getLocation(car)}</span>
                     )}
-                    {(() => {
-                      if (car.status === 'delivered' || car.status === 'sold') return null;
-                      const days = Math.floor((Date.now() - new Date(car.dateAdded).getTime()) / 86400000);
-                      if (days < 30) return null;
-                      const cls = days >= 90 ? 'text-red-400' : days >= 60 ? 'text-orange-400' : 'text-yellow-400';
-                      return <span className={`flex items-center gap-0.5 text-[10px] font-medium ${cls}`}><Clock size={9} />{days}d</span>;
-                    })()}
+                    {days >= 30 && (
+                      <span className={`flex items-center gap-0.5 font-medium ${days >= 90 ? 'text-[#FFB4A8]' : days >= 60 ? 'text-[#FDBA74]' : 'text-[#F3C969]'}`}><Clock size={10} />{days}d</span>
+                    )}
                   </div>
                 </div>
 
                 {/* Deal summary */}
-                <div className="hidden md:flex flex-col gap-0.5 min-w-[120px]">
-                  {leadCount > 0 && <span className="flex items-center gap-1 text-xs text-gray-500"><Users size={10} />{leadCount} lead{leadCount > 1 ? 's' : ''}</span>}
-                  {pending.length > 0 && <p className="text-xs text-blue-400">{pending.length} pending</p>}
-                  {approved.length > 0 && <p className="text-xs text-emerald-400">Approved</p>}
-                  {deal && <p className="text-xs text-violet-400 truncate">{deal.bank}</p>}
-                  {!leadCount && !submissions.length && !deal && <span className="text-xs text-gray-600">No leads</span>}
+                <div className="hidden md:flex flex-col gap-1 min-w-[120px] text-xs">
+                  {leadCount > 0 && <span className="flex items-center gap-1 text-[#A7ACB6]"><Users size={11} />{leadCount} lead{leadCount > 1 ? 's' : ''}</span>}
+                  {pending.length > 0 && <span className="text-[#93CDFB]">{pending.length} pending</span>}
+                  {approved.length > 0 && <span className="text-[#7CEBB5]">Approved</span>}
+                  {deal && <span className="text-[#A7ACB6] truncate">{deal.bank}</span>}
+                  {!leadCount && !submissions.length && !deal && <span className="text-[#6B717B]">No leads</span>}
                 </div>
 
-                {/* Status badge */}
-                <div className="hidden sm:flex flex-col items-end gap-1.5 flex-shrink-0">
-                  <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${cls}`}>{label}</span>
-                  {!car.greenCard && car.status !== 'coming_soon' && (
-                    <span className="flex items-center gap-1 bg-orange-500/20 text-orange-400 px-2 py-0.5 rounded-full text-[10px] font-medium border border-orange-500/30">
-                      <AlertCircle size={9} /> No GC
-                    </span>
-                  )}
-                  {car.consignment && (() => {
-                    const lastMove = carMovements.find((m) => m.carId === car.id || (car.carPlate && m.carPlate === car.carPlate));
-                    return lastMove?.type === 'out' ? (
-                      <span className="flex items-center gap-1 bg-red-500/20 text-red-400 px-2 py-0.5 rounded-full text-[10px] font-medium border border-red-500/30">
-                        <LogOut size={9} /> Out
-                      </span>
-                    ) : null;
-                  })()}
+                {/* Status */}
+                <div className="hidden sm:flex flex-col items-end gap-1.5 shrink-0">
+                  <span className={`cs-chip cs-chip-${badge.tone}`}>{badge.label}</span>
+                  {!car.greenCard && car.status !== 'coming_soon' && <span className="inv-tag is-red">No GC</span>}
+                  {isOut && <span className="inv-tag is-red"><LogOut size={10} />Out</span>}
                 </div>
 
                 {/* Price + profit */}
-                <div className="text-right flex-shrink-0">
+                <div className="text-right shrink-0">
                   {confirmedDealPrice[car.id] != null && confirmedDealPrice[car.id] !== car.sellingPrice && (
-                    <p className="text-gray-600 text-xs line-through">{formatRM(car.sellingPrice)}</p>
+                    <p className="inv-was">{formatRM(car.sellingPrice)}</p>
                   )}
-                  <p className="text-gold-400 font-bold text-sm">{formatRM(price)}</p>
+                  <p className="inv-row-price">{formatRM(price)}</p>
                   {isDirectorView && !(car.consignment && !car.purchasePrice) && (
-                    <p className={`text-xs font-medium mt-0.5 ${profit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                      {profit >= 0 ? '+' : ''}{formatRM(profit)}
-                    </p>
+                    <p className={`inv-profit mt-0.5${profit < 0 ? ' is-neg' : ''}`}>{profit >= 0 ? '+' : ''}{formatRM(profit)}</p>
                   )}
                 </div>
 
-                {/* Delete */}
                 {isDirector && (
                   <button
+                    type="button"
                     onClick={(e) => { e.stopPropagation(); setDeleteCarId(car.id); }}
-                    className="p-1.5 text-gray-600 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors flex-shrink-0"
+                    className="inv-icon-btn"
+                    title="Delete car"
+                    aria-label="Delete car"
                   >
                     <Trash2 size={14} />
                   </button>
                 )}
               </div>
               {latestUnread && (
-                <div className="flex items-center gap-2 mt-2 pt-2 border-t border-red-500/20">
-                  <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
-                  <span className="text-red-300 text-xs truncate">{latestUnread.title}{latestUnread.body ? ` — ${latestUnread.body}` : ''}</span>
-                  {unreadNotifs.length > 1 && <span className="ml-auto shrink-0 text-red-400 text-[10px] font-bold">+{unreadNotifs.length - 1}</span>}
+                <div className="inv-alert">
+                  <span className="inv-alert-dot" />
+                  <span>{latestUnread.title}{latestUnread.body ? ` — ${latestUnread.body}` : ''}</span>
+                  {unreadNotifs.length > 1 && <span className="ml-auto shrink-0 font-semibold">+{unreadNotifs.length - 1}</span>}
                 </div>
               )}
               {missing.length > 0 && (
-                <p className="mt-1.5 text-[11px] text-yellow-300">📌 Need: {missing.join(' + ')}</p>
+                <p className="mt-2 text-[11.5px] text-yellow-300">📌 Need: {missing.join(' + ')}</p>
               )}
               </div>
               </SortableCarItem>
@@ -3501,11 +3197,11 @@ function Select({
   placeholder?: string;
 }) {
   return (
-    <div className="relative">
+    <div className="relative shrink-0">
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="input appearance-none pl-3 pr-8 py-2.5 cursor-pointer"
+        className="inv-select"
       >
         {options.map((opt, i) => (
           <option key={opt} value={opt}>
@@ -3513,7 +3209,7 @@ function Select({
           </option>
         ))}
       </select>
-      <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none" />
+      <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#A7ACB6] pointer-events-none" />
     </div>
   );
 }
