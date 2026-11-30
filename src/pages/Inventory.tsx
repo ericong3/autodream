@@ -8,11 +8,8 @@ import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { thumbUrl } from '../utils/photoUrl';
 import {
   Search,
-  LayoutGrid,
-  List,
   Plus,
   Filter,
-  ChevronDown,
   Car as CarIcon,
   AlertCircle,
   ImagePlus,
@@ -31,9 +28,9 @@ import {
   XCircle,
   RotateCcw,
   Calendar,
-  Ship,
   QrCode,
   LogOut,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useStore, carToRow } from '../store';
 import { investorRequest, useInvestorAction, useInvestorQuery, formatCents, parsePercentToBasisPoints, type ProfileList } from '../lib/investorFinance';
@@ -72,7 +69,7 @@ import { GlassSheet, GSection, GField, GGrid, Seg, Choices, SwitchRow, Chips, CO
 
 
 // Loan/deal status on the card — based purely on case/loan progress, not car location.
-// Grey = nothing happening yet, blue = with a bank, gold = act now, green = sold.
+// Grey = nothing happening yet, blue = with a bank, green = loan approved or sold. Plain stock shows no word.
 interface DealBadge { tone: 'grey' | 'gold' | 'green' | 'blue'; label: string }
 
 function getDealBadge(car: Car): DealBadge {
@@ -80,7 +77,7 @@ function getDealBadge(car: Car): DealBadge {
   if (car.status === 'delivered') return { tone: 'green', label: 'Delivered' };
   if (car.status === 'sold' || car.finalDeal?.approvalStatus === 'approved') return { tone: 'green', label: 'Sold' };
   const submissions = car.loanSubmissions ?? [];
-  if (submissions.some((s) => s.status === 'approved')) return { tone: 'gold', label: 'Loan approved' };
+  if (submissions.some((s) => s.status === 'approved')) return { tone: 'green', label: 'Loan approved' };
   if (submissions.some((s) => s.status === 'submitted')) return { tone: 'blue', label: 'Loan in process' };
   return { tone: 'grey', label: 'Available' };
 }
@@ -153,6 +150,20 @@ function SortableCarItem({ id, children }: { id: string; children: React.ReactNo
   );
 }
 
+// One group of choices in the Filter sheet.
+function FilterGroup({ label, value, options, onChange }: { label: string; value: string; options: readonly (readonly [string, string])[]; onChange: (v: string) => void }) {
+  return (
+    <div className="inv-fgroup" role="group" aria-label={label}>
+      <span className="inv-flabel">{label}</span>
+      <div className="inv-opts">
+        {options.map(([v, l]) => (
+          <button key={v} type="button" className="inv-opt" aria-pressed={value === v} onClick={() => onChange(v)}>{l}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function DragGhostCard({ car }: { car: Car }) {
   const photo = car.photos?.[0] || car.photo;
   return (
@@ -174,7 +185,6 @@ export default function Inventory() {
   const cars = useStore((s) => s.cars);
   const users = useStore((s) => s.users);
   const customers = useStore((s) => s.customers);
-  const loanCases = useStore((s) => s.loanCases);
   const repairs = useStore((s) => s.repairs);
   const currentUser = useStore((s) => s.currentUser);
   const addJournalEntry = useStore((s) => s.addJournalEntry);
@@ -238,6 +248,20 @@ export default function Inventory() {
   const [filterStatus, setFilterStatus] = useState('');
   const [filterComingSoonType, setFilterComingSoonType] = useState<string>('all');
   const [sortBy, setSortBy] = useState('dateAdded-desc');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setFilterOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [filterOpen]);
+  // Weak phones get the same look without the live blur on every card.
+  const liteGlass = useMemo(() => {
+    if (typeof navigator === 'undefined') return false;
+    const n = navigator as Navigator & { deviceMemory?: number };
+    return (n.deviceMemory !== undefined && n.deviceMemory <= 4) || (n.hardwareConcurrency !== undefined && n.hardwareConcurrency <= 4);
+  }, []);
   const [showModal, setShowModal] = useState(false);
   // Each time Add car opens it starts as a company car, so an investor picked last time is not used by mistake.
   useEffect(() => { if (showModal) { setAddOwnerInvestor(false); setFunding({ potId: '', percent: '40' }); } }, [showModal]);
@@ -408,17 +432,6 @@ export default function Inventory() {
     return map;
   }, [customers]);
 
-  // Ongoing bank cases per car — lets a director see demand on a unit before it sells
-  // out, so a same/near model can be lined up in advance for whoever loses the race.
-  const carCaseCounts = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const lc of loanCases) {
-      if (lc.carId && !['rejected', 'cancelled', 'withdrawn'].includes(lc.status)) {
-        map[lc.carId] = (map[lc.carId] ?? 0) + 1;
-      }
-    }
-    return map;
-  }, [loanCases]);
 
   // Final deal price per car (confirmed customers only)
   const confirmedDealPrice = useMemo(() => {
@@ -746,16 +759,18 @@ export default function Inventory() {
 
   const filtering = search.trim() !== '' || filterMake !== 'All' || filterTransmission !== 'All' || filterStatus !== '' || filterComingSoonType !== 'all';
   const clearFilters = () => { setSearch(''); setFilterMake('All'); setFilterTransmission('All'); setFilterStatus(''); setFilterComingSoonType('all'); };
+  const filterCount = [filterMake !== 'All', filterTransmission !== 'All', filterStatus !== '', filterComingSoonType !== 'all'].filter(Boolean).length;
   const stockCount = cars.filter(c => c.status !== 'delivered' && c.status !== 'coming_soon' && c.status !== 'deal_pending' && !c.outgoingConsignment).length;
   const comingSoonCount = cars.filter(c => c.status === 'coming_soon').length;
 
   return (
-    <div className="inv-page">
+    <div className={`inv-page${liteGlass ? ' is-lite' : ''}`}>
 
-      {/* Sticky header: tabs, search and filters */}
+      {/* Sticky glass header: title, tabs, search, filter, add */}
       <div className="inv-head sticky -top-4 md:-top-6 z-10 -mx-4 px-4 md:-mx-6 md:px-6 pt-3 pb-3 space-y-3">
-        <div className="flex items-center gap-2">
-          <div className="cs-tabs cs-tabs-fill flex-1 min-w-0 sm:flex-none" role="tablist" aria-label="Inventory">
+        <div className="inv-top">
+          <h1 className="inv-title">Inventory</h1>
+          <div className="inv-seg" role="tablist" aria-label="Inventory">
             {([
               ['stock', 'Stock', 'Stock', stockCount, stockUnreadCount],
               ['coming_soon', 'Coming soon', 'Soon', comingSoonCount, comingSoonUnreadCount],
@@ -767,7 +782,7 @@ export default function Inventory() {
                 role="tab"
                 aria-selected={inventoryTab === key}
                 onClick={() => { setInventoryTab(key); setSearchParams(key === 'stock' ? {} : { tab: key }); if (key !== 'coming_soon') setFilterComingSoonType('all'); }}
-                className="cs-tab inv-tab min-w-0 px-2 sm:px-4"
+                className="inv-seg-btn"
               >
                 <span className="hidden sm:inline">{long}</span>
                 <span className="sm:hidden">{short}</span>
@@ -776,95 +791,77 @@ export default function Inventory() {
               </button>
             ))}
           </div>
-          {canAddCar && (
-            <button
-              type="button"
-              onClick={() => { setForm(emptyForm); setErrors({}); setSubmitError(''); setShowModal(true); }}
-              className="cs-btn-gold ml-auto shrink-0 !px-3 sm:!px-[18px]"
-              aria-label="Add car"
-            >
-              <Plus size={17} />
-              <span className="hidden sm:inline">Add car</span>
+          <div className="inv-actions">
+            <div className="inv-search-wide">
+              <Search size={17} className="inv-search-icon" />
+              <input type="text" placeholder="Search cars" aria-label="Search cars" value={search} onChange={(e) => setSearch(e.target.value)} className="inv-search" />
+            </div>
+            <button type="button" className="inv-round inv-search-toggle" aria-label="Search cars" aria-expanded={searchOpen || search !== ''} onClick={() => setSearchOpen((o) => !o)}>
+              <Search size={19} />
             </button>
-          )}
+            <button type="button" className="inv-round inv-wide-md" aria-label="Filter" aria-expanded={filterOpen} onClick={() => setFilterOpen(true)}>
+              <SlidersHorizontal size={18} />
+              <span className="hidden md:inline">Filter</span>
+              {filterCount > 0 && <span className="inv-badge">{filterCount}</span>}
+            </button>
+            {canAddCar && (
+              <button
+                type="button"
+                onClick={() => { setForm(emptyForm); setErrors({}); setSubmitError(''); setShowModal(true); }}
+                className="inv-round inv-gold inv-wide-md"
+                aria-label="Add car"
+              >
+                <Plus size={19} />
+                <span className="hidden md:inline">Add car</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-2">
-          <div className="relative flex-1 min-w-0 sm:min-w-[200px]">
-            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8D929C] pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Search cars"
-              aria-label="Search cars"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="inv-search"
-            />
+        {(searchOpen || search !== '') && (
+          <div className="inv-search-row">
+            <Search size={17} className="inv-search-icon" />
+            <input type="text" placeholder="Search cars" aria-label="Search cars" value={search} onChange={(e) => setSearch(e.target.value)} className="inv-search" autoFocus={searchOpen && search === ''} />
           </div>
-          <div className="inv-scroll flex gap-2 -mx-4 px-4 sm:mx-0 sm:px-0">
-            <Select value={filterMake} onChange={setFilterMake} options={CAR_MAKES} placeholder="Brand" />
+        )}
+      </div>
+
+      {/* Filter sheet: brand, type, gearbox, status, sort and view in one place */}
+      {filterOpen && createPortal(
+        <>
+          <div className="inv-filter-back" onClick={() => setFilterOpen(false)} />
+          <div className="inv-filter" role="dialog" aria-modal="true" aria-labelledby="inv-filter-title">
+            <div className="inv-filter-head">
+              <h2 id="inv-filter-title">Filter</h2>
+              <button type="button" className="inv-round" aria-label="Close filter" onClick={() => setFilterOpen(false)}><X size={18} /></button>
+            </div>
+            <div className="inv-filter-body">
+            <FilterGroup label="Brand" value={filterMake} onChange={setFilterMake} options={CAR_MAKES.map((m) => [m, m] as const)} />
             {inventoryTab === 'coming_soon' && (
-              <Select
-                value={filterComingSoonType}
-                onChange={setFilterComingSoonType}
-                options={['all', 'trade_in', 'direct_purchase', 'pending_shipment', 'in_shipment']}
-                labels={['All types', 'Trade-in', 'Direct purchase', 'Pending shipment', 'In shipment']}
-                placeholder="Type"
-              />
+              <FilterGroup label="Type" value={filterComingSoonType} onChange={setFilterComingSoonType}
+                options={[['all', 'All'], ['trade_in', 'Trade-in'], ['direct_purchase', 'Direct purchase'], ['pending_shipment', 'Pending shipment'], ['in_shipment', 'In shipment']]} />
             )}
             {inventoryTab === 'stock' && (
-              <Select
-                value={filterTransmission}
-                onChange={setFilterTransmission}
-                options={['All', 'auto', 'manual']}
-                labels={['Gearbox', 'Auto', 'Manual']}
-                placeholder="Gearbox"
-              />
+              <FilterGroup label="Gearbox" value={filterTransmission} onChange={setFilterTransmission}
+                options={[['All', 'All'], ['auto', 'Auto'], ['manual', 'Manual']]} />
             )}
             {inventoryTab === 'stock' && (
-              <Select
-                value={filterStatus}
-                onChange={setFilterStatus}
-                options={['', 'available', 'coming_soon', 'in_workshop', 'ready', 'photo_complete', 'submitted', 'deal_pending', 'reserved', 'sold', 'delivered']}
-                labels={['All status', 'Available', 'Coming soon', 'In workshop', 'Ready', 'Photo done', 'Submitted', 'Deal pending', 'Reserved', 'Sold', 'Delivered']}
-                placeholder="Status"
-              />
+              <FilterGroup label="Status" value={filterStatus} onChange={setFilterStatus}
+                options={[['', 'All'], ['available', 'Available'], ['coming_soon', 'Coming soon'], ['in_workshop', 'In workshop'], ['ready', 'Ready'], ['photo_complete', 'Photo done'], ['submitted', 'Submitted'], ['deal_pending', 'Deal pending'], ['reserved', 'Reserved'], ['sold', 'Sold'], ['delivered', 'Delivered']]} />
             )}
-            <Select
-              value={sortBy}
-              onChange={setSortBy}
-              options={['dateAdded-desc', 'dateAdded-asc', 'price-asc', 'price-desc', 'brand-asc']}
-              labels={['Newest', 'Oldest', 'Price: low to high', 'Price: high to low', 'Brand A–Z']}
-              placeholder="Sort"
-            />
-            <div className="cs-tabs shrink-0" style={{ padding: 3 }} role="radiogroup" aria-label="View">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={view === 'grid'}
-                onClick={() => setViewPreference(currentUser!.id, 'inventory', 'grid')}
-                className="cs-tab inv-icon-tab"
-                title="Grid view"
-                aria-label="Grid view"
-              >
-                <LayoutGrid size={16} />
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={view === 'list'}
-                onClick={() => setViewPreference(currentUser!.id, 'inventory', 'list')}
-                className="cs-tab inv-icon-tab"
-                title="List view"
-                aria-label="List view"
-              >
-                <List size={16} />
-              </button>
+            <FilterGroup label="Sort" value={sortBy} onChange={setSortBy}
+              options={[['dateAdded-desc', 'Newest'], ['dateAdded-asc', 'Oldest'], ['price-asc', 'Price low to high'], ['price-desc', 'Price high to low'], ['brand-asc', 'Brand A to Z']]} />
+            <FilterGroup label="View" value={view} onChange={(v) => setViewPreference(currentUser!.id, 'inventory', v as 'grid' | 'list')}
+              options={[['grid', 'Cards'], ['list', 'List']]} />
+            </div>
+            <div className="inv-filter-foot">
+              <button type="button" className="inv-ghost" onClick={clearFilters}>Clear</button>
+              <button type="button" className="inv-gold" onClick={() => setFilterOpen(false)}>Done</button>
             </div>
           </div>
-        </div>
-
-      </div>
+        </>,
+        document.body
+      )}
 
       <div className="space-y-4 pt-4">
 
@@ -872,7 +869,7 @@ export default function Inventory() {
       {filtering && inventoryTab !== 'pending_delivery' && (
         <p className="inv-summary">
           <b>{inventoryTab === 'coming_soon' ? comingSoonFiltered.length : (stockView === 'own' ? ownStockOrdered : stockView === 'out' ? outOrdered : stockView === 'unpriced' ? unpricedOrdered : consignmentOrdered).length}</b> found
-          <button type="button" onClick={clearFilters} className="ml-3 text-[#F2CF5B] hover:text-[#F7DA72] font-medium">Clear</button>
+          <button type="button" onClick={clearFilters} className="inv-link ml-3">Clear</button>
         </p>
       )}
 
@@ -927,24 +924,8 @@ export default function Inventory() {
                               {car.photo
                                 ? <img src={thumbUrl(car.photo, 640, 72)!} alt="" loading="lazy" />
                                 : <div className="inv-nophoto"><CarIcon size={36} /></div>}
-                              {needsApproval && <span className="inv-on-photo top-2 left-2 inv-pill is-gold">Needs approval</span>}
-                              {car.carPlate && <span className="inv-on-photo bottom-2 left-2 cs-plate inv-plate">{car.carPlate}</span>}
-                              {/* Post-it note — what's blocking this car from being marked Delivered.
-                                  Jumps straight to Progress & Post-Sale, since that's where every one
-                                  of these blockers actually gets resolved. */}
-                              {blockers.length > 0 && (
-                                <div
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (buyer) { setWoTab('postsale'); setWoViewCar({ car, buyer }); }
-                                    else navigate(`/inventory/${car.id}`, { state: { inventoryTab } });
-                                  }}
-                                  className="absolute z-[2] bottom-1.5 right-1.5 w-24 rotate-2 bg-yellow-300 hover:bg-yellow-200 text-obsidian-950 rounded-sm px-2 py-1 text-[10px] font-semibold leading-snug shadow-[2px_3px_6px_rgba(0,0,0,0.5)] cursor-pointer transition-transform hover:rotate-0 hover:scale-105"
-                                >
-                                  <div className="text-center leading-none mb-0.5">📌</div>
-                                  {blockers.join(' + ')}
-                                </div>
-                              )}
+                              {car.carPlate && <span className="inv-on-photo top-3 left-3 cs-plate inv-plate">{car.carPlate}</span>}
+                              {needsApproval && <span className="inv-on-photo top-2.5 right-2.5 inv-pill is-gold">Needs approval</span>}
                             </div>
                             <div className="inv-body">
                               <p className="inv-name">{car.year} {car.make} {car.model}</p>
@@ -954,8 +935,23 @@ export default function Inventory() {
                                 <span className={`inv-tag ${isLoan ? 'is-blue' : 'is-green'}`}>{isLoan ? (wo as any)?.bank ?? 'Loan' : 'Cash'}</span>
                               </div>
                               <div className="inv-meta">
-                                {daysPending !== null && <span className="inv-tag"><Clock size={10} />{daysPending === 0 ? 'Today' : `${daysPending}d ago`}</span>}
+                                {daysPending !== null && <span className="inv-tag"><Clock size={11} />{daysPending === 0 ? 'Today' : `${daysPending}d ago`}</span>}
                               </div>
+                              {/* What still blocks Delivered. Opens Progress & Post-Sale, where each one is fixed. */}
+                              {blockers.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (buyer) { setWoTab('postsale'); setWoViewCar({ car, buyer }); }
+                                    else navigate(`/inventory/${car.id}`, { state: { inventoryTab } });
+                                  }}
+                                  className="inv-need"
+                                >
+                                  <AlertCircle size={13} className="shrink-0" />
+                                  <span>Need {blockers.join(' + ')}</span>
+                                </button>
+                              )}
                               {isDirector && car.finalDeal && car.finalDeal.approvalStatus !== 'approved' ? (
                                 <button
                                   type="button"
@@ -1043,15 +1039,6 @@ export default function Inventory() {
                             ? <img src={thumbUrl(car.photo, 300, 72)!} alt="" loading="lazy" />
                             : <CarIcon size={20} />}
                         </div>
-                        {blockers.length > 0 && (
-                          <div
-                            onClick={openBlockers}
-                            className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rotate-6 bg-yellow-300 hover:bg-yellow-200 rounded-sm shadow-[1px_2px_4px_rgba(0,0,0,0.5)] flex items-center justify-center text-[11px] cursor-pointer transition-transform hover:rotate-0 hover:scale-110"
-                            title={blockers.join(' + ')}
-                          >
-                            📌
-                          </div>
-                        )}
                       </div>
 
                       <div className="flex-1 min-w-0">
@@ -1060,7 +1047,7 @@ export default function Inventory() {
                             <p className="inv-row-name truncate">{car.year} {car.make} {car.model}</p>
                             <div className="flex items-center gap-2 mt-1 flex-wrap">
                               {car.carPlate && <span className="cs-plate inv-plate">{car.carPlate}</span>}
-                              <span className="text-xs text-[#A7ACB6]">{car.colour}</span>
+                              <span className="text-xs text-[#A3A3A3]">{car.colour}</span>
                             </div>
                           </div>
                           <div className="text-right shrink-0">
@@ -1073,7 +1060,7 @@ export default function Inventory() {
                           {buyer && <span className="inv-tag"><Users size={10} />{buyer.name}</span>}
                           {needsApproval && <span className="inv-tag is-gold"><AlertCircle size={10} />Needs approval</span>}
                           {!needsApproval && daysPending !== null && <span className="inv-tag"><Clock size={10} />{daysPending === 0 ? 'Today' : `${daysPending}d ago`}</span>}
-                          {!car.greenCard && <span className="inv-tag is-red">No GC</span>}
+                          {!car.greenCard && <span className="inv-tag is-red">No green card</span>}
                           {car.sellerThumbprintSaved && <span className="inv-tag is-green">Thumbprint ✓</span>}
                         </div>
                         {isDirector && car.finalDeal && car.finalDeal.approvalStatus !== 'approved' ? (
@@ -1105,9 +1092,10 @@ export default function Inventory() {
                       </div>
                     )}
                     {blockers.length > 0 && (
-                      <p onClick={openBlockers} className="mt-2 text-[11.5px] text-yellow-300 cursor-pointer hover:text-yellow-200">
-                        📌 Need: {blockers.join(' + ')}
-                      </p>
+                      <button type="button" onClick={openBlockers} className="inv-need is-inline">
+                        <AlertCircle size={13} className="shrink-0" />
+                        <span>Need {blockers.join(' + ')}</span>
+                      </button>
                     )}
                     </div>
                     </SortableCarItem>
@@ -1124,13 +1112,11 @@ export default function Inventory() {
       {inventoryTab === 'coming_soon' && (
         <>
           {/* Sub-tab toggle: Cars vs Shipments */}
-          <div className="cs-tabs w-fit" role="tablist" aria-label="Coming soon">
-            <button type="button" role="tab" aria-selected={comingSoonView === 'cars'} onClick={() => setComingSoonView('cars')} className="cs-tab inv-tab">
-              <CarIcon size={15} />
+          <div className="inv-subtabs" role="tablist" aria-label="Coming soon">
+            <button type="button" role="tab" aria-selected={comingSoonView === 'cars'} onClick={() => setComingSoonView('cars')} className="inv-subtab">
               Cars
             </button>
-            <button type="button" role="tab" aria-selected={comingSoonView === 'shipments'} onClick={() => setComingSoonView('shipments')} className="cs-tab inv-tab">
-              <Ship size={15} />
+            <button type="button" role="tab" aria-selected={comingSoonView === 'shipments'} onClick={() => setComingSoonView('shipments')} className="inv-subtab">
               Shipments
               {shipments.length > 0 && <span className="inv-count">{shipments.length}</span>}
             </button>
@@ -1204,18 +1190,18 @@ export default function Inventory() {
                               {car.photo
                                 ? <img src={thumbUrl(car.photo, 640, 72)!} alt="" loading="lazy" />
                                 : <div className="inv-nophoto"><CarIcon size={36} /></div>}
-                              <span className={`inv-on-photo top-2 left-2 inv-pill ${tag?.tone ?? ''}`}>{tag?.label ?? 'Coming soon'}</span>
-                              {car.carPlate && <span className="inv-on-photo bottom-2 left-2 cs-plate inv-plate">{car.carPlate}</span>}
+                              {car.carPlate && <span className="inv-on-photo top-3 left-3 cs-plate inv-plate">{car.carPlate}</span>}
+                              <span className={`inv-on-photo top-2.5 right-2.5 inv-pill inv-pill-tr ${tag?.tone ?? ''}`}>{tag?.label ?? 'Coming soon'}</span>
                             </div>
                             <div className="inv-body">
                               <p className="inv-name">{car.year} {car.make} {car.model}</p>
-                              <p className="inv-sub">{[car.variant, car.colour, car.transmission].filter(Boolean).join(' · ')}</p>
+                              <p className="inv-sub">{[car.variant, car.colour, car.transmission === 'auto' ? 'Auto' : car.transmission === 'manual' ? 'Manual' : car.transmission].filter(Boolean).join(', ')}</p>
                               <div className="inv-price-row">
                                 <p className="inv-price">{formatRM(car.sellingPrice)}</p>
                                 {isDirectorView && <p className="inv-cost">Cost {formatRM(car.purchasePrice)}</p>}
                               </div>
                               <div className="inv-meta">
-                                {isDirectorView && inv && <span className="inv-tag is-gold">{inv.name} · {car.investorSplit ?? 50}%</span>}
+                                {isDirectorView && inv && <span className="inv-tag is-gold">{inv.name}, {car.investorSplit ?? 50}%</span>}
                               </div>
                               {isDirector && (
                                 <button
@@ -1294,11 +1280,11 @@ export default function Inventory() {
                         <span className="inv-row-name">{car.year} {car.make} {car.model}</span>
                         {car.carPlate && <span className="cs-plate inv-plate">{car.carPlate}</span>}
                       </div>
-                      <p className="text-xs text-[#A7ACB6] mt-1 truncate">{[car.variant, car.colour, car.transmission].filter(Boolean).join(' · ')}</p>
+                      <p className="text-xs text-[#A3A3A3] mt-1 truncate">{[car.variant, car.colour, car.transmission].filter(Boolean).join(', ')}</p>
                       <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                         {tag && <span className={`inv-tag ${tag.tone}`}>{tag.label}</span>}
-                        {isDirectorView && inv && <span className="inv-tag is-gold">{inv.name} · {car.investorSplit ?? 50}%</span>}
-                        {car.notes && <span className="text-xs text-[#8D929C] italic truncate max-w-[200px]">{car.notes}</span>}
+                        {isDirectorView && inv && <span className="inv-tag is-gold">{inv.name}, {car.investorSplit ?? 50}%</span>}
+                        {car.notes && <span className="text-xs text-[#737373] italic truncate max-w-[200px]">{car.notes}</span>}
                       </div>
                     </div>
 
@@ -1353,15 +1339,14 @@ export default function Inventory() {
       {/* Sub-tab toggle */}
       <div className="flex items-center gap-2">
         <div className="inv-scroll min-w-0 -mx-4 px-4 sm:mx-0 sm:px-0">
-          <div className="cs-tabs w-max" role="tablist" aria-label="Stock">
+          <div className="inv-subtabs w-max" role="tablist" aria-label="Stock">
             {([
-              ['own', 'Own stock', CarIcon, ownStockOrdered.length],
-              ['consignment', 'Consignment', Users, consignmentOrdered.length],
-              ['out', 'Out', LogOut, outOrdered.length],
-              ['unpriced', 'Unpriced', AlertCircle, unpricedOrdered.length],
-            ] as const).filter(([key]) => key !== 'unpriced' || isDirectorView).map(([key, label, Icon, n]) => (
-              <button key={key} type="button" role="tab" aria-selected={stockView === key} onClick={() => setStockView(key)} className="cs-tab inv-tab">
-                <Icon size={15} />
+              ['own', 'Own stock', ownStockOrdered.length],
+              ['consignment', 'Consignment', consignmentOrdered.length],
+              ['out', 'Out', outOrdered.length],
+              ['unpriced', 'Unpriced', unpricedOrdered.length],
+            ] as const).filter(([key]) => key !== 'unpriced' || isDirectorView).map(([key, label, n]) => (
+              <button key={key} type="button" role="tab" aria-selected={stockView === key} onClick={() => setStockView(key)} className="inv-subtab">
                 {label}
                 {n > 0 && <span className="inv-count">{n}</span>}
               </button>
@@ -1369,9 +1354,9 @@ export default function Inventory() {
           </div>
         </div>
         {(stockView === 'consignment' || stockView === 'out' || stockView === 'unpriced') && isDirector && (
-          <button type="button" onClick={() => setShowQR(true)} className="cs-btn ml-auto shrink-0" aria-label="Movement QR">
-            <QrCode size={15} />
-            <span className="hidden sm:inline">Movement QR</span>
+          <button type="button" onClick={() => setShowQR(true)} className="inv-round inv-wide-md ml-auto shrink-0" aria-label="Movement QR">
+            <QrCode size={17} />
+            <span className="hidden md:inline">Movement QR</span>
           </button>
         )}
       </div>
@@ -1439,7 +1424,7 @@ export default function Inventory() {
         <div className="inv-empty">
           <div className="inv-empty-icon"><CarIcon size={30} /></div>
           <p className="inv-empty-title">{stockView === 'consignment' ? 'No consignment cars' : stockView === 'out' ? 'No cars out' : stockView === 'unpriced' ? 'No unpriced cars' : 'No cars found'}</p>
-          {filtering && <button type="button" onClick={clearFilters} className="cs-btn mt-4">Clear filters</button>}
+          {filtering && <button type="button" onClick={clearFilters} className="inv-act mt-4 !w-auto px-5">Clear filters</button>}
         </div>
       )}
 
@@ -1484,12 +1469,9 @@ export default function Inventory() {
                 const dealPrice = confirmedDealPrice[car.id];
                 const profit = carProfitMap[car.id] ?? 0;
                 const showProfit = isDirectorView && !(car.consignment && !car.purchasePrice);
-                const leadCount = carStats[car.id]?.leadCount ?? 0;
-                const caseCount = carCaseCounts[car.id] ?? 0;
-                const pendingBanks = (car.loanSubmissions ?? []).filter((s) => s.status === 'submitted').length;
                 const isOut = !!car.consignment && carMovements.find((m) => m.carId === car.id || (car.carPlate && m.carPlate === car.carPlate))?.type === 'out';
-                const days = car.status === 'delivered' || car.status === 'sold' ? 0 : Math.floor((Date.now() - new Date(car.dateAdded).getTime()) / 86400000);
                 const missing = stockView === 'unpriced' ? missingPriceFields(car) : [];
+                const noGreenCard = !car.greenCard && car.status !== 'coming_soon';
                 return (
                 <SortableCarItem key={car.id} id={car.id}>
                   <div className={`inv-cell stagger-enter stagger-${Math.min(idx + 1, 12)}`}>
@@ -1512,24 +1494,14 @@ export default function Inventory() {
                         {car.photo
                           ? <img src={thumbUrl(car.photo, 640, 72)!} alt="" loading="lazy" />
                           : <div className="inv-nophoto"><CarIcon size={36} /></div>}
-                        <span className={`inv-on-photo top-2 left-2 inv-pill is-${badge.tone}`}>{badge.label}</span>
-                        {car.carPlate && <span className="inv-on-photo bottom-2 left-2 cs-plate inv-plate">{car.carPlate}</span>}
+                        {car.carPlate && <span className="inv-on-photo top-3 left-3 cs-plate inv-plate">{car.carPlate}</span>}
+                        {badge.label !== 'Available' && <span className={`inv-on-photo top-2.5 right-2.5 inv-pill inv-pill-tr is-${badge.tone}`}>{badge.label}</span>}
                         {car.status === 'delivered' && <div className="inv-sold"><span>SOLD</span></div>}
-                        {/* Post-it note — stuck on the photo, not a banner below it */}
-                        {missing.length > 0 && (
-                          <div
-                            onClick={(e) => { e.stopPropagation(); navigate(`/inventory/${car.id}`, { state: { inventoryTab, openEditForPricing: true } }); }}
-                            className="absolute z-[2] top-10 right-2 w-24 rotate-3 bg-yellow-300 hover:bg-yellow-200 text-obsidian-950 rounded-sm px-2 py-1.5 text-[10px] font-semibold leading-snug shadow-[2px_3px_6px_rgba(0,0,0,0.5)] cursor-pointer transition-transform hover:rotate-0 hover:scale-105"
-                          >
-                            <div className="text-center leading-none mb-1">📌</div>
-                            Need: {missing.join(' + ')}
-                          </div>
-                        )}
                       </div>
 
                       <div className="inv-body">
                         <p className="inv-name">{car.year} {car.make} {car.model}</p>
-                        <p className="inv-sub">{[car.variant, car.colour, car.transmission, formatMileage(car.mileage)].filter(Boolean).join(' · ')}</p>
+                        <p className="inv-sub">{[car.consignment?.dealer, car.variant, car.colour, formatMileage(car.mileage)].filter(Boolean).join(', ')}</p>
                         <div className="inv-price-row">
                           <div className="min-w-0">
                             {dealPrice != null && dealPrice !== car.sellingPrice && <p className="inv-was">{formatRM(car.sellingPrice)}</p>}
@@ -1537,16 +1509,22 @@ export default function Inventory() {
                           </div>
                           {showProfit && <p className={`inv-profit${profit < 0 ? ' is-neg' : ''}`}>{profit >= 0 ? '+' : ''}{formatRM(profit)}</p>}
                         </div>
-                        <div className="inv-meta">
-                          {car.consignment && <span className="inv-tag"><Users size={10} />{car.consignment.dealer}</span>}
-                          {isOut && <span className="inv-tag is-red"><LogOut size={10} />Out</span>}
-                          {!car.greenCard && car.status !== 'coming_soon' && <span className="inv-tag is-red">No GC</span>}
-                          {days >= 30 && <span className={`inv-tag ${days >= 90 ? 'is-red' : days >= 60 ? 'is-amber' : 'is-gold'}`}><Clock size={10} />{days}d</span>}
-                          {leadCount > 0 && <span className="inv-tag">{leadCount} lead{leadCount > 1 ? 's' : ''}</span>}
-                          {caseCount > 0 && <span className="inv-tag">{caseCount} case{caseCount > 1 ? 's' : ''}</span>}
-                          {pendingBanks > 0 && <span className="inv-tag is-blue">{pendingBanks} pending</span>}
-                          {car.finalDeal?.bank && <span className="inv-tag">{car.finalDeal.bank}</span>}
-                        </div>
+                        {(noGreenCard || isOut) && (
+                          <div className="inv-meta">
+                            {noGreenCard && <span className="inv-tag is-red">No green card</span>}
+                            {isOut && <span className="inv-tag is-red"><LogOut size={11} />Out with dealer</span>}
+                          </div>
+                        )}
+                        {missing.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); navigate(`/inventory/${car.id}`, { state: { inventoryTab, openEditForPricing: true } }); }}
+                            className="inv-need"
+                          >
+                            <AlertCircle size={13} className="shrink-0" />
+                            <span>Need {missing.join(' + ')}</span>
+                          </button>
+                        )}
                         {latestUnread && (
                           <div className="inv-alert">
                             <span className="inv-alert-dot" />
@@ -1591,7 +1569,6 @@ export default function Inventory() {
             const badge = getDealBadge(car);
             const leadCount = carStats[car.id]?.leadCount ?? 0;
             const submissions = car.loanSubmissions ?? [];
-            const approved = submissions.filter((s) => s.status === 'approved');
             const pending  = submissions.filter((s) => s.status === 'submitted');
             const deal = car.finalDeal;
             const price = confirmedDealPrice[car.id] ?? car.sellingPrice;
@@ -1617,21 +1594,10 @@ export default function Inventory() {
                       : <CarIcon size={20} />}
                     {car.status === 'delivered' && (
                       <div className="absolute inset-0 flex items-center justify-center bg-black/40">
-                        <span className="text-[9px] font-bold text-red-300 border border-red-400/60 rounded px-1 py-0.5 rotate-[-15deg] tracking-widest">SOLD</span>
+                        <span className="text-[9px] font-semibold text-[#E8917C] border border-[#E8917C]/60 rounded px-1 py-0.5 rotate-[-15deg] tracking-widest">SOLD</span>
                       </div>
                     )}
                   </div>
-                  {/* Post-it pin — full note is too small to read stuck on a 96x64 thumbnail,
-                      so this is a "stuck on the photo" cue; the readable note sits beside it */}
-                  {missing.length > 0 && (
-                    <div
-                      onClick={(e) => { e.stopPropagation(); navigate(`/inventory/${car.id}`, { state: { inventoryTab, openEditForPricing: true } }); }}
-                      className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rotate-6 bg-yellow-300 hover:bg-yellow-200 rounded-sm shadow-[1px_2px_4px_rgba(0,0,0,0.5)] flex items-center justify-center text-[11px] cursor-pointer transition-transform hover:rotate-0 hover:scale-110"
-                      title={`Need: ${missing.join(' + ')}`}
-                    >
-                      📌
-                    </div>
-                  )}
                 </div>
 
                 {/* Car name + details */}
@@ -1640,30 +1606,28 @@ export default function Inventory() {
                     <span className="inv-row-name">{car.year} {car.make} {car.model}{car.variant ? ` ${car.variant}` : ''}</span>
                     {car.carPlate && <span className="cs-plate inv-plate">{car.carPlate}</span>}
                   </div>
-                  <div className="flex items-center gap-x-3 gap-y-1 mt-1 flex-wrap text-xs text-[#A7ACB6]">
-                    <span>{car.colour} · {car.transmission} · {formatMileage(car.mileage)}</span>
+                  <div className="flex items-center gap-x-3 gap-y-1 mt-1 flex-wrap text-xs text-[#A3A3A3]">
+                    <span>{[car.colour, car.transmission === 'auto' ? 'Auto' : car.transmission === 'manual' ? 'Manual' : car.transmission, formatMileage(car.mileage)].filter(Boolean).join(', ')}</span>
                     {car.status !== 'coming_soon' && (
                       <span className="flex items-center gap-1"><MapPin size={11} />{getLocation(car)}</span>
                     )}
                     {days >= 30 && (
-                      <span className={`flex items-center gap-0.5 font-medium ${days >= 90 ? 'text-[#FFB4A8]' : days >= 60 ? 'text-[#FDBA74]' : 'text-[#F3C969]'}`}><Clock size={10} />{days}d</span>
+                      <span className={`flex items-center gap-0.5 font-medium ${days >= 90 ? 'text-[#E8917C]' : days >= 60 ? 'text-[#E7B877]' : 'text-[#E6CB8A]'}`}><Clock size={10} />{days}d</span>
                     )}
                   </div>
                 </div>
 
                 {/* Deal summary */}
                 <div className="hidden md:flex flex-col gap-1 min-w-[120px] text-xs">
-                  {leadCount > 0 && <span className="flex items-center gap-1 text-[#A7ACB6]"><Users size={11} />{leadCount} lead{leadCount > 1 ? 's' : ''}</span>}
-                  {pending.length > 0 && <span className="text-[#93CDFB]">{pending.length} pending</span>}
-                  {approved.length > 0 && <span className="text-[#7CEBB5]">Approved</span>}
-                  {deal && <span className="text-[#A7ACB6] truncate">{deal.bank}</span>}
-                  {!leadCount && !submissions.length && !deal && <span className="text-[#6B717B]">No leads</span>}
+                  {leadCount > 0 && <span className="flex items-center gap-1 text-[#A3A3A3]"><Users size={11} />{leadCount} lead{leadCount > 1 ? 's' : ''}</span>}
+                  {pending.length > 0 && <span className="text-[#A9C1E0]">{pending.length} pending</span>}
+                  {deal && <span className="text-[#A3A3A3] truncate">{deal.bank}</span>}
                 </div>
 
                 {/* Status */}
                 <div className="hidden sm:flex flex-col items-end gap-1.5 shrink-0">
-                  <span className={`cs-chip cs-chip-${badge.tone}`}>{badge.label}</span>
-                  {!car.greenCard && car.status !== 'coming_soon' && <span className="inv-tag is-red">No GC</span>}
+                  {badge.label !== 'Available' && <span className={`inv-status is-${badge.tone}`}>{badge.label}</span>}
+                  {!car.greenCard && car.status !== 'coming_soon' && <span className="inv-tag is-red">No green card</span>}
                   {isOut && <span className="inv-tag is-red"><LogOut size={10} />Out</span>}
                 </div>
 
@@ -1698,7 +1662,14 @@ export default function Inventory() {
                 </div>
               )}
               {missing.length > 0 && (
-                <p className="mt-2 text-[11.5px] text-yellow-300">📌 Need: {missing.join(' + ')}</p>
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); navigate(`/inventory/${car.id}`, { state: { inventoryTab, openEditForPricing: true } }); }}
+                  className="inv-need is-inline"
+                >
+                  <AlertCircle size={13} className="shrink-0" />
+                  <span>Need {missing.join(' + ')}</span>
+                </button>
               )}
               </div>
               </SortableCarItem>
@@ -3183,36 +3154,6 @@ function Row({ label, value, valueClass }: { label: string; value: string; value
   );
 }
 
-function Select({
-  value,
-  onChange,
-  options,
-  labels,
-  placeholder,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  options: string[];
-  labels?: string[];
-  placeholder?: string;
-}) {
-  return (
-    <div className="relative shrink-0">
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="inv-select"
-      >
-        {options.map((opt, i) => (
-          <option key={opt} value={opt}>
-            {labels ? labels[i] : opt === 'All' ? placeholder ?? opt : opt}
-          </option>
-        ))}
-      </select>
-      <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#A7ACB6] pointer-events-none" />
-    </div>
-  );
-}
 
 // Export Filter icon for use
 export { Filter };

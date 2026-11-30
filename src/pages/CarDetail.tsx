@@ -49,7 +49,6 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
-  Image,
   FileText,
   Building2,
   Banknote,
@@ -64,6 +63,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { useStore } from '../store';
+import './carDetail.css';
 import { supabase } from '../lib/supabase';
 import { Car, RepairJob, ChecklistItem, DEFAULT_CHECKLIST_LABELS, WorkOrderItem } from '../types';
 import Modal from '../components/Modal';
@@ -91,17 +91,19 @@ import { buildTradeInCar } from '../utils/tradeIn';
 import { toast } from '../utils/toast';
 
 
-const STATUS_BADGE: Record<string, string> = {
-  coming_soon: 'bg-purple-500/20 text-purple-400',
-  in_workshop: 'bg-orange-500/20 text-orange-400',
-  ready: 'bg-gold-500/20 text-gold-400',
-  photo_complete: 'bg-blue-500/20 text-blue-400',
-  submitted: 'bg-indigo-500/20 text-indigo-400',
-  deal_pending: 'bg-yellow-500/20 text-yellow-400',
-  available: 'bg-green-500/20 text-green-400',
-  reserved: 'bg-yellow-500/20 text-yellow-400',
-  sold: 'bg-gray-500/20 text-gray-400',
-  delivered: 'bg-violet-500/20 text-violet-400',
+// Status word colour on the car page: green = can sell or sold, amber = being worked on,
+// blue = with the photographer or a bank, gold = a deal in progress.
+const STATUS_TONE: Record<string, string> = {
+  coming_soon: 'is-faint',
+  in_workshop: 'is-amber',
+  ready: 'is-sage',
+  photo_complete: 'is-slate',
+  submitted: 'is-slate',
+  deal_pending: 'is-gold',
+  available: 'is-sage',
+  reserved: 'is-gold',
+  sold: 'is-sage',
+  delivered: 'is-sage',
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -147,13 +149,14 @@ function FormField({ label, children, error, className }: { label: string; child
   );
 }
 
-function SectionHeader({ icon: Icon, title, count, color = 'text-gold-400' }: { icon: React.ElementType; title: string; count?: number; color?: string }) {
+// Section title. One quiet gold icon for every section, so the page is not a rainbow.
+function SectionHeader({ icon: Icon, title, count }: { icon: React.ElementType; title: string; count?: number; color?: string }) {
   return (
-    <div className="flex items-center gap-2 p-5 border-b border-obsidian-400/60">
-      <Icon size={18} className={color} />
-      <h3 className="text-white font-semibold">{title}</h3>
+    <div className="flex items-center gap-2.5 px-5 py-4 border-b border-white/[0.07]">
+      <Icon size={17} className="text-[#E6CB8A]" />
+      <h3 className="text-[#F5F5F4] font-medium text-[15.5px]">{title}</h3>
       {count !== undefined && (
-        <span className="bg-obsidian-700/60 text-gray-400 text-xs px-2 py-0.5 rounded-full">{count}</span>
+        <span className="text-[#737373] text-[13px] tabular-nums">{count}</span>
       )}
     </div>
   );
@@ -190,8 +193,6 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
   const navigate = useNavigate();
   const location = useLocation();
   const fromHistory = (location.state as any)?.from === 'history';
-  const fromTab = (location.state as any)?.inventoryTab;
-  const inventoryBackUrl = fromTab && fromTab !== 'stock' ? `/inventory?tab=${fromTab}` : '/inventory';
   const cars = useStore((s) => s.cars);
   const users = useStore((s) => s.users);
   const customers = useStore((s) => s.customers);
@@ -1301,8 +1302,83 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
     { label: 'Intake bonus', amount: _intakeCommission },
   ];
 
+  // ── Car page top for cars not yet sold: photo, name, price, one status, then facts and buttons ──
+  const carSub = [car.colour, car.transmission === 'auto' ? 'Auto' : car.transmission === 'manual' ? 'Manual' : '', formatMileage(car.mileage)].filter(Boolean).join(', ');
+  const openCaseCount = loanCases.filter((lc) => lc.carId === car.id && !['rejected', 'cancelled', 'withdrawn'].includes(lc.status)).length;
+  const daysInStock = car.status === 'delivered' || car.status === 'sold' || !car.dateAdded ? null : Math.max(0, Math.floor((Date.now() - new Date(car.dateAdded).getTime()) / 86400000));
+  const atWorkshop = car.status !== 'delivered' && hasActiveRepair && !!car.currentLocation;
+  const settlementPayment = isDirectorView ? payments.find((p) => p.type === 'purchase_settlement' && p.carId === car.id && p.status === 'pending') : undefined;
+  const showPhotoBtn = isDirector || isSalesperson;
+  const canMiscCost = isAdmin || isDirector;
+  const canConsignOut = isDirector && (!companyBankPaymentsEnabled||!car.investorFunded&&!car.investorId&&!car.consignment) && (!car.outgoingConsignment || car.status !== 'delivered');
+  const canAddRepair = isMechanic || isDirector || isAdmin;
+  const carActions = showPhotoBtn || canMiscCost || canConsignOut || canAddRepair ? (
+    <div className="cd-actions">
+      {showPhotoBtn && (
+        <button type="button" className="cd-btn" onClick={() => allPhotos.length > 0 ? openGallery(0) : addPhotoMainRef.current?.click()}>
+          <Camera size={16} />{allPhotos.length === 0 ? (car.consignment ? 'Add photo' : 'Add photos') : 'Photos'}
+        </button>
+      )}
+      {canMiscCost && (
+        <button type="button" className="cd-btn" onClick={() => { setMiscForm({ category: '', merchantName: '', description: '', amount: '', notes: '' }); setMiscErrors({}); setMiscDupeOk(false); setShowMiscModal(true); }}>
+          <Receipt size={16} />Misc cost
+        </button>
+      )}
+      {canConsignOut && (
+        <button
+          type="button"
+          className="cd-btn"
+          onClick={() => setOutgoingConsignModal({
+            dealer: car.outgoingConsignment?.dealer ?? '',
+            fixedAmount: car.outgoingConsignment?.fixedAmount ?? 0,
+            soldDate: new Date().toISOString().slice(0, 10),
+          })}
+        >
+          <Building2 size={16} />{car.outgoingConsignment ? 'Finish consign out' : 'Consign out'}
+        </button>
+      )}
+      {canAddRepair && (
+        <button type="button" className="cd-btn cd-gold" onClick={openAddRepair}>
+          <Plus size={16} />Add repair
+        </button>
+      )}
+    </div>
+  ) : null;
+  const carFactsPanel = (
+    <div className="cd-panel">
+      <dl className="cd-facts">
+        <Fact label="Mileage" value={formatMileage(car.mileage)} />
+        <Fact label="Gearbox" value={car.transmission === 'auto' ? 'Auto' : 'Manual'} />
+        {daysInStock !== null
+          ? <Fact label="In stock" value={`${daysInStock} day${daysInStock === 1 ? '' : 's'}`} tone={daysInStock >= 90 ? 'is-clay' : daysInStock >= 60 ? 'is-amber' : undefined} />
+          : <Fact label="Added" value={car.dateAdded} />}
+        <Fact label="Where" value={car.status === 'delivered' ? 'Delivered' : atWorkshop ? car.currentLocation! : 'Showroom'} tone={atWorkshop ? 'is-amber' : undefined} />
+        <Fact label="Salesperson" value={assignedSalesperson ? shortName(assignedSalesperson.name) : 'None'} tone={assignedSalesperson ? undefined : 'is-faint'} />
+        {openCaseCount > 0 && <Fact label="Bank cases" value={String(openCaseCount)} tone="is-slate" />}
+        {car.sourceSalesman && <Fact label={car.sourceType === 'external' ? 'Ext. salesman' : 'Sourced by'} value={car.sourceSalesman} />}
+        {!isAdmin && (car.sourceCommission ?? 0) > 0 && (
+          <Fact label={car.sourceType === 'internal' ? 'Sourcing commission' : 'Ext. commission'} value={`RM ${(car.sourceCommission ?? 0).toLocaleString()}`} />
+        )}
+        {!isAdmin && car.sourceType === 'external' && (car.intakeCommission ?? 0) > 0 && (
+          <Fact label="Intake bonus" value={`RM ${(car.intakeCommission ?? 0).toLocaleString()}`} />
+        )}
+        {isDirectorView && !car.investorFunded && car.priceFloor != null && <Fact label="Floor price" value={formatRM(car.priceFloor)} />}
+        {isDirectorView && !car.investorFunded && car.isStaffSale && <Fact label="Staff sale" value="No commission" tone="is-amber" />}
+      </dl>
+    </div>
+  );
+  // Short profit for phones. PC shows the full Financial Summary beside the photo instead.
+  const carProfit = isDirectorView && !car.investorFunded ? (
+    <div className="cd-panel cd-profit">
+      <div><span>Purchase price</span><span>{formatRM(car.purchasePrice)}</span></div>
+      <div><span>Repairs</span><span>{formatRM(totalRepairCost)}</span></div>
+      <div><span>Misc costs</span><span>{formatRM(totalMiscCost)}</span></div>
+      <div className="cd-profit-total"><span>Net profit</span><span className={netProfit >= 0 ? 'is-sage' : 'is-clay'}>{formatRM(netProfit)}</span></div>
+    </div>
+  ) : null;
+
   return (
-    <div className={summaryMode ? "space-y-6" : "max-w-6xl space-y-6"}>
+    <div className={summaryMode ? "space-y-6" : "cd-page max-w-6xl space-y-6"}>
       {summaryMode && currentUser && <>
         <nav className="flex items-center gap-1.5 text-xs text-gray-500">
           <span className="hover:text-gold-400 cursor-pointer transition-colors" onClick={onBack}>{breadcrumbLabel ?? (fromHistory ? 'Delivered' : 'Inventory')}</span>
@@ -1355,23 +1431,45 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
           investorLink={car.investorFunded && (isDirector || isAdmin) ? () => navigate('/investor-finance?carId=' + encodeURIComponent(car.id)) : undefined}
           onAddMisc={isDirector || isAdmin ? () => { setMiscForm({ category: '', merchantName: '', description: '', amount: '', notes: '' }); setMiscErrors({}); setMiscDupeOk(false); setShowMiscModal(true); } : undefined} />
       </>}
-      {!summaryMode && <div className="xl:grid xl:grid-cols-[1fr_380px] xl:gap-6 xl:items-start space-y-6 xl:space-y-0">
+      {!summaryMode && <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_400px] xl:gap-6 xl:items-start space-y-6 xl:space-y-0">
         {/* ── Left Column ── */}
-        <div className="space-y-6 min-w-0">
+        <div className="cd-main space-y-6 min-w-0">
 
-      {/* Breadcrumb */}
-      {!summaryMode && <nav className="flex items-center gap-1.5 text-xs text-gray-500 mb-4">
-        <span
-          className="hover:text-gold-400 cursor-pointer transition-colors"
-          onClick={() => breadcrumbLabel ? onBack() : navigate(fromHistory ? '/history' : inventoryBackUrl, fromTab ? { state: { inventoryTab: fromTab } } : undefined)}
-        >
-          {breadcrumbLabel ?? (fromHistory ? 'Delivered' : 'Inventory')}
-        </span>
-        <ChevronRight size={12} className="text-gray-600" />
-        <span className="text-gray-300 truncate max-w-[200px]">
-          {car.year} {car.make} {car.model}
-        </span>
-      </nav>}
+      {/* Photo, with the name, price and status in glass over it */}
+      <div className="cd-hero">
+        <div className="cd-photo">
+          {car.photo ? (
+            <img
+              src={thumbUrl(car.photo, 900, 80)!}
+              alt={`${car.make} ${car.model}`}
+              className="opacity-0 transition-opacity duration-300"
+              onLoad={(e) => e.currentTarget.classList.replace('opacity-0', 'opacity-100')}
+            />
+          ) : (
+            <CarIcon size={64} className="cd-nophoto" />
+          )}
+          {allPhotos.length > 0 && <button type="button" className="cd-photo-hit" aria-label="Open photos" onClick={() => openGallery(0)} />}
+          <button type="button" onClick={onBack} className="cd-round cd-back" aria-label={backLabel}><ArrowLeft size={20} /></button>
+          <div className="cd-topright">
+            {allPhotos.length > 1 && <span className="cd-count">{allPhotos.length} photos</span>}
+            {isDirector && <button type="button" onClick={() => openEdit()} className="cd-glassbtn"><Edit size={15} />Edit</button>}
+          </div>
+          <input ref={addPhotoMainRef} type="file" accept="image/*" {...(!car.consignment && { multiple: true })} className="hidden" onChange={(e) => handleAddPhotos(e.target.files)} />
+        </div>
+        <div className="cd-info">
+          <div className="min-w-0">
+            <div className="cd-name-row">
+              <h1 className="cd-name">{car.year} {car.make} {car.model}{car.variant ? ` ${car.variant}` : ''}</h1>
+              {car.carPlate && <span className="cs-plate cd-plate">{car.carPlate}</span>}
+            </div>
+            {carSub && <p className="cd-sub">{carSub}</p>}
+          </div>
+          <div className="cd-info-end">
+            <p className="cd-price">{car.sellingPrice > 0 ? formatRM(car.sellingPrice) : 'No price yet'}</p>
+            <p className={`cd-status ${STATUS_TONE[car.status] ?? ''}`}>{STATUS_LABEL[car.status] ?? car.status}</p>
+          </div>
+        </div>
+      </div>
 
       {!summaryMode && companyBankPaymentsEnabled && currentUser && (isDirector || isAdmin || isShareHolder) && <CarCaseBadge carId={car.id} actorId={currentUser.id} />}
       {!summaryMode && companyBankPaymentsEnabled && currentUser && (isDirector || isAdmin) && <MoneyReceivedPanel key={currentUser.id + ':' + car.id} car={car} actorId={currentUser.id} role={currentUser.role} />}
@@ -1383,68 +1481,28 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
       {outgoingAction.error&&<p role="alert" className="text-red-400 text-sm">{outgoingAction.error.message}</p>}
 
       {car.tradeInSourceCarId && isDirector && import.meta.env.VITE_INVESTOR_FINANCE === '1' && <TradeInFundingChoice key={car.id + ':' + currentUser?.id} incomingCarId={car.id} />}
-      {/* Back + actions */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors text-sm"
-        >
-          <ArrowLeft size={16} />
-          {backLabel}
+      {settlementPayment && (
+        <button type="button" onClick={() => navigate('/payments')} className="cd-need">
+          <Banknote size={16} className="shrink-0" />
+          <span>Settle {formatRM(companyBankPaymentsEnabled ? paymentBalanceCents(settlementPayment)/100 : settlementPayment.amount)} to {settlementPayment.recipientName}</span>
         </button>
-        <div className="flex gap-3 flex-wrap">
-          {(isMechanic || isDirector || isAdmin) && (
-            <button
-              onClick={openAddRepair}
-              className="flex items-center gap-2 bg-obsidian-700/60 hover:bg-obsidian-600/60 border border-obsidian-400/60 text-gray-300 hover:text-white px-4 py-2 rounded-lg text-sm transition-colors"
-            >
-              <Plus size={15} />
-              Add Repair
-            </button>
-          )}
-          {(isAdmin || isDirector) && (
-            <button
-              onClick={() => { setMiscForm({ category: '', merchantName: '', description: '', amount: '', notes: '' }); setMiscErrors({}); setMiscDupeOk(false); setShowMiscModal(true); }}
-              className="flex items-center gap-2 bg-obsidian-700/60 hover:bg-obsidian-600/60 border border-obsidian-400/60 text-gray-300 hover:text-white px-4 py-2 rounded-lg text-sm transition-colors"
-            >
-              <Receipt size={15} />
-              Misc Cost
-            </button>
-          )}
-          {isDirector && (!companyBankPaymentsEnabled||!car.investorFunded&&!car.investorId&&!car.consignment) && (!car.outgoingConsignment || car.status !== 'delivered') && (
-            <button
-              onClick={() => setOutgoingConsignModal({
-                dealer: car.outgoingConsignment?.dealer ?? '',
-                fixedAmount: car.outgoingConsignment?.fixedAmount ?? 0,
-                soldDate: new Date().toISOString().slice(0, 10),
-              })}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors border bg-obsidian-700/60 border-obsidian-400/60 text-gray-300 hover:text-white hover:border-orange-500/40"
-            >
-              <Building2 size={15} />
-              {car.outgoingConsignment ? 'Finish Consign Out' : 'Consign Out'}
-            </button>
-          )}
-          {isDirector && (
-            <button
-              onClick={() => openEdit()}
-              className="flex items-center gap-2 btn-gold text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
-            >
-              <Edit size={15} />
-              Edit Car
-            </button>
-          )}
-        </div>
+      )}
+
+      {/* Phone and tablet: buttons, facts and profit under the photo. PC: in the right column. */}
+      <div className="xl:hidden space-y-4">
+        {carActions}
+        {carFactsPanel}
+        {carProfit}
       </div>
 
-      {/* Main info */}
-      <div className={`bg-card-gradient border rounded-xl shadow-card overflow-hidden ${car.consignment ? 'border-blue-500/50' : car.outgoingConsignment ? 'border-orange-500/50' : 'border-obsidian-400/70'}`}>
+      {(car.consignment || car.outgoingConsignment) && (
+      <div className="cd-panel overflow-hidden">
         {car.consignment && (
           <div>
-            <button
-              onClick={() => setShowConsignment(!showConsignment)}
-              className="flex items-center gap-2 bg-blue-500 hover:bg-blue-400 text-white text-xs font-bold px-4 py-1.5 rounded-br-xl transition-colors"
-            >
-              <Building2 size={11} /> CONSIGN IN {showConsignment ? '▲' : '▼'}
+            <button type="button" onClick={() => setShowConsignment(!showConsignment)} className="cd-consign-toggle is-in" aria-expanded={showConsignment}>
+              <Building2 size={16} className="shrink-0" />
+              <span className="min-w-0 truncate">Consign in{car.consignment.dealer ? `, ${car.consignment.dealer}` : ''}</span>
+              {showConsignment ? <ChevronUp size={16} className="ml-auto shrink-0" /> : <ChevronDown size={16} className="ml-auto shrink-0" />}
             </button>
             {showConsignment && (
               <div className="px-5 py-4 bg-blue-500/5 border-b border-blue-500/20 grid grid-cols-2 sm:grid-cols-4 gap-x-8 gap-y-2 text-sm">
@@ -1508,23 +1566,14 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
         )}
         {car.outgoingConsignment && (
           <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                onClick={() => setShowConsignment(!showConsignment)}
-                className="flex items-center gap-2 bg-orange-500 hover:bg-orange-400 text-white text-xs font-bold px-4 py-1.5 rounded-br-xl transition-colors"
-              >
-                <Building2 size={11} /> CONSIGN OUT {showConsignment ? '▲' : '▼'}
-              </button>
-              {car.status === 'delivered' ? (
-                <span className="flex items-center gap-1 text-green-400 text-xs font-semibold">
-                  <CheckCircle size={11} /> {car.moneyReceived?'Dealer payment received':'Sold via consignment — waiting to collect from dealer'}
-                </span>
-              ) : (
-                <span className="flex items-center gap-1 text-amber-400 text-xs font-semibold">
-                  Not finished yet — click "Finish Consign Out" above
-                </span>
-              )}
-            </div>
+            <button type="button" onClick={() => setShowConsignment(!showConsignment)} className="cd-consign-toggle is-out" aria-expanded={showConsignment}>
+              <Building2 size={16} className="shrink-0" />
+              <span>Consign out</span>
+              <span className={`cd-consign-note ${car.status === 'delivered' ? 'is-sage' : 'is-amber'}`}>
+                {car.status === 'delivered' ? (car.moneyReceived ? 'Dealer paid' : 'Waiting for dealer payment') : 'Not finished'}
+              </span>
+              {showConsignment ? <ChevronUp size={16} className="ml-auto shrink-0" /> : <ChevronDown size={16} className="ml-auto shrink-0" />}
+            </button>
             {showConsignment && (
               <div className="px-5 py-4 bg-orange-500/5 border-b border-orange-500/20 space-y-3">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-8 gap-y-2 text-sm">
@@ -1551,138 +1600,15 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
             )}
           </div>
         )}
-        <div className="flex flex-col md:flex-row">
-          <div className="w-full md:w-72 h-52 md:h-auto bg-obsidian-700/60 flex items-center justify-center flex-shrink-0 relative group">
-            <div
-              className={`absolute inset-0 ${allPhotos.length > 0 ? 'cursor-pointer' : ''}`}
-              onClick={() => allPhotos.length > 0 && openGallery(0)}
-            />
-            {car.photo ? (
-              <img
-                src={thumbUrl(car.photo, 900, 80)!}
-                alt={`${car.make} ${car.model}`}
-                className="w-full h-full object-cover opacity-0 transition-opacity duration-300"
-                loading="lazy"
-                onLoad={(e) => e.currentTarget.classList.replace('opacity-0', 'opacity-100')}
-              />
-            ) : (
-              <CarIcon size={56} className="text-gray-700" />
-            )}
-            {allPhotos.length > 0 && (
-              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1 pointer-events-none">
-                <Image size={24} className="text-white" />
-                <span className="text-white text-xs font-medium">{allPhotos.length} photo{allPhotos.length !== 1 ? 's' : ''}</span>
-              </div>
-            )}
-            {/* Edit Photos button — always visible for director/salesperson */}
-            {(isDirector || isSalesperson) && (
-              <button
-                onClick={() => allPhotos.length > 0 ? openGallery(0) : addPhotoMainRef.current?.click()}
-                className="absolute bottom-2 right-2 z-10 flex items-center gap-1.5 bg-black/70 hover:bg-black/90 text-white px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors border border-white/20"
-              >
-                <Camera size={13} /> {allPhotos.length === 0 ? (car.consignment ? 'Add Photo' : 'Add Photos') : 'Edit Photos'}
-              </button>
-            )}
-            <input ref={addPhotoMainRef} type="file" accept="image/*" {...(!car.consignment && { multiple: true })} className="hidden" onChange={(e) => handleAddPhotos(e.target.files)} />
-          </div>
-
-          <div className="flex-1 p-6">
-            <div className="flex items-start justify-between flex-wrap gap-3">
-              <div>
-                <h1 className="text-2xl font-bold text-white">{car.year} {car.make} {car.model}{car.variant ? ` ${car.variant}` : ''}</h1>
-                <p className="text-gray-400 mt-1">{car.colour} · {car.transmission === 'auto' ? 'Automatic' : 'Manual'}</p>
-              </div>
-              <div className="flex gap-2 flex-wrap">
-                <span className={`px-3 py-1 rounded-full text-sm font-medium ${STATUS_BADGE[car.status] ?? 'bg-gray-500/20 text-gray-400'}`}>
-                  {STATUS_LABEL[car.status] ?? car.status}
-                </span>
-                {(() => {
-                  const caseCount = loanCases.filter(lc => lc.carId === car.id && !['rejected', 'cancelled', 'withdrawn'].includes(lc.status)).length;
-                  return caseCount > 0 ? (
-                    <span className="px-3 py-1 rounded-full text-sm font-medium bg-purple-500/15 text-purple-300 border border-purple-500/30">
-                      {caseCount} ongoing case{caseCount > 1 ? 's' : ''}
-                    </span>
-                  ) : null;
-                })()}
-              </div>
-            </div>
-
-            {/* Current location banner */}
-            {car.status === 'delivered' ? (
-              <div className="mt-4 flex items-center gap-2 bg-violet-500/10 border border-violet-500/20 rounded-lg px-3 py-2">
-                <MapPin size={14} className="text-violet-400 flex-shrink-0" />
-                <span className="text-violet-300 text-sm font-semibold">Delivered</span>
-              </div>
-            ) : hasActiveRepair && car.currentLocation ? (
-              <div className="mt-4 flex items-center gap-2 bg-orange-500/10 border border-orange-500/20 rounded-lg px-3 py-2">
-                <MapPin size={14} className="text-orange-400 flex-shrink-0" />
-                <span className="text-orange-300 text-sm">
-                  Currently at: <span className="font-semibold">{car.currentLocation}</span>
-                </span>
-              </div>
-            ) : (
-              <div className="mt-4 flex items-center gap-2 bg-obsidian-700/40 border border-obsidian-400/40 rounded-lg px-3 py-2">
-                <MapPin size={14} className="text-gray-500 flex-shrink-0" />
-                <span className="text-gray-400 text-sm">Showroom</span>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-5">
-              <InfoItem label="Car Plate" value={car.carPlate || '—'} valueClass={car.carPlate ? 'font-mono font-bold text-gold-300 tracking-wider' : 'text-gray-600'} />
-              <InfoItem label="Mileage" value={formatMileage(car.mileage)} />
-              <InfoItem label="Year" value={String(car.year)} />
-              <InfoItem label="Transmission" value={car.transmission === 'auto' ? 'Automatic' : 'Manual'} />
-              <InfoItem label="Date Added" value={car.dateAdded} />
-              <InfoItem label="Selling Price" value={car.sellingPrice > 0 ? formatRM(car.sellingPrice) : 'TBD'} valueClass="text-gold-400 font-bold" />
-              {isDirectorView && !car.investorFunded && (
-                <>
-                  <InfoItem label="Purchase Price" value={formatRM(car.purchasePrice)} />
-                  <InfoItem label="Repair Costs" value={formatRM(totalRepairCost)} valueClass="text-orange-400" />
-                  <InfoItem label="Misc Costs" value={formatRM(totalMiscCost)} valueClass="text-purple-400" />
-                  {car.priceFloor != null && (
-                    <InfoItem label="Floor Price" value={formatRM(car.priceFloor)} valueClass="text-blue-400 font-semibold" />
-                  )}
-                  {car.isStaffSale && (
-                    <InfoItem label="Staff Sale" value="No commission" valueClass="text-amber-400 font-semibold" />
-                  )}
-                  <InfoItem label="Net Profit" value={formatRM(netProfit)} valueClass={netProfit >= 0 ? 'text-green-400 font-bold' : 'text-red-400 font-bold'} />
-                </>
-              )}
-              <InfoItem label="Assigned Salesperson" value={assignedSalesperson ? shortName(assignedSalesperson.name) : 'Unassigned'} />
-              {car.sourceSalesman && (
-                <InfoItem label={car.sourceType === 'external' ? 'Ext. Salesman' : 'Source Salesman'} value={car.sourceSalesman} valueClass="text-teal-400" />
-              )}
-              {!isAdmin && (car.sourceCommission ?? 0) > 0 && (
-                <InfoItem label={car.sourceType === 'internal' ? 'Sourcing Commission' : 'Ext. Commission'} value={`RM ${(car.sourceCommission ?? 0).toLocaleString()}`} valueClass="text-teal-400 font-semibold" />
-              )}
-              {!isAdmin && car.sourceType === 'external' && (car.intakeCommission ?? 0) > 0 && (
-                <InfoItem label="Intake Bonus" value={`RM ${(car.intakeCommission ?? 0).toLocaleString()}`} valueClass="text-green-400 font-semibold" />
-              )}
-            </div>
-
-            {isDirectorView && (() => {
-              const settlementPayment = payments.find(p => p.type === 'purchase_settlement' && p.carId === car.id && p.status === 'pending');
-              if (!settlementPayment) return null;
-              return (
-                <button
-                  onClick={() => navigate('/payments')}
-                  className="mt-3 w-full flex items-center justify-center gap-1.5 py-2 rounded-lg border border-orange-500/40 bg-orange-500/10 text-orange-300 text-xs font-bold hover:bg-orange-500/20 transition-colors"
-                >
-                  <Banknote size={12} /> Settle {formatRM(companyBankPaymentsEnabled ? paymentBalanceCents(settlementPayment)/100 : settlementPayment.amount)} to {settlementPayment.recipientName}
-                </button>
-              );
-            })()}
-
-            {car.notes && (
-              <div className="mt-4 p-3 bg-obsidian-700/60 rounded-lg border border-obsidian-400/60">
-                <p className="text-gray-500 text-xs font-medium mb-1">Notes</p>
-                <p className="text-gray-300 text-sm">{car.notes}</p>
-              </div>
-            )}
-
-          </div>
-        </div>
       </div>
+      )}
+
+      {car.notes && (
+        <div className="cd-panel cd-notes">
+          <p className="cd-label">Notes</p>
+          <p>{car.notes}</p>
+        </div>
+      )}
 
       {/* ── Green Card ── (sold cars: in the photo viewer instead) */}
       {!summaryMode && (car.greenCard || isAdmin) && (
@@ -1833,37 +1759,37 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
           <button
             onClick={() => setJobTab('repairs')}
             className={`flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-t-lg border-b-2 transition-colors -mb-px ${
-              jobTab === 'repairs' ? 'border-orange-400 text-orange-400' : 'border-transparent text-gray-500 hover:text-gray-300'
+              jobTab === 'repairs' ? 'border-[#E6CB8A] text-[#F5F5F4]' : 'border-transparent text-[#737373] hover:text-[#F5F5F4]'
             }`}
           >
             <Wrench size={14} /> Repair Jobs
-            {carRepairs.length > 0 && <span className="text-xs bg-obsidian-700/60 px-1.5 py-0.5 rounded-full">{carRepairs.length}</span>}
+            {carRepairs.length > 0 && <span className="text-xs text-[#737373] tabular-nums">{carRepairs.length}</span>}
           </button>
           <button
             onClick={() => setJobTab('loans')}
             className={`flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-t-lg border-b-2 transition-colors -mb-px ${
-              jobTab === 'loans' ? 'border-blue-400 text-blue-400' : 'border-transparent text-gray-500 hover:text-gray-300'
+              jobTab === 'loans' ? 'border-[#E6CB8A] text-[#F5F5F4]' : 'border-transparent text-[#737373] hover:text-[#F5F5F4]'
             }`}
           >
             <Banknote size={14} /> Loan Log
-            {(() => { const isSoldDelivered = car.status === 'delivered'; const n = isSoldDelivered ? 0 : customers.filter(c => c.interestedCarId === car.id && c.loanApplications?.length && !c.isTrashed).length; return n > 0 ? <span className="text-xs bg-obsidian-700/60 px-1.5 py-0.5 rounded-full">{n}</span> : null; })()}
+            {(() => { const isSoldDelivered = car.status === 'delivered'; const n = isSoldDelivered ? 0 : customers.filter(c => c.interestedCarId === car.id && c.loanApplications?.length && !c.isTrashed).length; return n > 0 ? <span className="text-xs text-[#737373] tabular-nums">{n}</span> : null; })()}
           </button>
           {(isAdmin || isDirectorView) && (
             <button
               onClick={() => setJobTab('misc')}
               className={`flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-t-lg border-b-2 transition-colors -mb-px ${
-                jobTab === 'misc' ? 'border-purple-400 text-purple-400' : 'border-transparent text-gray-500 hover:text-gray-300'
+                jobTab === 'misc' ? 'border-[#E6CB8A] text-[#F5F5F4]' : 'border-transparent text-[#737373] hover:text-[#F5F5F4]'
               }`}
             >
               <Receipt size={14} /> Misc
-              {(car.miscCosts?.length ?? 0) > 0 && <span className="text-xs bg-obsidian-700/60 px-1.5 py-0.5 rounded-full">{car.miscCosts!.length}</span>}
+              {(car.miscCosts?.length ?? 0) > 0 && <span className="text-xs text-[#737373] tabular-nums">{car.miscCosts!.length}</span>}
             </button>
           )}
           {car.finalDeal && (
             <button
               onClick={() => setJobTab('final_deal')}
               className={`flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-t-lg border-b-2 transition-colors -mb-px ${
-                jobTab === 'final_deal' ? 'border-gold-400 text-gold-400' : 'border-transparent text-gray-500 hover:text-gray-300'
+                jobTab === 'final_deal' ? 'border-[#E6CB8A] text-[#F5F5F4]' : 'border-transparent text-[#737373] hover:text-[#F5F5F4]'
               }`}
             >
               <CheckCircle size={14} /> Final Deal
@@ -2754,77 +2680,82 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
         </div>{/* end left column */}
 
         {/* ── Right Column ── */}
-        <div className="space-y-4 xl:sticky xl:top-24">
+        <div className="cd-side space-y-4 xl:sticky xl:top-0">
+          {/* PC: buttons and facts sit beside the photo */}
+          <div className="hidden xl:block space-y-4">
+            {carActions}
+            {carFactsPanel}
+          </div>
           {/* Financial Summary Card */}
           {isDirectorView && !car.investorFunded && !summaryMode && (
             <div className="bg-card-gradient border border-obsidian-400/70 rounded-xl p-5 space-y-4">
-              <p className="text-white font-semibold text-sm flex items-center gap-2">
-                <TrendingUp size={15} className="text-gold-400" /> Financial Summary
+              <p className="text-[#F5F5F4] font-medium text-[15.5px] flex items-center gap-2">
+                <TrendingUp size={16} className="text-[#E6CB8A]" /> Financial Summary
               </p>
               <div className="space-y-2.5">
                 {/* Asking / Deal Price */}
                 <div className="flex justify-between items-center">
-                  <span className="text-gray-500 text-xs">Asking Price</span>
-                  <span className="text-sm font-medium text-gold-400 font-bold">{formatRM(car.sellingPrice)}</span>
+                  <span className="text-[#A3A3A3] text-[13px]">Asking Price</span>
+                  <span className="text-sm font-medium text-[#E6CB8A] tabular-nums">{formatRM(car.sellingPrice)}</span>
                 </div>
                 {_addOnRevenue > 0 && (
                   <div className="flex justify-between items-center">
-                    <span className="text-gray-500 text-xs">Customer Add-ons</span>
-                    <span className="text-sm font-medium text-emerald-400">+ {formatRM(_addOnRevenue)}</span>
+                    <span className="text-[#A3A3A3] text-[13px]">Customer Add-ons</span>
+                    <span className="text-sm font-medium text-[#9CC5A1] tabular-nums">+ {formatRM(_addOnRevenue)}</span>
                   </div>
                 )}
                 {_loanAmount > 0 && (
                   <div className="flex justify-between items-center">
-                    <span className="text-gray-500 text-xs">Loan Amount</span>
-                    <span className="text-sm font-medium text-red-400">− {formatRM(_loanAmount)}</span>
+                    <span className="text-[#A3A3A3] text-[13px]">Loan Amount</span>
+                    <span className="text-sm font-medium text-[#D4D4D4] tabular-nums">− {formatRM(_loanAmount)}</span>
                   </div>
                 )}
                 {_discount > 0 && (
                   <div className="flex justify-between items-center">
-                    <span className="text-gray-500 text-xs">Discount</span>
-                    <span className="text-sm font-medium text-red-400">− {formatRM(_discount)}</span>
+                    <span className="text-[#A3A3A3] text-[13px]">Discount</span>
+                    <span className="text-sm font-medium text-[#D4D4D4] tabular-nums">− {formatRM(_discount)}</span>
                   </div>
                 )}
                 {_dealPrice !== car.sellingPrice && _discount === 0 && (
                   <div className="flex justify-between items-center">
-                    <span className="text-gray-500 text-xs">Deal Price</span>
-                    <span className="text-sm font-medium text-gold-300">{formatRM(_dealPrice)}</span>
+                    <span className="text-[#A3A3A3] text-[13px]">Deal Price</span>
+                    <span className="text-sm font-medium text-[#E6CB8A] tabular-nums">{formatRM(_dealPrice)}</span>
                   </div>
                 )}
                 <div className="flex justify-between items-center">
-                  <span className="text-gray-500 text-xs">Purchase Price</span>
-                  <span className="text-sm font-medium text-white">− {formatRM(car.purchasePrice + (_sourceCommission))}</span>
+                  <span className="text-[#A3A3A3] text-[13px]">Purchase Price</span>
+                  <span className="text-sm font-medium text-[#D4D4D4] tabular-nums">− {formatRM(car.purchasePrice + (_sourceCommission))}</span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-gray-500 text-xs">Repair Costs</span>
-                  <span className="text-sm font-medium text-orange-400">− {formatRM(totalRepairCost)}</span>
+                  <span className="text-[#A3A3A3] text-[13px]">Repair Costs</span>
+                  <span className="text-sm font-medium text-[#D4D4D4] tabular-nums">− {formatRM(totalRepairCost)}</span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-gray-500 text-xs">Misc Costs</span>
-                  <span className="text-sm font-medium text-purple-400">− {formatRM(totalMiscCost)}</span>
+                  <span className="text-[#A3A3A3] text-[13px]">Misc Costs</span>
+                  <span className="text-sm font-medium text-[#D4D4D4] tabular-nums">− {formatRM(totalMiscCost)}</span>
                 </div>
                 {_disbursementCharges > 0 && (
                   <div className="flex justify-between items-center">
-                    <span className="text-gray-500 text-xs">Disbursement Charges</span>
-                    <span className="text-sm font-medium text-red-400">− {formatRM(_disbursementCharges)}</span>
+                    <span className="text-[#A3A3A3] text-[13px]">Disbursement Charges</span>
+                    <span className="text-sm font-medium text-[#D4D4D4] tabular-nums">− {formatRM(_disbursementCharges)}</span>
                   </div>
                 )}
-                {car.consignment && (car.panelChargeAmount??0)>0 && <div className="flex justify-between items-center"><span className="text-gray-500 text-xs">Panel Charge</span><span className="text-sm text-red-400">− {formatRM(car.panelChargeAmount!)}</span></div>}
+                {car.consignment && (car.panelChargeAmount??0)>0 && <div className="flex justify-between items-center"><span className="text-[#A3A3A3] text-[13px]">Panel Charge</span><span className="text-sm text-[#D4D4D4] tabular-nums">− {formatRM(car.panelChargeAmount!)}</span></div>}
                 <div className="flex justify-between items-center">
-                  <span className="text-gray-500 text-xs">Commission</span>
-                  <span className={`text-sm font-medium ${car.isStaffSale || car.waiveCommission ? 'text-amber-400' : 'text-gray-300'}`}>
+                  <span className="text-[#A3A3A3] text-[13px]">Commission</span>
+                  <span className={`text-sm font-medium ${car.isStaffSale || car.waiveCommission ? 'text-[#E7B877]' : 'text-[#D4D4D4] tabular-nums'}`}>
                     {car.isStaffSale ? 'Waived (Staff)' : car.waiveCommission ? 'Waived' : `− ${formatRM(_commission)}`}
                   </span>
                 </div>
                 {_intakeCommission > 0 && (
                   <div className="flex justify-between items-center">
-                    <span className="text-gray-500 text-xs">Intake Bonus</span>
-                    <span className="text-sm font-medium text-gray-300">− {formatRM(_intakeCommission)}</span>
+                    <span className="text-[#A3A3A3] text-[13px]">Intake Bonus</span>
+                    <span className="text-sm font-medium text-[#D4D4D4] tabular-nums">− {formatRM(_intakeCommission)}</span>
                   </div>
                 )}
-                <div className="pt-2 border-t border-obsidian-400/30 flex justify-between items-center">
-                  <span className="text-gray-400 text-xs font-semibold">Net Profit</span>
-                  <span className={`text-base font-bold ${netProfit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{formatRM(netProfit)}</span>
+                <div className="pt-2 border-t border-white/10 flex justify-between items-center">
+                  <span className="text-[#F5F5F4] text-[13.5px] font-medium">Net Profit</span>
+                  <span className={`text-lg font-normal tabular-nums ${netProfit >= 0 ? 'text-[#9CC5A1]' : 'text-[#E8917C]'}`}>{formatRM(netProfit)}</span>
                 </div>
               </div>
             </div>
@@ -3875,11 +3806,12 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
   );
 }
 
-function InfoItem({ label, value, valueClass }: { label: string; value: string; valueClass?: string }) {
+// One fact on the car page: small grey label, value under it.
+function Fact({ label, value, tone }: { label: string; value: string; tone?: string }) {
   return (
-    <div>
-      <p className="text-gray-500 text-xs font-medium">{label}</p>
-      <p className={`text-sm mt-0.5 ${valueClass ?? 'text-gray-200'}`}>{value}</p>
+    <div className="cd-fact">
+      <dt>{label}</dt>
+      <dd className={tone}>{value}</dd>
     </div>
   );
 }
