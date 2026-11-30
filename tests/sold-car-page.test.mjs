@@ -48,3 +48,43 @@ test('buyer details and phone links', () => {
   assert.equal(phoneLink('+60 12-345 6789'), 'tel:+60123456789');
   assert.equal(phoneLink('n/a'), null);
 });
+
+import { moneyCheck } from '../src/lib/soldCarPage.ts';
+const deal = (o = {}) => ({ priceCents: 40_000_00, addOns: [{ label: 'Insurance', cents: 1_500_00 }, { label: 'Tinted', cents: 300_00 }], totalCents: 41_800_00,
+  depositCents: 1_000_00, depositProof: false, downCents: 0, loan: { bank: 'Aeon', cents: 38_000_00 }, trade: null, receiptUploaded: false, refundSent: false, ...o });
+
+test('money in: deposit, loan and balance add up to the deal, add-ons included', () => {
+  const m = moneyCheck(deal(), { customerPaidCents: 0, spareCents: 0, loanIn: true });
+  assert.deepEqual(m.pieces.map((p) => [p.id, p.cents, p.state]), [['deposit', 1_000_00, 'waiting'], ['loan', 38_000_00, 'in'], ['balance', 2_800_00, 'waiting']]);
+  assert.equal(m.expectedCents, 41_800_00);
+  assert.equal(m.leftCents, 3_800_00);
+  assert.equal(m.allIn, false);
+});
+
+test('money in: customer money fills the deposit first, then the balance, never twice', () => {
+  const part = moneyCheck(deal(), { customerPaidCents: 1_500_00, spareCents: 0, loanIn: true });
+  assert.equal(part.pieces[0].state, 'in');
+  assert.equal(part.pieces[2].state, 'part');
+  assert.equal(part.pieces[2].inCents, 500_00);
+  assert.equal(part.leftCents, 2_300_00);
+  const all = moneyCheck(deal(), { customerPaidCents: 1_000_00, spareCents: 2_800_00, loanIn: true });
+  assert.equal(all.allIn, true);
+});
+
+test('money in: proofs count when no money is recorded; a trade-in is not money', () => {
+  const m = moneyCheck(deal({ depositProof: true, receiptUploaded: true, trade: { label: 'Myvi', cents: 2_000_00 } }), { customerPaidCents: 0, spareCents: 0, loanIn: false });
+  assert.deepEqual(m.pieces.map((p) => [p.id, p.state]), [['deposit', 'in'], ['loan', 'waiting'], ['trade', 'not_money'], ['balance', 'in']]);
+  assert.equal(m.pieces[3].cents, 800_00);
+  assert.equal(m.leftCents, 38_000_00);
+});
+
+test('money in: a loan bigger than the deal means paying the customer back', () => {
+  const m = moneyCheck(deal({ depositCents: 0, loan: { bank: 'Aeon', cents: 42_300_00 } }), { customerPaidCents: 0, spareCents: 0, loanIn: true });
+  assert.deepEqual(m.pieces.map((p) => [p.id, p.cents, p.state]), [['loan', 42_300_00, 'in'], ['refund', 500_00, 'pay_back']]);
+  assert.equal(m.allIn, true);
+});
+
+test('money in: add-ons that do not add up to the total show as other add-ons', () => {
+  const m = moneyCheck(deal({ totalCents: 42_000_00 }), { customerPaidCents: 0, spareCents: 0, loanIn: true });
+  assert.deepEqual(m.addOns.at(-1), { label: 'Other add-ons', cents: 200_00 });
+});

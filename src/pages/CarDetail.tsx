@@ -85,7 +85,7 @@ import { tradeInFigures, PANEL_TBC } from '../utils/tradeIn';
 import { getCaseCompletion } from '../utils/caseCompletion';
 import { buildDealReceiptPdf, uploadDealReceipt } from '../utils/generateDealReceipt';
 import { buildConsignmentSettlementPdf, buildConsignmentSummaryPdf, ConsignmentSettlementInput } from '../utils/generateConsignmentSettlement';
-import { buyerOf, carInfoRows, dealerSaleOf, repairDetail } from '../lib/soldCarPage';
+import { buyerOf, carInfoRows, dealerSaleOf, repairDetail, type MoneyDeal } from '../lib/soldCarPage';
 import { buildDealerInvoicePdf, DealerInvoiceInput } from '../utils/generateDealerInvoice';
 import { buildTradeInCar } from '../utils/tradeIn';
 import { toast } from '../utils/toast';
@@ -1099,6 +1099,23 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
     ];
     return { sellingPrice, discount, insurance, bankProduct, additionalItems, additionalTotal, loanAmount, bookingFee, balance, plusLines, minusLines };
   })();
+  // Money in checklist: what the customer pays, piece by piece (the new page fills in what came in).
+  const moneyDeal: MoneyDeal | null = dealFig && dealWo && !car.outgoingConsignment ? (() => {
+    const toCents = (n: number) => Math.round((n || 0) * 100);
+    const tf = tradeInFigures(dealWo);
+    const priceCents = toCents(dealFig.sellingPrice - dealFig.discount);
+    return {
+      priceCents,
+      addOns: dealFig.plusLines.map((l) => ({ label: l.label, cents: toCents(l.amount) })),
+      totalCents: priceCents + toCents(dealFig.insurance) + toCents(dealFig.bankProduct) + toCents(dealFig.additionalTotal) + toCents(tf.autoTopUp),
+      depositCents: toCents(dealFig.bookingFee), depositProof: !!dealCustomer?.bookingFeeReceiptUrl,
+      downCents: 'downpayment' in dealWo ? toCents(dealWo.downpayment) : 0,
+      loan: dealIsLoan ? { bank: car.finalDeal?.bank || dealCustomer?.loanWorkOrder?.bank || 'Bank', cents: toCents(dealFig.loanAmount) } : null,
+      trade: tf.credit > 0 ? { label: [dealWo.tradeInMake, dealWo.tradeInModel, dealWo.tradeInPlate].filter(Boolean).join(' ') || 'Trade-in car', cents: toCents(tf.credit) } : null,
+      receiptUploaded: !!car.collectionReceiptUrl,
+      refundSent: refundClaim?.status === 'transferred',
+    };
+  })() : null;
   // Car sent to another dealer: the invoice we send them (old page and the new Dealer sale stage).
   const downloadDealerInvoice = async () => {
     const oc = car.outgoingConsignment;
@@ -1288,6 +1305,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
           dealerPanel={consignmentPanel}
           consignDocs={car.consignment && car.finalDeal ? { busy: generatingConsignDoc, onDownload: (k) => void downloadConsignDoc(k) } : undefined}
           onRecordSettlement={isDirector && tradeInChild ? recordTradeInSettlement : undefined}
+          moneyDeal={moneyDeal}
           moneyPlan={car.outgoingConsignment || car.consignmentFinanceOpen ? undefined : (() => {
             const lwo = dealCustomer?.loanWorkOrder;
             const bank = lwo?.bank ?? (car.finalDeal?.bank && car.finalDeal.bank.toLowerCase() !== 'cash' ? car.finalDeal.bank : undefined);

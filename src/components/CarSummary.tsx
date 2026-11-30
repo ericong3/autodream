@@ -13,7 +13,7 @@ import { PANEL_TBC } from '../utils/tradeIn';
 import { getCommissionMonth } from '../utils/generatePayments';
 import CompanyBankPaymentDialog from './CompanyBankPaymentDialog';
 import CompanyPaymentDocuments from './CompanyPaymentDocuments';
-import { phoneLink, type Buyer, type DealerSale, type RepairDetail } from '../lib/soldCarPage';
+import { moneyCheck as buildMoneyCheck, phoneLink, type Buyer, type DealerSale, type MoneyDeal, type MoneyPiece, type RepairDetail } from '../lib/soldCarPage';
 import './carSummary.css';
 
 export type ProfitRow = { label: string; amount: number };
@@ -72,7 +72,7 @@ const cents = (rm: number) => Math.round(rm * 100);
  * (Sold → Money in → Bills paid → Dealer → Paperwork → Closed). Any stage can
  * be opened at any time; each one ends with a button to the next.
  */
-export default function CarSummary({ car, actorId, role, profit, costs, buyerName, salespersonName, onOpenMedia, onEditDeal, onAddRepair, onAddMisc, deal, generatingReceipt, onReceipt, delivery, dealerPanel, refund, billCosts, onPanelCharge, records, investorLink, moneyPlan, onRecordSettlement, consignDocs, buyer, consignOut, dealerSaleRetry }: {
+export default function CarSummary({ car, actorId, role, profit, costs, buyerName, salespersonName, onOpenMedia, onEditDeal, onAddRepair, onAddMisc, deal, generatingReceipt, onReceipt, delivery, dealerPanel, refund, billCosts, onPanelCharge, records, investorLink, moneyPlan, onRecordSettlement, consignDocs, buyer, consignOut, dealerSaleRetry, moneyDeal }: {
   car: Car; actorId: string; role: string; profit: number | null; costs: ProfitRow[];
   buyerName?: string; salespersonName?: string;
   onOpenMedia: (tab: 'photos' | 'card') => void;
@@ -87,6 +87,8 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   consignOut?: (DealerSale & { invoice?: { busy: boolean; run: () => void }; onFinish?: () => void }) | null;
   /** A dealer sale whose save did not finish: retry the same save. */
   dealerSaleRetry?: { busy: boolean; run: () => void; error?: string } | null;
+  /** The customer's deal piece by piece, for the Money in checklist. */
+  moneyDeal?: MoneyDeal | null;
 }) {
   const director = role === 'director';
   const cases = useInvestorQuery(`car-cases:${actorId}`, loadCarCases);
@@ -177,6 +179,13 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const loanWaiting = moneyPlan?.kind === 'loan' && !moneyPlan.received && !loanLine;
   const cashWaiting = moneyPlan?.kind === 'cash' && !moneyPlan.received && moneyItems.length === 0 && entries.length === 0;
   const loanItem = moneyItems.find((m) => m.p.type === 'loan_disbursement');
+  // Money in checklist: the deal piece by piece, filled by the money recorded on this car.
+  const check = moneyDeal ? buildMoneyCheck(moneyDeal, {
+    customerPaidCents: moneyItems.filter((m) => m.p.type === 'customer_collection').reduce((s, m) => s + (m.covered ? cents(m.p.amount) : cents(m.p.amount) - m.left), 0),
+    spareCents: unallocated,
+    loanIn: loanItem ? loanItem.covered : !!moneyPlan?.received || !!car.moneyReceived,
+  }) : null;
+  const checkMoney = check ? check.pieces.filter((p) => p.state === 'in' || p.state === 'part' || p.state === 'waiting') : [];
   const needsSync = !!moneyPlan && !moneyPlan.received && !money.loading && entries.length > 0 && (moneyPlan.kind === 'loan' ? !!loanItem?.covered : c?.toCollectCents === 0);
   useEffect(() => { if (needsSync && !synced.current && moneyPlan?.onReceived) { synced.current = true; moneyPlan.onReceived(); } }, [needsSync, moneyPlan]);
   const loanContext = (paymentId: string, leftCents: number): LoanContext => ({
@@ -210,7 +219,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
     { id: 'sold', done: true },
     ...(consignOut ? [{ id: 'dealer' as const, done: consignOut.finished }] : []),
     ...(delivery ? [{ id: 'delivered' as const, done: delivery.done && !delivery.notBooked }] : []),
-    { id: 'money', done: c.toCollectCents === 0 && !loanWaiting && !cashWaiting },
+    { id: 'money', done: c.toCollectCents === 0 && !loanWaiting && !cashWaiting && (!check || check.allIn) },
     { id: 'bills', done: financeLoaded && billsLeft === 0 },
     ...(consignmentIn ? [{ id: 'dealer' as const, done: !!car.consignmentFinanceOpen && !c.dealerNotApproved }] : []),
     { id: 'paper', done: paperwork === 0 },
@@ -229,7 +238,8 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const copy: Record<StageId, [string, string]> = {
     sold: ['The car is sold', 'Who bought it, for how much, and who sold it.'],
     delivered: [delivery?.done ? (delivery.notBooked ? 'Delivered · book the sale into the accounts' : 'Delivered to the buyer') : 'Hand the car to the buyer', 'The customer’s part must be in before the car leaves. Add the delivery photo when you mark it delivered.'],
-    money: [loanWaiting ? `Waiting for the bank loan · ${moneyPlan?.bank ?? ''}` : cashWaiting ? 'Cash from the customer not marked yet' : c && c.toCollectCents > 0 ? `Collect ${formatCents(c.toCollectCents)}` : 'All money is in', 'Mark each payment when it reaches the bank. Add the bank slip if you have it.'],
+    money: [loanWaiting ? `Waiting for the bank loan · ${moneyPlan?.bank ?? ''}` : check && !check.allIn ? `${formatCents(check.leftCents)} still to collect` : cashWaiting ? 'Cash from the customer not marked yet' : c && c.toCollectCents > 0 ? `Collect ${formatCents(c.toCollectCents)}` : 'All money is in',
+      check ? 'Everything the customer pays, piece by piece. Mark each piece when it reaches the bank.' : 'Mark each payment when it reaches the bank. Add the bank slip if you have it.'],
     bills: [!financeLoaded ? 'Loading the bills…' : billsLeft ? `${billsLeft} still to pay or finish` : 'All bills are paid', 'Each bill: the admin uploads the invoice, you pay, the admin uploads the proof of payment.'],
     dealer: consignOut
       ? [!consignOut.finished ? `Finish the sale to ${consignOut.dealer}` : consignOut.paid ? `${consignOut.dealer} has paid` : `Sold to ${consignOut.dealer}`,
@@ -306,6 +316,27 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
     const amountCents = x.amount === null ? 0 : cents(x.amount);
     return { key: x.id, cat: catOfCost(x), amountCents, node: lineRow(x.id, x.name, x.sub, x.amount === null ? null : amountCents, paid, status, null, costMenu(x), undefined, x.detail ? repairMore(x.detail) : undefined) };
   };
+  // Money in checklist: the mark and the button for each piece of the deal.
+  const pieceMark = (piece: MoneyPiece) => piece.state === 'not_money'
+    ? <span aria-hidden="true" className="w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 bg-white/[0.06] text-gray-400"><CarIcon size={14} /></span>
+    : piece.state === 'part' ? <span aria-hidden="true" className="w-7 h-7 rounded-full flex-shrink-0 border-2 border-[#EAB820]" style={{ background: 'linear-gradient(90deg, rgba(234,184,32,.55) 50%, transparent 50%)' }} />
+    : tick(piece.state === 'in' || piece.state === 'paid_back');
+  const pieceAction = (piece: MoneyPiece): ReactNode => {
+    if (piece.state !== 'waiting' && piece.state !== 'part') return null;
+    if (piece.id === 'loan') {
+      if (loanWaiting && moneyPlan) return <span className="flex gap-2">
+        {moneyPlan.status === 'pending' && moneyPlan.onProcessing && <button type="button" className={ghostBtn} onClick={moneyPlan.onProcessing}>Mark processing</button>}
+        <button type="button" className={goldBtn} onClick={() => { setSetupError(''); setSetup(moneyPlan.expected > 0 ? moneyPlan.expected.toFixed(2) : (piece.cents / 100).toFixed(2)); }}>Disbursed</button>
+      </span>;
+      if (loanItem && !loanItem.covered) return <button type="button" className={goldBtn} onClick={() => setRecording({ amountCents: loanItem.left, note: piece.label, loan: loanContext(loanItem.p.id, loanItem.left) })}>Mark received</button>;
+      return null;
+    }
+    if (piece.id === 'deposit' || piece.id === 'down' || piece.id === 'balance') {
+      const left = piece.cents - piece.inCents;
+      return <button type="button" className={goldBtn} onClick={() => setRecording({ amountCents: left, note: `${piece.label}${buyerName ? ' · ' + buyerName : ''}` })}>Mark received</button>;
+    }
+    return null;
+  };
   const tick = (on: boolean) => <span aria-hidden="true" className={`w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 ${on ? 'bg-emerald-400 text-emerald-950' : 'border-2 border-white/20'}`}>{on && <Check size={15} strokeWidth={3} />}</span>;
 
   return (
@@ -340,7 +371,8 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                 <h2 className="text-white text-xl font-semibold leading-snug mt-1">{copy[shown][0]}</h2>
                 <p className="text-sm text-[#C9C3B3] mt-1">{copy[shown][1]}</p>
               </div>
-              {shown === 'money' && moneyItems.length > 0 && <span className="flex-shrink-0 cs-chip cs-chip-gold">{moneyItems.filter((m) => m.covered).length} of {moneyItems.length} received</span>}
+              {shown === 'money' && check && checkMoney.length > 0 && <span className={`flex-shrink-0 cs-chip ${check.allIn ? 'cs-chip-green' : 'cs-chip-gold'}`}>{checkMoney.filter((p) => p.state === 'in').length} of {checkMoney.length} in</span>}
+              {shown === 'money' && !check && moneyItems.length > 0 && <span className="flex-shrink-0 cs-chip cs-chip-gold">{moneyItems.filter((m) => m.covered).length} of {moneyItems.length} received</span>}
             </div>
 
             <div className="space-y-4 lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
@@ -406,7 +438,28 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
             </div>}
 
             {shown === 'money' && <div className="space-y-2">
-              {loanWaiting && moneyPlan && <div className={`${row} flex flex-wrap items-center gap-3`}>
+              {check && <>
+                <div className={`${row} space-y-1.5`}>
+                  <p className="text-sm font-semibold text-white pb-0.5">What the customer pays</p>
+                  <div className="flex justify-between gap-3 text-sm"><span className="text-gray-300">Car price</span><span className="cs-num text-gray-200">{formatCents(check.priceCents)}</span></div>
+                  {check.addOns.map((a, i) => <div key={i} className="flex justify-between gap-3 text-sm"><span className="text-gray-300 min-w-0 truncate">+ {a.label}</span><span className="cs-num text-gray-200 whitespace-nowrap">{formatCents(a.cents)}</span></div>)}
+                  <div className="flex justify-between gap-3 pt-2 mt-1 border-t border-white/[0.08]"><span className="text-sm font-semibold text-white">Total</span><span className="cs-num text-sm font-bold text-white">{formatCents(check.totalCents)}</span></div>
+                </div>
+                <p className="text-sm font-semibold text-white pt-2">How it is paid</p>
+                {check.pieces.map((piece) => <div key={piece.id} className={`${row} flex flex-wrap items-center gap-3`}>
+                  {pieceMark(piece)}
+                  <div className="flex-1 min-w-[150px]"><p className="text-sm text-white truncate">{piece.label}</p>
+                    <p className={`text-xs ${piece.state === 'in' || piece.state === 'paid_back' ? 'text-emerald-300/90' : piece.state === 'not_money' ? 'text-gray-400' : 'text-[#F3C969]'}`}>{piece.how}</p></div>
+                  <p className={`cs-num text-sm font-semibold whitespace-nowrap ${piece.state === 'not_money' ? 'text-gray-400' : 'text-white'}`}>{piece.state === 'pay_back' || piece.state === 'paid_back' ? '− ' : ''}{formatCents(piece.cents)}</p>
+                  {director && pieceAction(piece)}
+                </div>)}
+                {checkMoney.length > 0 && <div className="pt-1 space-y-1.5">
+                  <div className="flex justify-between gap-3 text-sm"><span className="text-gray-300">Money in so far</span><span className="cs-num text-white">{formatCents(check.inCents)} <span className="text-gray-400">of {formatCents(check.expectedCents)}</span></span></div>
+                  <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden" role="progressbar" aria-label="Money in so far" aria-valuemin={0} aria-valuemax={100} aria-valuenow={check.expectedCents ? Math.round(check.inCents / check.expectedCents * 100) : 100}>
+                    <div className={`h-full rounded-full ${check.allIn ? 'bg-emerald-400' : 'bg-[#EAB820]'}`} style={{ width: `${check.expectedCents ? Math.min(100, check.inCents / check.expectedCents * 100) : 100}%` }} /></div>
+                </div>}
+              </>}
+              {!check && loanWaiting && moneyPlan && <div className={`${row} flex flex-wrap items-center gap-3`}>
                 {tick(false)}
                 <div className="flex-1 min-w-[140px]"><p className="text-sm text-white truncate">Bank loan · {moneyPlan.bank}</p>
                   <p className="text-xs text-gray-400">{moneyPlan.status === 'processing' ? 'Bank processing' : 'Awaiting disbursement'} · same as the Delivered tab</p></div>
@@ -423,13 +476,13 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                 <div className="flex gap-2"><button type="button" className={ghostBtn} onClick={() => setSetup(null)}>Cancel</button>
                   <button type="button" className={`${goldBtn} disabled:opacity-40`} disabled={setupBusy || !setupCents} onClick={() => void setupLoan()}>{setupBusy ? 'Saving…' : 'Continue'}</button></div>
               </div>}
-              {cashWaiting && <div className={`${row} flex flex-wrap items-center gap-3`}>
+              {!check && cashWaiting && <div className={`${row} flex flex-wrap items-center gap-3`}>
                 {tick(false)}
                 <div className="flex-1 min-w-[140px]"><p className="text-sm text-white">Cash from the customer</p><p className="text-xs text-gray-400">Not marked received yet · same as the Delivered tab</p></div>
                 {director && <button type="button" className={goldBtn} onClick={() => setRecording({ note: 'Cash from the customer' })}>Mark received</button>}
               </div>}
-              {!loanWaiting && !cashWaiting && moneyItems.length === 0 && entries.length === 0 && <p className="text-sm text-gray-300">No money is expected for this car.</p>}
-              {moneyItems.map(({ p, left, covered }) => <div key={p.id} className={`${row} flex flex-wrap items-center gap-3`}>
+              {!check && !loanWaiting && !cashWaiting && moneyItems.length === 0 && entries.length === 0 && <p className="text-sm text-gray-300">No money is expected for this car.</p>}
+              {moneyItems.filter(({ p }) => !check || (p.type !== 'customer_collection' && p.type !== 'loan_disbursement')).map(({ p, left, covered }) => <div key={p.id} className={`${row} flex flex-wrap items-center gap-3`}>
                 {tick(covered)}
                 <div className="flex-1 min-w-[140px]"><p className="text-sm text-white truncate">{IN_LABEL[p.type] ?? words(p.type)}{p.recipientName ? ` · ${p.recipientName}` : ''}</p>
                   <p className="text-xs text-gray-400">{covered ? 'Received' : left < cents(p.amount) ? `${formatCents(left)} still to come` : 'Waiting'}</p></div>
@@ -437,14 +490,14 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                 {director && !covered && <button type="button" className={goldBtn} onClick={() => setRecording({ amountCents: left, note: `${IN_LABEL[p.type] ?? words(p.type)}${p.recipientName ? ' · ' + p.recipientName : ''}`, ...(p.type === 'loan_disbursement' ? { loan: loanContext(p.id, left) } : {}) })}>Mark received</button>}
               </div>)}
               {entries.length > 0 && <div className="pt-1 space-y-1.5">
-                <p className="text-xs text-gray-400">Recorded</p>
+                <p className="text-xs text-gray-400">{check ? 'Recorded in the bank for this car' : 'Recorded'}</p>
                 {entries.map((e) => <div key={e.id} className="flex items-center justify-between gap-3 rounded-xl bg-emerald-500/[0.06] border border-emerald-500/20 px-4 py-2.5">
                   <div className="min-w-0"><p className="text-sm text-white truncate">{new Date(e.receivedOn).toLocaleDateString('en-MY')} · {e.bankName}{e.note ? ` · ${e.note}` : ''}</p>{!!e.deductionsCents && <p className="text-xs text-gray-400 truncate" title={(e.deductions ?? []).map((d) => `${d.label} ${formatCents(d.amountCents)}`).join(', ')}>+ {formatCents(e.deductionsCents)} deducted ({(e.deductions ?? []).length} items) · loan covered {formatCents(e.amountCents + e.deductionsCents)}</p>}</div>
                   <span className="flex items-center gap-2 flex-shrink-0"><span className={`text-[11px] px-2 py-0.5 rounded-full ${e.hasSlip ? 'bg-emerald-900/70 text-emerald-200' : 'bg-[#3A2C0E] text-[#F3C969]'}`}>{e.hasSlip ? 'Slip ✓' : 'No slip'}</span><span className="text-sm font-semibold text-emerald-300">{formatCents(e.amountCents)}</span></span>
                 </div>)}
               </div>}
               {director && <button type="button" className="text-sm text-gold-400 min-h-[40px]" onClick={() => setRecording({})}>+ Other money received</button>}
-              {expectedCents > 0 && <p className="text-xs text-gray-500">Expected in total: {formatCents(expectedCents)}</p>}
+              {!check && expectedCents > 0 && <p className="text-xs text-gray-500">Expected in total: {formatCents(expectedCents)}</p>}
             </div>}
 
             {shown === 'bills' && (() => {

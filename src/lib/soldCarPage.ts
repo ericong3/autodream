@@ -64,3 +64,77 @@ export function phoneLink(phone: string): string | null {
   const n = phone.replace(/[^\d+]/g, '').replace(/(?!^)\+/g, '');
   return n.replace(/\D/g, '').length >= 7 ? 'tel:' + n : null;
 }
+
+// ── Money in: every ringgit of the customer's deal, and whether it has come in ──
+
+export type MoneyPieceId = 'deposit' | 'down' | 'loan' | 'trade' | 'balance' | 'refund';
+export type MoneyPieceState = 'in' | 'part' | 'waiting' | 'not_money' | 'pay_back' | 'paid_back';
+export type MoneyPiece = { id: MoneyPieceId; label: string; cents: number; inCents: number; state: MoneyPieceState; how: string };
+export type MoneyDeal = {
+  /** Car price after any discount. */
+  priceCents: number;
+  /** Insurance, bank product, add-on items, settlement top-up. */
+  addOns: { label: string; cents: number }[];
+  /** What the customer pays in all: price plus every add-on. */
+  totalCents: number;
+  depositCents: number; depositProof: boolean;
+  downCents: number;
+  loan: { bank: string; cents: number } | null;
+  trade: { label: string; cents: number } | null;
+  /** The collection receipt is uploaded (the old way of proving the balance was paid). */
+  receiptUploaded: boolean;
+  /** The pay-back to the customer is already sent (only when the loan is more than the deal). */
+  refundSent: boolean;
+};
+export type MoneyFound = {
+  /** Customer money already recorded on this car's customer payment. */
+  customerPaidCents: number;
+  /** Money recorded for this car in the bank that is not matched to anything yet. */
+  spareCents: number;
+  loanIn: boolean;
+};
+export type MoneyCheck = {
+  totalCents: number; addOns: { label: string; cents: number }[]; priceCents: number;
+  pieces: MoneyPiece[]; expectedCents: number; inCents: number; leftCents: number; allIn: boolean;
+};
+
+/**
+ * Lays the deal out piece by piece: deposit, down payment, bank loan, trade-in,
+ * and the balance paid when the car is collected. Customer money found on the
+ * car (recorded payments first, then unmatched bank money) fills the customer's
+ * pieces in that order, so nothing is counted twice.
+ */
+export function moneyCheck(deal: MoneyDeal, found: MoneyFound): MoneyCheck {
+  const addOnSum = deal.addOns.reduce((s, a) => s + a.cents, 0);
+  const extra = deal.totalCents - deal.priceCents - addOnSum;
+  const addOns = extra !== 0 ? [...deal.addOns, { label: 'Other add-ons', cents: extra }] : deal.addOns;
+  const loanCents = deal.loan?.cents ?? 0, tradeCents = deal.trade?.cents ?? 0;
+  const balance = deal.totalCents - deal.depositCents - deal.downCents - loanCents - tradeCents;
+  let pool = Math.max(0, found.customerPaidCents) + Math.max(0, found.spareCents);
+  const take = (cents: number) => { const got = Math.min(pool, cents); pool -= got; return got; };
+  const customerPiece = (id: MoneyPieceId, label: string, cents: number, proof: string | null): MoneyPiece => {
+    const got = take(cents);
+    if (got >= cents) return { id, label, cents, inCents: cents, state: 'in', how: 'In · recorded on this car' };
+    if (proof) return { id, label, cents, inCents: cents, state: 'in', how: `In · ${proof}` };
+    return got > 0
+      ? { id, label, cents, inCents: got, state: 'part', how: `${fmt(cents - got)} still to come` }
+      : { id, label, cents, inCents: 0, state: 'waiting', how: 'Not marked received yet' };
+  };
+  const pieces: MoneyPiece[] = [];
+  if (deal.depositCents > 0) pieces.push(customerPiece('deposit', 'Deposit (booking fee)', deal.depositCents, deal.depositProof ? 'proof uploaded' : null));
+  if (deal.downCents > 0) pieces.push(customerPiece('down', 'Down payment', deal.downCents, null));
+  if (deal.loan && loanCents > 0) pieces.push({ id: 'loan', label: `Bank loan · ${deal.loan.bank}`, cents: loanCents, inCents: found.loanIn ? loanCents : 0,
+    state: found.loanIn ? 'in' : 'waiting', how: found.loanIn ? 'In · the bank has paid' : 'Waiting for the bank' });
+  if (deal.trade && tradeCents > 0) pieces.push({ id: 'trade', label: `Trade-in · ${deal.trade.label}`, cents: tradeCents, inCents: 0, state: 'not_money', how: 'A car, not money' });
+  if (balance > 0) pieces.push(customerPiece('balance', 'Balance when the car is collected', balance, deal.receiptUploaded ? 'collection receipt uploaded' : null));
+  if (balance < 0) pieces.push({ id: 'refund', label: 'We pay back to the customer', cents: -balance, inCents: 0,
+    state: deal.refundSent ? 'paid_back' : 'pay_back', how: deal.refundSent ? 'Paid back' : 'The loan is more than the deal · send it from the Final deal tab' });
+  const money = pieces.filter((p) => p.state === 'in' || p.state === 'part' || p.state === 'waiting');
+  const expectedCents = money.reduce((s, p) => s + p.cents, 0);
+  const inCents = money.reduce((s, p) => s + p.inCents, 0);
+  return { totalCents: deal.totalCents, addOns, priceCents: deal.priceCents, pieces, expectedCents, inCents, leftCents: expectedCents - inCents, allIn: expectedCents === inCents };
+}
+
+function fmt(cents: number) {
+  return 'RM ' + (cents / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
