@@ -114,21 +114,21 @@ export function moneyCheck(deal: MoneyDeal, found: MoneyFound): MoneyCheck {
   const take = (cents: number) => { const got = Math.min(pool, cents); pool -= got; return got; };
   const customerPiece = (id: MoneyPieceId, label: string, cents: number, proof: string | null): MoneyPiece => {
     const got = take(cents);
-    if (got >= cents) return { id, label, cents, inCents: cents, state: 'in', how: 'In · recorded on this car' };
-    if (proof) return { id, label, cents, inCents: cents, state: 'in', how: `In · ${proof}` };
+    if (got >= cents) return { id, label, cents, inCents: cents, state: 'in', how: 'Received' };
+    if (proof) return { id, label, cents, inCents: cents, state: 'in', how: proof };
     return got > 0
-      ? { id, label, cents, inCents: got, state: 'part', how: `${fmt(cents - got)} still to come` }
-      : { id, label, cents, inCents: 0, state: 'waiting', how: 'Not marked received yet' };
+      ? { id, label, cents, inCents: got, state: 'part', how: `${fmt(cents - got)} to come` }
+      : { id, label, cents, inCents: 0, state: 'waiting', how: 'Waiting' };
   };
   const pieces: MoneyPiece[] = [];
-  if (deal.depositCents > 0) pieces.push(customerPiece('deposit', 'Deposit (booking fee)', deal.depositCents, deal.depositProof ? 'proof uploaded' : null));
+  if (deal.depositCents > 0) pieces.push(customerPiece('deposit', 'Deposit', deal.depositCents, deal.depositProof ? 'Proof uploaded' : null));
   if (deal.downCents > 0) pieces.push(customerPiece('down', 'Down payment', deal.downCents, null));
   if (deal.loan && loanCents > 0) pieces.push({ id: 'loan', label: `Bank loan · ${deal.loan.bank}`, cents: loanCents, inCents: found.loanIn ? loanCents : 0,
-    state: found.loanIn ? 'in' : 'waiting', how: found.loanIn ? 'In · the bank has paid' : 'Waiting for the bank' });
-  if (deal.trade && tradeCents > 0) pieces.push({ id: 'trade', label: `Trade-in · ${deal.trade.label}`, cents: tradeCents, inCents: 0, state: 'not_money', how: 'A car, not money' });
-  if (balance > 0) pieces.push(customerPiece('balance', 'Balance when the car is collected', balance, deal.receiptUploaded ? 'collection receipt uploaded' : null));
-  if (balance < 0) pieces.push({ id: 'refund', label: 'We pay back to the customer', cents: -balance, inCents: 0,
-    state: deal.refundSent ? 'paid_back' : 'pay_back', how: deal.refundSent ? 'Paid back' : 'The loan is more than the deal · send it from the Final deal tab' });
+    state: found.loanIn ? 'in' : 'waiting', how: found.loanIn ? 'Received' : 'Waiting' });
+  if (deal.trade && tradeCents > 0) pieces.push({ id: 'trade', label: `Trade-in · ${deal.trade.label}`, cents: tradeCents, inCents: 0, state: 'not_money', how: 'Not cash' });
+  if (balance > 0) pieces.push(customerPiece('balance', 'Balance', balance, deal.receiptUploaded ? 'Receipt uploaded' : null));
+  if (balance < 0) pieces.push({ id: 'refund', label: 'Refund to customer', cents: -balance, inCents: 0,
+    state: deal.refundSent ? 'paid_back' : 'pay_back', how: deal.refundSent ? 'Paid back' : 'To refund · Final deal tab' });
   const money = pieces.filter((p) => p.state === 'in' || p.state === 'part' || p.state === 'waiting');
   const expectedCents = money.reduce((s, p) => s + p.cents, 0);
   const inCents = money.reduce((s, p) => s + p.inCents, 0);

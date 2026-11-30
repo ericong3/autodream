@@ -1,5 +1,5 @@
 import {useEffect,useState,type ReactNode} from 'react';
-import {Download} from 'lucide-react';
+import {Download,Paperclip} from 'lucide-react';
 import {rowToPayment,useStore} from '../store';
 import type {Car,Payment} from '../types';
 import {consignmentRequest,consignmentReviewMessage,type ConsignmentSnapshot,type ConsignmentOpenPreview,type ConsignmentAdjustmentPreview} from '../lib/consignmentFinance';
@@ -63,7 +63,7 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
   if(action==='open'&&preview)await apply(await act.run<ConsignmentSnapshot>(slotPrefix+'open','open',{scope:'consignment_finance',carId:car.id,...(preview.dealerBasisPoints!==null?{dealerBasisPoints:preview.dealerBasisPoints}:{}),expectedRevision:preview.sourceRevision},'Open consignment deal'));
   if(action==='approve'&&data?.review&&costsConfirmed)await apply(await act.run<ConsignmentSnapshot>(slotPrefix+'approve','approve',{scope:'consignment_finance',carId:car.id,expectedRevision:data.review.sourceRevision,costsConfirmed:true,...(noAgreement&&agreementLater?{documentsToFollow:true}:{})},'Approve dealer settlement'));
  };
- const upload=async()=>{if(!file)return;setUploading(true);setError('');try{const proof=await prepareProof(file);if(useStore.getState().currentUser?.id!==actorId)return;await consignmentRequest('upload',{carId:car.id,...proof});if(useStore.getState().currentUser?.id===actorId){setFile(null);await query.reload();}}catch(e){setError(e instanceof Error?e.message:'Could not upload the agreement.');}finally{setUploading(false);}};
+ const upload=async(picked?:File)=>{const f=picked??file;if(!f)return;setUploading(true);setError('');try{const proof=await prepareProof(f);if(useStore.getState().currentUser?.id!==actorId)return;await consignmentRequest('upload',{carId:car.id,...proof});if(useStore.getState().currentUser?.id===actorId){setFile(null);await query.reload();}}catch(e){setError(e instanceof Error?e.message:'Could not upload the agreement.');}finally{setUploading(false);}};
  const reviewBill=async()=>{if(!billForm)return;if(!k?.approved_at){setConfirm('correct_bill');return;}setBillReviewBusy(true);setError('');try{const r=await consignmentRequest<{preview:ConsignmentAdjustmentPreview}>('preview_bill_adjustment',{carId:car.id,paymentId:billForm.payment.id,amountCents:parseRinggit(billForm.amount),invoiceDocumentId:billForm.invoice,reason:billForm.reason});if(useStore.getState().currentUser?.id===actorId)setBillPreview(r.preview);}catch(e){setError(e instanceof Error?e.message:'Could not review the bill adjustment.');}finally{setBillReviewBusy(false);}};
  const billFamily=data?.approvedBillTotals?.find(t=>t.familyPaymentIds.includes(billForm?.payment.id??''));
  const billInvoices=k?.approved_at?(data?.supplierInvoices??[]).filter(d=>d.rootPaymentId===billFamily?.rootPaymentId):(data?.billInvoices??[]).filter(d=>d.paymentId===billForm?.payment.id);
@@ -76,6 +76,8 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
  const linkBtn='text-sm text-[#F2CF5B] hover:underline min-h-[36px]';
  const small='cs-btn !min-h-[34px] !px-3 !text-[13px]';
  const history=[
+  ...(k?[<div key="opened" className="text-sm text-gray-300 border-l-2 border-white/10 pl-3"><p className="text-white">Deal opened</p><p className="text-xs text-gray-500">{data?.openedByName||'Director'} · {when(k.opened_at)}</p></div>]:[]),
+  ...(k?.approved_at?[<div key="approved" className="text-sm text-gray-300 border-l-2 border-white/10 pl-3"><p className="text-white">Dealer amount approved{data?.agreementToFollow?' · agreement to follow':''}</p><p className="text-xs text-gray-500">{data?.approvedByName||'Director'} · {when(k.approved_at)}</p></div>]:[]),
   ...(k?(data?.corrections??[]).map(entry=><div key={'t'+entry.id} className="text-sm text-gray-300 border-l-2 border-white/10 pl-3"><p className="text-white">Dealer terms changed</p><p>{k.terms==='profit_split'?`Dealer share ${(entry.before_terms.dealerBasisPoints??0)/100}% → ${(entry.after_terms.dealerBasisPoints??0)/100}%`:`Fixed amount ${formatCents(entry.before_terms.fixedAmountCents)} → ${formatCents(entry.after_terms.fixedAmountCents)}`}</p><p className="text-gray-400">{entry.reason}</p><p className="text-xs text-gray-500">{entry.actorName} · {when(entry.created_at)}</p></div>):[]),
   ...(data?.settlementAdjustments??[]).map(a=><div key={'s'+a.id} className="text-sm text-gray-300 border-l-2 border-white/10 pl-3"><p className="text-white">Approved amount changed</p><p className="text-gray-400">{a.reason}</p><p className="text-xs text-gray-500">{a.actorName} · {when(a.created_at)}</p></div>),
   ...(data?.billCorrections??[]).map(entry=><div key={'b'+entry.id} className="text-sm text-gray-300 border-l-2 border-white/10 pl-3"><p className="text-white">Bill corrected: {formatCents(entry.before_payment.amount*100)} → {formatCents(entry.after_payment.amount*100)}</p><p className="text-gray-400">{entry.reason}</p><p className="text-xs text-gray-500">{entry.actorName} · {when(entry.created_at)}</p></div>),
@@ -91,7 +93,7 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
  const choiceSaved=dealType===savedTerms&&(dealType==='profit_split'?shareValid&&Number(share)===(car.consignment?.splitPercent??50):takeBackCents===Math.round(savedTakeBack*100));
  const saveChoice=async()=>{if(!choice||!onSaveTerms)return;setSavingTerms(true);setTermsError('');try{await onSaveTerms(choice);}catch(e){setTermsError(e instanceof Error?e.message:'Could not save the final deal.');}finally{setSavingTerms(false);}};
  const lockedDeal:DealTerms|null=k?{terms:k.terms,splitPercent:(k.dealer_basis_points??0)/100,fixedAmount:k.fixed_cents/100}:null;
- const paperRow=(deal:DealTerms|null,note:string)=>papers?<div className="flex flex-wrap items-center gap-2"><span className="text-xs text-gray-400 w-full sm:w-auto">{note}</span>{(['settlement','summary'] as const).map(kind=><button key={kind} type="button" className={`${small} gap-1.5`} disabled={papers.busy!==null||!deal} onClick={()=>{if(deal)papers.make(kind,deal);}}><Download size={14}/>{papers.busy===kind?'Making the PDF…':kind==='settlement'?'Settlement receipt':'Take-in summary'}</button>)}</div>:null;
+ const paperRow=(deal:DealTerms|null)=>papers?<div className="flex flex-wrap items-center gap-2">{(['settlement','summary'] as const).map(kind=><button key={kind} type="button" className={`${small} gap-1.5`} disabled={papers.busy!==null||!deal} onClick={()=>{if(deal)papers.make(kind,deal);}}><Download size={14}/>{papers.busy===kind?'Making the PDF…':kind==='settlement'?'Settlement receipt':'Take-in summary'}</button>)}</div>:null;
 
  return <section className={embedded?'space-y-3':'cs-page cs-glass p-4 sm:p-5 space-y-3'}>
   {!embedded&&<h3 className="text-white font-semibold">Dealer deal</h3>}
@@ -102,137 +104,111 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
    <button type="button" className="btn-gold rounded-lg px-3 py-2 text-sm disabled:opacity-40" disabled={bankSaving||!bankForm.bankName.trim()||!bankForm.bankAccountNumber.trim()||!bankForm.bankAccountHolder.trim()} onClick={async()=>{setBankSaving(true);try{await useStore.getState().updateDealer(dealer.id,{bankName:bankForm.bankName.trim(),bankAccountNumber:bankForm.bankAccountNumber.trim(),bankAccountHolder:bankForm.bankAccountHolder.trim()});setBankForm(null);await check();}catch(e){setBankForm(null);setError(e instanceof Error?e.message:'Could not save the dealer bank details.');}finally{setBankSaving(false);}}}>{bankSaving?'Saving…':'Save and check the numbers'}</button>
   </div></Modal>}
   <PendingSaves pending={pending} busy={act.busy} onRetry={slot=>void act.retry<ConsignmentSnapshot>(slot).then(apply)} onDiscard={act.discard}/>
-  {query.loading&&!data&&<p className="text-gray-400 text-sm">Loading the dealer deal…</p>}
+  {query.loading&&!data&&<p className="text-gray-400 text-sm">Loading…</p>}
 
-  {/* Not opened yet: choose the final deal, then check the numbers and open it. */}
+  {/* Not opened yet: pick the deal, check the numbers, open it. */}
   {data&&!k&&<div className="space-y-3">
-   {(onSaveTerms||papers)&&<div className="space-y-3">
-    <div className="space-y-1.5">
-     <p className="text-sm font-semibold text-white">Final deal with the dealer</p>
-     {onSaveTerms?<div role="radiogroup" aria-label="Final deal with the dealer" className="cs-tabs w-fit max-w-full">
-      {(['profit_split','fixed_amount'] as const).map(t=><button key={t} type="button" role="radio" aria-checked={dealType===t} className="cs-tab" onClick={()=>{setDealType(t);setPreview(null);}}>{t==='profit_split'?'Profit sharing':'Dealer take back'}</button>)}
-     </div>:<p className="text-sm text-gray-200">{dealType==='profit_split'?'Profit sharing':'Dealer take back'}</p>}
-     <p className="text-xs text-gray-400">{dealType==='profit_split'?'The dealer gets the purchase price back plus their share of the net profit. They also share any loss.':'The dealer takes back a fixed amount. We keep the rest and pay all the car’s costs.'}</p>
+   {(onSaveTerms||papers)&&<>
+    {onSaveTerms?<div role="radiogroup" aria-label="Deal" className="cs-tabs w-fit max-w-full">
+     {(['profit_split','fixed_amount'] as const).map(t=><button key={t} type="button" role="radio" aria-checked={dealType===t} className="cs-tab" onClick={()=>{setDealType(t);setPreview(null);}}>{t==='profit_split'?'Profit sharing':'Take back'}</button>)}
+    </div>:<p className="text-sm text-white">{dealType==='profit_split'?'Profit sharing':'Take back'}</p>}
+    <div className="flex flex-wrap items-end gap-2">
+     {dealType==='profit_split'
+      ?<label className="block w-36"><span className="cs-label">Dealer share</span><span className="relative block mt-1"><input type="number" min="0" max="100" step="0.01" aria-label="Dealer share (%)" className="input block w-full rounded-xl pl-3 !pr-8 py-2 text-sm" disabled={!onSaveTerms} value={share} onChange={e=>{setShare(e.target.value);setPreview(null);}}/><span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-gray-400 pointer-events-none">%</span></span></label>
+      :<label className="block w-48"><span className="cs-label">Take back</span><span className="relative block mt-1"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400 pointer-events-none">RM</span><input type="text" inputMode="decimal" aria-label="Take back (RM)" className="input block w-full rounded-xl !pl-11 pr-3 py-2 text-sm" disabled={!onSaveTerms} value={takeBack} onChange={e=>{setTakeBack(e.target.value);setPreview(null);}}/></span></label>}
+     {dealType==='profit_split'&&<div className="cs-cell"><p className="cs-label">Purchase price</p><p className={`text-sm mt-0.5 cs-num ${car.purchasePrice>0?'text-white':'text-[#F3C969]'}`}>{car.purchasePrice>0?formatCents(Math.round(car.purchasePrice*100)):'Not set'}</p></div>}
+     {onSaveTerms&&!choiceSaved&&<button type="button" className="cs-btn-gold" disabled={!choice||savingTerms} onClick={()=>void saveChoice()}>{savingTerms?'Saving…':'Save'}</button>}
     </div>
-    {dealType==='profit_split'?<div className="grid gap-2 sm:grid-cols-2 items-end">
-     <label className="block"><span className="cs-label">Dealer’s share of the net profit (%)</span><input type="number" min="0" max="100" step="0.01" className="input block w-full rounded-xl px-3 py-2 mt-1 text-sm" disabled={!onSaveTerms} value={share} onChange={e=>{setShare(e.target.value);setPreview(null);}}/></label>
-     {cell('Purchase price back to the dealer',car.purchasePrice>0?formatCents(Math.round(car.purchasePrice*100)):'Not set')}
-    </div>
-    :<label className="block"><span className="cs-label">Dealer takes back (RM)</span><input type="text" inputMode="decimal" className="input block w-full sm:w-52 rounded-xl px-3 py-2 mt-1 text-sm" disabled={!onSaveTerms} value={takeBack} onChange={e=>{setTakeBack(e.target.value);setPreview(null);}}/></label>}
-    {dealType==='profit_split'&&!(car.purchasePrice>0)&&<p className="text-xs text-[#F3C969]">This car has no purchase price yet, so the dealer’s money back shows as RM 0. Add it in Edit car.</p>}
-    {onSaveTerms&&!choiceSaved&&<div className="cs-row cs-warn flex flex-wrap items-center gap-3">
-     <p className="flex-1 min-w-[200px] text-sm text-white">{choice?'Not saved yet. Save it as this car’s final deal, then check the numbers.':dealType==='profit_split'?'Enter a share from 0 to 100.':'Enter the amount the dealer takes back.'}</p>
-     <button type="button" className="cs-btn-gold" disabled={!choice||savingTerms} onClick={()=>void saveChoice()}>{savingTerms?'Saving…':'Save the final deal'}</button>
-    </div>}
     {termsError&&<p role="alert" className="text-sm text-red-300">{termsError}</p>}
-    {paperRow(choice,choiceSaved?'Papers for the dealer:':'Papers for the dealer (with the deal above, not saved yet):')}
-   </div>}
-   <p className="text-sm text-gray-300">{director?'When the deal is right, check the numbers, then open the deal. Opening only records what was agreed. No bank money moves. After that, the customer’s money can be recorded while the car’s bills are checked.':'The Director opens the dealer deal here.'}</p>
+    {paperRow(choice)}
+   </>}
    {director&&<>
     {!onSaveTerms&&!papers&&car.consignment?.terms==='profit_split'&&<label className="block"><span className="cs-label">Dealer’s share of the net profit (%)</span><input type="number" min="0" max="100" step="0.01" className="input block w-full sm:w-52 rounded-xl px-3 py-2 mt-1 text-sm" value={share} onChange={e=>{setShare(e.target.value);setPreview(null);}}/></label>}
-    <button type="button" className="cs-btn" disabled={busy||(!!onSaveTerms&&!choiceSaved)} onClick={()=>void check()}>{preview?'Check again':'Check the numbers'}</button>
+    {!preview&&<button type="button" className="cs-btn" disabled={busy||(!!onSaveTerms&&!choiceSaved)} onClick={()=>void check()}>Check numbers</button>}
     {preview&&<div className="cs-row space-y-2">
-     <p className="text-sm font-semibold text-white">The deal you are opening</p>
-     {fact('Dealer',preview.dealer.name)}
-     {fact('Deal',preview.terms==='profit_split'?`${(preview.dealerBasisPoints??0)/100}% of the net profit · shares any loss`:'Fixed amount')}
-     {fact('Dealer’s bank',`${preview.dealer.bankName} · ending ${preview.dealer.accountNumber?.slice(-4)} · ${preview.dealer.accountHolder}`)}
-     <div className="border-t border-white/[0.07] pt-2 space-y-2">
-      {fact('Customer invoice',formatCents(preview.revenueCents))}
-      {fact('Bank loan',formatCents(preview.loanCents))}
-      {(preview.tradeInCents??0)>0&&fact('Trade-in',formatCents(preview.tradeInCents??0))}
-      {(preview.tradeInLenderCents??0)>0&&<p className="text-xs text-gray-400">Trade-in price {formatCents(preview.tradeInPriceCents??0)} less the customer’s old loan {formatCents(preview.tradeInLenderCents??0)}.</p>}
-      {fact('Customer still pays',formatCents(Math.max(0,preview.revenueCents-preview.loanCents-(preview.tradeInCents??0))),true)}
-      {preview.lenderCents>0&&fact('Old loan on this car to settle',formatCents(preview.lenderCents))}
+     {fact('Customer invoice',formatCents(preview.revenueCents))}
+     {fact('Bank loan',formatCents(preview.loanCents))}
+     {(preview.tradeInCents??0)>0&&fact('Trade-in',formatCents(preview.tradeInCents??0))}
+     {fact('Customer pays',formatCents(Math.max(0,preview.revenueCents-preview.loanCents-(preview.tradeInCents??0))),true)}
+     {preview.lenderCents>0&&fact('Old loan to settle',formatCents(preview.lenderCents))}
+     {fact('Dealer bank',`${preview.dealer.bankName} ···${preview.dealer.accountNumber?.slice(-4)}`)}
+     <div className="flex flex-wrap gap-2 pt-1">
+      <button type="button" className="cs-btn-gold" disabled={busy} onClick={()=>setConfirm('open')}>Open this deal</button>
+      <button type="button" className="cs-btn" onClick={()=>setPreview(null)}>Back</button>
      </div>
-     <button type="button" className="cs-btn-gold" disabled={busy} onClick={()=>setConfirm('open')}>Open this deal</button>
     </div>}
    </>}
+   {!director&&<p className="text-sm text-gray-400">Waiting for the Director to open the deal.</p>}
   </div>}
 
-  {/* Opened: who, what deal, where it stands. */}
+  {/* Opened: the deal, the numbers, then what to do. */}
   {k&&<>
-   <div className="grid gap-2 sm:grid-cols-3">
-    {cell('Dealer',<span className="block truncate">{k.dealer.name}</span>)}
-    {cell('Deal',k.terms==='profit_split'?`${(k.dealer_basis_points??0)/100}% of the net profit`:`Fixed ${formatCents(k.fixed_cents)}`,k.terms==='profit_split'?'Shares any loss too':'Same amount, profit or loss')}
-    {cell('Status',k.approved_at?<span className="cs-chip cs-chip-green">Approved</span>:<span className="cs-chip cs-chip-gold">Bills being checked</span>)}
+   <div className="grid gap-2 grid-cols-2 sm:grid-cols-3">
+    {cell('Dealer',<span className="block truncate">{k.dealer.name}</span>,`${k.dealer.bankName} ···${k.dealer.accountNumber?.slice(-4)}`)}
+    {cell('Deal',k.terms==='profit_split'?`${(k.dealer_basis_points??0)/100}% profit share`:`Take back ${formatCents(k.fixed_cents)}`)}
+    {cell('Status',k.approved_at?<span className="cs-chip cs-chip-green">Approved</span>:<span className="cs-chip cs-chip-gold">Not approved</span>)}
    </div>
-   <div className="text-xs text-gray-400 space-y-0.5">
-    <p>Dealer’s bank: {k.dealer.bankName} · ending {k.dealer.accountNumber?.slice(-4)} · {k.dealer.accountHolder}{data?.tradeIn?` · Trade-in ${formatCents(data.tradeIn.creditCents)}`:''}</p>
-    <p>Opened by {data?.openedByName||'Director'} · {when(k.opened_at)}{k.approved_at?` · Approved by ${data?.approvedByName||'Director'} · ${when(k.approved_at)}`:''}</p>
-   </div>
-   {!k.approved_at&&<p className="text-sm text-[#F3C969]">The car’s bills are still being checked. Customer money that comes in is held until the dealer amount is approved.</p>}
-
    {data?.reviewIssue&&<p className="text-sm text-[#F3C969]">{consignmentReviewMessage(data.reviewIssue)}</p>}
-   {review&&<div className="grid grid-cols-2 gap-2">
+   {review&&<div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
     {cell('Car costs',formatCents(review.costCents))}
-    {cell('Company profit / loss',formatCents(review.companyResultCents))}
-    {cell('Dealer receives',<span className="font-semibold text-[#F6DA84]">{formatCents(review.dealerPayableCents)}</span>)}
-    {cell('Dealer owes us',formatCents(review.dealerOwesCompanyCents))}
+    {cell('Our profit',formatCents(review.companyResultCents))}
+    {cell('Dealer gets',<span className="font-semibold text-[#F6DA84]">{formatCents(review.dealerPayableCents)}</span>)}
+    {review.dealerOwesCompanyCents>0&&cell('Dealer owes us',formatCents(review.dealerOwesCompanyCents))}
    </div>}
 
-   {director&&!k.approved_at&&data?.review&&<div className="cs-row cs-warn space-y-2.5">
-    <p className="text-sm font-semibold text-white">Approve what the dealer receives</p>
-    <label className="flex items-start gap-2.5 text-sm text-gray-200"><input type="checkbox" className="mt-0.5 w-4 h-4 accent-[#EAB820] flex-shrink-0" checked={costsConfirmed} onChange={e=>setCostsConfirmed(e.target.checked)}/>All the car’s bills are recorded and checked.</label>
-    {noAgreement&&<label className="flex items-start gap-2.5 text-sm text-gray-200"><input type="checkbox" className="mt-0.5 w-4 h-4 accent-[#EAB820] flex-shrink-0" checked={agreementLater} onChange={e=>setAgreementLater(e.target.checked)}/>No dealer agreement yet. Approve now; the admin uploads it later.</label>}
-    <p className="text-xs text-gray-400">Missing invoices don’t stop the approval. They stay on the missing-documents list.</p>
-    <button type="button" className="cs-btn-gold" disabled={!costsConfirmed||busy||noAgreement&&!agreementLater} onClick={()=>setConfirm('approve')}>Approve dealer amount</button>
+   {director&&!k.approved_at&&data?.review&&<div className="cs-row cs-warn flex flex-wrap items-center gap-x-5 gap-y-2.5">
+    <label className="flex items-center gap-2 text-sm text-white min-h-[36px]"><input type="checkbox" className="w-4 h-4 accent-[#EAB820]" checked={costsConfirmed} onChange={e=>setCostsConfirmed(e.target.checked)}/>Bills checked</label>
+    {noAgreement&&<label className="flex items-center gap-2 text-sm text-white min-h-[36px]"><input type="checkbox" className="w-4 h-4 accent-[#EAB820]" checked={agreementLater} onChange={e=>setAgreementLater(e.target.checked)}/>Agreement comes later</label>}
+    <button type="button" className="cs-btn-gold sm:ml-auto" disabled={!costsConfirmed||busy||noAgreement&&!agreementLater} onClick={()=>setConfirm('approve')}>Approve {formatCents(data.review.dealerPayableCents)}</button>
    </div>}
 
-   <div className="cs-row space-y-2">
-    <p className="text-sm font-semibold text-white">Dealer agreement</p>
-    {(data?.documents??[]).length===0&&<p className="text-xs text-gray-400">Not uploaded yet.</p>}
-    {(data?.documents??[]).map(doc=><div key={doc.id} className="flex items-center justify-between gap-3"><span className="text-sm text-gray-200 min-w-0 truncate">{doc.name}{doc.currentTerms===false?' · earlier terms':''}</span><button type="button" className={small} onClick={async()=>{try{const r=await consignmentRequest<{url:string}>('open_document',{documentId:doc.id});if(useStore.getState().currentUser?.id===actorId)setAgreementLink(r.url);}catch(e){setError(e instanceof Error?e.message:'Could not open the agreement.');}}}>Open</button></div>)}
-    {agreementLink&&<a href={agreementLink} target="_blank" rel="noopener noreferrer" className="text-sm text-[#F2CF5B] underline">View the agreement</a>}
-    {data?.agreementToFollow&&<p className="text-xs text-[#F3C969]">Approved without the agreement by {data.agreementToFollow.approvedByName||'Director'}. The admin can upload it here.</p>}
-    {data?.agreementReviewRequired&&(data.corrections?.length??0)>0&&<p className="text-xs text-[#F3C969]">The terms changed. Upload the new dealer agreement before approving.</p>}
-    {canUpload&&(!k.approved_at||!!data?.agreementToFollow)&&<div className="flex flex-wrap items-center gap-2 pt-1">
-     <label className="cs-btn cursor-pointer focus-within:ring-2 focus-within:ring-[#F7D96A] max-w-full"><input type="file" accept="image/png,image/jpeg,application/pdf" className="sr-only" disabled={uploading} onChange={e=>setFile(e.target.files?.[0]??null)}/><span className="truncate">{file?file.name:'Choose the agreement (PDF or photo)'}</span></label>
-     <button type="button" className="cs-btn-gold" disabled={!file||uploading} onClick={()=>void upload()}>{uploading?'Uploading…':'Upload'}</button>
-    </div>}
+   <div className="cs-row flex flex-wrap items-center gap-2">
+    <span className="text-sm text-white mr-auto">Agreement</span>
+    {(data?.documents??[]).map(doc=><button key={doc.id} type="button" className={`${small} max-w-[220px]`} title={doc.name} onClick={async()=>{try{const r=await consignmentRequest<{url:string}>('open_document',{documentId:doc.id});if(useStore.getState().currentUser?.id===actorId)setAgreementLink(r.url);}catch(e){setError(e instanceof Error?e.message:'Could not open the agreement.');}}}><span className="truncate">{doc.name}{doc.currentTerms===false?' (old)':''}</span></button>)}
+    {agreementLink&&<a href={agreementLink} target="_blank" rel="noopener noreferrer" className="text-sm text-[#F2CF5B] underline">View</a>}
+    {(data?.documents??[]).length===0&&<span className="cs-chip cs-chip-gold">{data?.agreementToFollow?'To follow':'Missing'}</span>}
+    {data?.agreementReviewRequired&&(data.corrections?.length??0)>0&&<span className="cs-chip cs-chip-gold">New one needed</span>}
+    {canUpload&&(!k.approved_at||!!data?.agreementToFollow)&&<label className={`${small} cursor-pointer focus-within:ring-2 focus-within:ring-[#F7D96A] ${uploading?'opacity-50 pointer-events-none':''}`}><input type="file" accept="image/png,image/jpeg,application/pdf" className="sr-only" disabled={uploading} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void upload(f);}}/>{uploading?'Uploading…':'Upload agreement'}</label>}
    </div>
 
    {rows.length>0&&<div className="space-y-2">
-    <p className="text-sm font-semibold text-white pt-1">Money and bills on this deal</p>
+    <p className="text-sm font-semibold text-white pt-1">Money & bills</p>
     {rows.map(p=>{
-     const inbound=INBOUND.includes(p.type),left=paymentBalanceCents(p);
+     const inbound=INBOUND.includes(p.type),left=paymentBalanceCents(p),amountCents=Math.round(p.amount*100);
      const canPay=director&&!p.obligationReplaced&&p.status==='pending'&&left>0&&(inbound||!!k.approved_at||p.id===k.lender_payment_id||p.type==='customer_refund');
      const canFix=director&&['repair','misc_cost'].includes(p.type)&&(k.approved_at?data?.approvedBillTotals?.some(t=>t.familyPaymentIds.includes(p.id)):p.status==='pending'&&(p.bankPaidCents??0)===0);
-     return <div key={p.id} className="cs-row space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-       <div className="min-w-0"><p className="text-sm text-white truncate">{PAY_LABEL[p.type]??p.type.split('_').join(' ')}</p><p className="text-xs text-gray-400 truncate">{p.recipientName}</p></div>
-       <span className="flex items-center gap-2"><span className="cs-num text-sm font-semibold text-white">{formatCents(Math.round(p.amount*100))}</span>
-        {p.obligationReplaced?<span className="cs-chip cs-chip-grey">Earlier agreement · paid {formatCents(p.bankPaidCents??0)}</span>
-         :p.status==='transferred'||left===0?<span className="cs-chip cs-chip-green">{inbound?'Received':'Paid'}</span>
-         :<span className="cs-chip cs-chip-gold">{formatCents(left)} {inbound?'to come':'to pay'}</span>}</span>
-      </div>
-      <div className="flex flex-wrap gap-2">
-       {canPay&&<button type="button" className="cs-btn-gold !min-h-[34px] !px-3 !text-[13px]" onClick={()=>inbound?setReceipt(p):setPayment(p)}>{inbound?'Record money received':'Record payment'}</button>}
-       <button type="button" className={small} onClick={()=>setDocumentPayment(p.id)}>Invoices & receipts</button>
-       {canFix&&<button type="button" className={small} onClick={()=>{setBillPreview(null);setBillForm({payment:p,amount:String(k.approved_at?(data?.approvedBillTotals?.find(t=>t.familyPaymentIds.includes(p.id))?.totalCents??p.amount*100)/100:p.amount),reason:'',invoice:''});}}>{k.approved_at?'Adjust approved bill':'Correct bill'}</button>}
-      </div>
+     return <div key={p.id} className="cs-row flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="min-w-0 flex-1 basis-40"><p className="text-sm text-white truncate">{PAY_LABEL[p.type]??p.type.split('_').join(' ')}</p><p className="text-xs text-gray-400 truncate">{p.recipientName}</p></div>
+      <span className="cs-num text-sm font-semibold text-white">{formatCents(amountCents)}</span>
+      {p.obligationReplaced?<span className="cs-chip cs-chip-grey">Old deal</span>
+       :p.status==='transferred'||left===0?<span className="cs-chip cs-chip-green">{inbound?'Received':'Paid'}</span>
+       :<span className="cs-chip cs-chip-gold">{left<amountCents?`${formatCents(left)} left`:inbound?'Waiting':'Unpaid'}</span>}
+      <span className="flex gap-1.5 ml-auto">
+       {canPay&&<button type="button" className="cs-btn-gold !min-h-[34px] !px-3 !text-[13px]" onClick={()=>inbound?setReceipt(p):setPayment(p)}>{inbound?'Mark received':'Pay'}</button>}
+       {canFix&&<button type="button" className={small} onClick={()=>{setBillPreview(null);setBillForm({payment:p,amount:String(k.approved_at?(data?.approvedBillTotals?.find(t=>t.familyPaymentIds.includes(p.id))?.totalCents??p.amount*100)/100:p.amount),reason:'',invoice:''});}}>{k.approved_at?'Adjust bill':'Correct bill'}</button>}
+       <button type="button" className={small} aria-label="Invoices and receipts" title="Invoices and receipts" onClick={()=>setDocumentPayment(p.id)}><Paperclip size={15}/></button>
+      </span>
      </div>;})}
    </div>}
 
-   {paperRow(lockedDeal,'Papers for the dealer:')}
-   {director&&!k.approved_at&&<div>
-    <button type="button" className={linkBtn} onClick={()=>{setCorrecting(!correcting);setCorrectedValue(String(k.terms==='profit_split'?(k.dealer_basis_points??0)/100:k.fixed_cents/100));}}>{correcting?'Close':'Correct the dealer terms'}</button>
-    {correcting&&<div className="cs-row space-y-2 mt-1">
-     <label className="block"><span className="cs-label">{k.terms==='profit_split'?'Dealer share (%)':'Fixed dealer amount (RM)'}</span><input className="input block w-full sm:w-52 rounded-xl px-3 py-2 mt-1 text-sm" type="number" min="0" step="0.01" value={correctedValue} onChange={e=>setCorrectedValue(e.target.value)}/></label>
-     <label className="block"><span className="cs-label">Why (at least 5 letters)</span><textarea className="input block w-full rounded-xl px-3 py-2 mt-1 text-sm" maxLength={1000} value={correctionReason} onChange={e=>setCorrectionReason(e.target.value)}/></label>
-     <button type="button" className="cs-btn" disabled={busy||correctionReason.trim().length<5||!data?.termsRevision||!correctionValid} onClick={()=>setConfirm('correct_terms')}>Check the correction</button>
-    </div>}
+   {paperRow(lockedDeal)}
+   {director&&<div className="flex flex-wrap gap-x-5">
+    {!k.approved_at&&<button type="button" className={linkBtn} onClick={()=>{setCorrecting(!correcting);setCorrectedValue(String(k.terms==='profit_split'?(k.dealer_basis_points??0)/100:k.fixed_cents/100));}}>{correcting?'Close':'Correct terms'}</button>}
+    {!!k.approved_at&&<button type="button" className={linkBtn} onClick={()=>setAmending(!amending)}>{amending?'Close':'Change amount'}</button>}
    </div>}
-   {director&&k.approved_at&&<div>
-    <button type="button" className={linkBtn} onClick={()=>setAmending(!amending)}>{amending?'Close':'Change the approved amount'}</button>
-    {amending&&data&&<ConsignmentSettlementAdjustment data={data} actorId={actorId} onDocumentsChanged={()=>void query.reload()} busy={busy} onSave={async body=>{const saved=await act.run<ConsignmentSnapshot>(slotPrefix+'adjust_settlement','adjust_settlement',{scope:'consignment_finance',...body},'Amend approved settlement');await apply(saved);if(saved)setAmending(false);return !!saved;}}/>}
+   {director&&!k.approved_at&&correcting&&<div className="cs-row space-y-2">
+    <label className="block"><span className="cs-label">{k.terms==='profit_split'?'Dealer share (%)':'Take back (RM)'}</span><input className="input block w-full sm:w-52 rounded-xl px-3 py-2 mt-1 text-sm" type="number" min="0" step="0.01" value={correctedValue} onChange={e=>setCorrectedValue(e.target.value)}/></label>
+    <label className="block"><span className="cs-label">Reason</span><textarea className="input block w-full rounded-xl px-3 py-2 mt-1 text-sm" maxLength={1000} value={correctionReason} onChange={e=>setCorrectionReason(e.target.value)}/></label>
+    <button type="button" className="cs-btn" disabled={busy||correctionReason.trim().length<5||!data?.termsRevision||!correctionValid} onClick={()=>setConfirm('correct_terms')}>Next</button>
    </div>}
+   {director&&!!k.approved_at&&amending&&data&&<ConsignmentSettlementAdjustment data={data} actorId={actorId} onDocumentsChanged={()=>void query.reload()} busy={busy} onSave={async body=>{const saved=await act.run<ConsignmentSnapshot>(slotPrefix+'adjust_settlement','adjust_settlement',{scope:'consignment_finance',...body},'Amend approved settlement');await apply(saved);if(saved)setAmending(false);return !!saved;}}/>}
   </>}
 
   {history.length>0&&<details className="cs-row">
-   <summary className="text-sm text-gray-300 cursor-pointer min-h-[28px]">Changes made ({history.length})</summary>
+   <summary className="text-sm text-gray-300 cursor-pointer min-h-[28px]">History ({history.length})</summary>
    <div className="space-y-3 mt-2">{history}</div>
   </details>}
-  <button type="button" className="text-xs text-gray-400 hover:text-white min-h-[32px]" onClick={()=>void query.reload()}>Refresh the dealer deal</button>
+  {(!embedded||!!query.error)&&<button type="button" className="text-xs text-gray-400 hover:text-white min-h-[32px]" onClick={()=>void query.reload()}>{query.error?'Try again':'Refresh'}</button>}
 
   {billForm&&<Modal isOpen onClose={()=>setBillForm(null)} title={k?.approved_at?"Adjust approved bill":"Correct unpaid bill"} maxWidth="max-w-lg"><div className="space-y-3"><p className="text-sm text-gray-300">{billForm.payment.recipientName} · Current amount {formatCents(billForm.payment.amount*100)}</p><label className="block text-sm text-gray-300">Correct amount (RM)<input type="number" min="0.01" step="0.01" className="input block w-full p-2" value={billForm.amount} onChange={e=>{setBillPreview(null);setBillForm({...billForm,amount:e.target.value});}}/></label><label className="block text-sm text-gray-300">Supporting invoice<select className="input block w-full p-2" value={billForm.invoice} onChange={e=>{setBillPreview(null);setBillForm({...billForm,invoice:e.target.value});}}><option value="">Choose uploaded invoice</option>{billInvoices.map(d=><option key={d.documentId} value={d.documentId}>{d.name}</option>)}</select></label><p className="text-xs text-gray-400">{k?.approved_at?'For an approved bill, upload the corrected invoice or supplier credit note under Invoices & receipts first.':'If missing, close this window and upload the invoice under Invoices & receipts.'}</p><label className="block text-sm text-gray-300">Reason for bill correction<textarea className="input block w-full p-2" maxLength={1000} value={billForm.reason} onChange={e=>{setBillPreview(null);setBillForm({...billForm,reason:e.target.value});}}/></label>{act.error&&<p role="alert" className="text-red-400 text-sm">{act.error.message}</p>}<button type="button" className="btn-gold rounded-lg p-2 text-sm" disabled={billReviewBusy||busy||!data?.billRevision||!billForm.invoice||billForm.reason.trim().length<5||parseRinggit(billForm.amount)===null||parseRinggit(billForm.amount)===(k?.approved_at?billFamily?.totalCents:Math.round(billForm.payment.amount*100))} onClick={()=>void reviewBill()}>{billReviewBusy?'Checking…':k?.approved_at?'Review bill adjustment':'Review bill correction'}</button>{error&&<p role="alert" className="text-red-400 text-sm">{error}</p>}{billPreview&&<div className="text-sm text-gray-300 space-y-1"><p>Supplier still to pay: {formatCents(billPreview.supplier?.payableCents)}</p><p>Supplier owes back: {formatCents(billPreview.supplier?.receivableCents)}</p><p>Revised car costs: {formatCents(billPreview.after.costCents)}</p><p>Revised company profit / loss: {formatCents(billPreview.after.companyResultCents)}</p><button type="button" className="btn-gold rounded-lg px-3 py-2" disabled={!!act.busy} onClick={()=>setConfirm('correct_bill')}>Confirm bill adjustment</button></div>}</div></Modal>}
   {documentPayment&&<CompanyPaymentDocuments paymentId={documentPayment} onClose={()=>{setDocumentPayment('');void query.reload();}}/>}
