@@ -1,0 +1,126 @@
+/* Sold-car page: graphite liquid glass, the same family as the Add car sheet.
+   Glow behind the panels is drawn with radial gradients, not blur filters,
+   so phones scroll smoothly. Gold = do this now, green = done, blue = dealer. */
+
+.cs-page {
+  --cs-text: #F4F5F7;
+  --cs-sub: #A7ACB6;
+  --cs-faint: #8D929C;
+  --cs-gold: #EAB820;
+  --cs-gold-text: #F2CF5B;
+  position: relative;
+  isolation: isolate;
+  color: var(--cs-text);
+}
+.cs-orbs { position: absolute; inset: -24px 0 0; overflow: hidden; pointer-events: none; z-index: -1; }
+.cs-orb { position: absolute; border-radius: 50%; }
+.cs-orb-gold { width: 560px; height: 560px; left: -220px; top: -180px; background: radial-gradient(circle at center, rgba(234, 184, 32, 0.15), rgba(234, 184, 32, 0) 66%); }
+.cs-orb-steel { width: 620px; height: 620px; right: -260px; top: 160px; background: radial-gradient(circle at center, rgba(150, 170, 205, 0.13), rgba(150, 170, 205, 0) 66%); }
+
+/* Glass panel with a liquid edge: a thin highlight that fades to gold at one corner. */
+.cs-glass {
+  position: relative;
+  border-radius: 22px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.072), rgba(255, 255, 255, 0.022));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 28px 64px -34px rgba(0, 0, 0, 0.85);
+}
+.cs-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.06) 32%, rgba(255, 255, 255, 0.02) 66%, rgba(234, 184, 32, 0.26));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+/* The stage you are working on: the same glass, warmed with gold. */
+.cs-now {
+  background: linear-gradient(180deg, rgba(234, 184, 32, 0.105), rgba(234, 184, 32, 0.035) 38%, rgba(255, 255, 255, 0.02));
+  box-shadow: inset 0 1px 0 rgba(255, 236, 180, 0.16), 0 30px 70px -34px rgba(0, 0, 0, 0.85), 0 0 64px -34px rgba(234, 184, 32, 0.5);
+}
+.cs-now::before { background: linear-gradient(145deg, rgba(255, 226, 140, 0.55), rgba(234, 184, 32, 0.14) 34%, rgba(255, 255, 255, 0.03) 66%, rgba(234, 184, 32, 0.38)); }
+
+.cs-row {
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.018));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  padding: 12px 16px;
+}
+.cs-warn { border-color: rgba(234, 184, 32, 0.45); background: linear-gradient(180deg, rgba(234, 184, 32, 0.10), rgba(234, 184, 32, 0.04)); }
+.cs-cell { border-radius: 12px; background: rgba(255, 255, 255, 0.04); padding: 10px 12px; min-width: 0; }
+.cs-label { font-size: 12px; color: var(--cs-sub); }
+.cs-num { font-variant-numeric: tabular-nums; }
+
+/* Buttons */
+.cs-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+  min-height: 40px; padding: 0 14px; border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  color: #E3E5EA; font-size: 14px; font-weight: 500; cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+.cs-btn:hover { border-color: rgba(255, 255, 255, 0.24); color: #FFFFFF; }
+.cs-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.cs-btn-danger { color: #FFB4A8; border-color: rgba(255, 120, 100, 0.35); }
+.cs-btn-gold {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+  min-height: 44px; padding: 0 18px; border: 0; border-radius: 14px; cursor: pointer;
+  background: linear-gradient(180deg, #F7DA72, #EAB820 55%, #C99A12);
+  color: #1A1405; font-size: 14px; font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 10px 26px -12px rgba(234, 184, 32, 0.75);
+}
+.cs-btn-gold:disabled { background: rgba(255, 255, 255, 0.07); color: var(--cs-faint); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); cursor: not-allowed; }
+.cs-add { min-height: 44px; padding: 0 16px; border-radius: 14px; border: 1px dashed rgba(234, 184, 32, 0.45); background: rgba(234, 184, 32, 0.04); color: var(--cs-gold-text); font-size: 14px; cursor: pointer; }
+.cs-add:hover { background: rgba(234, 184, 32, 0.09); }
+
+/* Status pills: always words, the dot only helps the eye. */
+.cs-chip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; border-radius: 999px; padding: 3px 10px 3px 8px; font-size: 11.5px; font-weight: 600; border: 1px solid transparent; }
+.cs-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.cs-chip-gold { color: #F3C969; background: rgba(234, 184, 32, 0.12); border-color: rgba(234, 184, 32, 0.28); }
+.cs-chip-green { color: #7CEBB5; background: rgba(52, 211, 153, 0.10); border-color: rgba(52, 211, 153, 0.28); }
+.cs-chip-blue { color: #93CDFB; background: rgba(56, 189, 248, 0.10); border-color: rgba(56, 189, 248, 0.26); }
+.cs-chip-red { color: #FFB4A8; background: rgba(255, 120, 100, 0.10); border-color: rgba(255, 120, 100, 0.28); }
+.cs-chip-grey { color: #B4B9C2; background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.10); }
+
+/* Segmented tabs */
+.cs-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 15px; background: rgba(0, 0, 0, 0.30); border: 1px solid rgba(255, 255, 255, 0.07); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5); }
+.cs-tabs-fill { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.cs-tab { min-height: 38px; padding: 0 12px; border: 0; border-radius: 11px; background: transparent; color: var(--cs-sub); font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.cs-tab:hover { color: #FFFFFF; }
+.cs-tab[aria-selected="true"] { background: linear-gradient(180deg, rgba(234, 184, 32, 0.24), rgba(234, 184, 32, 0.08)); color: #F6DA84; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 18px -8px rgba(234, 184, 32, 0.6); }
+
+/* Progress rail: numbered steps joined by a track. */
+.cs-rail { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.cs-rail::-webkit-scrollbar { display: none; }
+@media (min-width: 640px) { .cs-rail { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); overflow: visible; } }
+.cs-step { flex: 0 0 104px; min-width: 0; display: flex; flex-direction: column; gap: 6px; text-align: left; border-radius: 14px; padding: 9px 8px; border: 1px solid transparent; background: transparent; color: inherit; cursor: pointer; }
+.cs-step:hover { background: rgba(255, 255, 255, 0.03); }
+.cs-step[aria-pressed="true"] { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.14); }
+.cs-step-head { display: flex; align-items: center; gap: 6px; }
+.cs-step-dot { flex: none; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; border: 1.5px solid rgba(255, 255, 255, 0.22); color: var(--cs-faint); }
+.cs-step-line { flex: 1; height: 2px; border-radius: 2px; background: rgba(255, 255, 255, 0.10); }
+.cs-step:last-child .cs-step-line { visibility: hidden; }
+.cs-step-name { font-size: 12.5px; line-height: 1.2; color: #D7DAE0; }
+.cs-step-when { font-size: 11px; color: var(--cs-faint); }
+.cs-step.is-done .cs-step-dot { border: 0; background: linear-gradient(180deg, #8EF0C2, #34D399); color: #052E1C; box-shadow: 0 0 14px -3px rgba(52, 211, 153, 0.7); }
+.cs-step.is-done .cs-step-line { background: linear-gradient(90deg, rgba(52, 211, 153, 0.75), rgba(52, 211, 153, 0.25)); }
+.cs-step.is-done .cs-step-name { color: #9DEBC6; }
+.cs-step.is-now .cs-step-dot { border: 0; background: linear-gradient(180deg, #F7DA72, #EAB820 60%, #C99A12); color: #1A1405; box-shadow: 0 0 0 4px rgba(234, 184, 32, 0.16), 0 0 18px -2px rgba(234, 184, 32, 0.75); }
+.cs-step.is-now .cs-step-name { color: #F6DA84; font-weight: 600; }
+
+/* Malaysian number plate */
+.cs-plate { display: inline-flex; align-items: center; background: #000; color: #FFFFFF; border: 2px solid #E6E8EC; border-radius: 6px; padding: 1px 8px; font-weight: 700; letter-spacing: 0.08em; font-size: 13px; line-height: 1.4; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5); }
+.cs-fade { position: absolute; inset: auto 0 0 0; height: 64px; background: linear-gradient(180deg, rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.55)); pointer-events: none; }
+.cs-profit { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+
+.cs-page :is(button, a, input, select, label):focus-visible { outline: 2px solid #F7D96A; outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-btn, .cs-add { transition: none; }
+}

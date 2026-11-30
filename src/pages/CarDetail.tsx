@@ -85,6 +85,7 @@ import { tradeInFigures, PANEL_TBC } from '../utils/tradeIn';
 import { getCaseCompletion } from '../utils/caseCompletion';
 import { buildDealReceiptPdf, uploadDealReceipt } from '../utils/generateDealReceipt';
 import { buildConsignmentSettlementPdf, buildConsignmentSummaryPdf, ConsignmentSettlementInput } from '../utils/generateConsignmentSettlement';
+import { buyerOf, carInfoRows, dealerSaleOf, repairDetail } from '../lib/soldCarPage';
 import { buildDealerInvoicePdf, DealerInvoiceInput } from '../utils/generateDealerInvoice';
 import { buildTradeInCar } from '../utils/tradeIn';
 import { toast } from '../utils/toast';
@@ -238,9 +239,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
 
   // ── Edit Car Modal ──
   const [showEditModal, setShowEditModal] = useState(false);
-  // Sold cars open on the simple summary; the full page stays one tap away.
-  const [showDetails, setShowDetails] = useState(false);
-  useEffect(() => { setShowDetails(false); }, [id]);
+
 
   // A finished repair must have its "To pay" line in Payments, so the admin's to-do can ask for the invoice.
   // Repairs saved as finished on the Workshop page used to miss it; add it once when the director opens the car.
@@ -1019,6 +1018,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
         amount: isDirectorView ? (done ? cost : r.totalCost) : null, receiptUrl: r.receiptPhoto, billId: bill?.id,
         state: !done ? 'open' : bill ? 'billed' : cost <= 0 ? 'free' : r.location && !oldRepair ? 'open' : 'nobill',
         noBillWhy: !r.location ? 'No workshop name, so no one to pay.' : 'Finished before 1 Nov · not in Payments',
+        detail: repairDetail(r, isDirectorView),
         actions: [
           ...(r.status === 'queued' && can ? [{ label: 'Proceed', run: () => handleProceedRepair(r), disabled: hasSentOutRepair, title: hasSentOutRepair ? 'Complete the current active job first' : undefined }] : []),
           ...(active && can ? [{ label: 'Complete repair', run: () => openCompleteRepair(r) }] : []),
@@ -1052,26 +1052,25 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
 
   // Car records card: what is left of the old full page.
   const carRecords: CarRecords | undefined = summaryMode ? {
-    info: [
-      ['Plate', car.carPlate || '—'], ['Car', `${car.year} ${car.make} ${car.model}${car.variant ? ' ' + car.variant : ''}`],
-      ['Colour', car.colour || '—'], ['Mileage', car.mileage ? `${car.mileage.toLocaleString('en-MY')} km` : '—'],
-      ['Gearbox', car.transmission === 'manual' ? 'Manual' : 'Auto'], ['Location', car.currentLocation || '—'],
-    ],
+    info: carInfoRows(car, hasActiveRepair),
     notes: car.notes, onEdit: isDirector || isAdmin ? () => openEdit() : undefined,
     loans: customers.filter((cu) => cu.interestedCarId === car.id && cu.loanApplications?.length)
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-      .map((cu) => ({ id: cu.id, name: cu.name, by: users.find((u) => u.id === cu.assignedSalesId)?.name ?? '—', inactive: !!cu.isTrashed, apps: (cu.loanApplications ?? []).map((a) => ({ bank: a.bank, status: a.status })) })),
+      .map((cu) => ({ id: cu.id, name: cu.name, by: users.find((u) => u.id === cu.assignedSalesId)?.name ?? '—', inactive: !!cu.isTrashed, apps: (cu.loanApplications ?? []).map((a) => ({
+        bank: a.bank, status: a.status,
+        // A rejected bank can be taken off the list (Director or Admin, active customers only).
+        onRemove: (isDirector || isAdmin) && !cu.isTrashed && a.status === 'rejected' ? () => {
+          Promise.resolve(updateCustomer(cu.id, { loanApplications: (cu.loanApplications ?? []).filter((x) => x.bank !== a.bank) }))
+            .catch((e: unknown) => toast.error(e instanceof Error ? e.message : 'Could not remove the entry.'));
+        } : undefined,
+      })) })),
     moves: car.consignment ? carMovements.filter((m) => m.carId === car.id || (!!car.carPlate && m.carPlate === car.carPlate)).slice(0, 20).map((m) => ({
       id: m.id, type: m.type,
       text: m.destinationName ? (m.type === 'out' ? `AutoDream → ${m.destinationName}` : `${m.destinationName} → AutoDream`) : (m.reason || (m.type === 'out' ? 'Out' : 'In')),
       when: `${new Date(m.createdAt).toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' })} · ${m.userName}`, notes: m.notes,
     })) : null,
   } : undefined;
-  const openDetails = (section?: string) => {
-    if (!section) { setShowDetails(v => !v); return; }
-    setShowDetails(true);
-    setTimeout(() => document.getElementById('car-' + section)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
-  };
+
   // The customer's deal, worked out once: shown in the new Final deal tab and
   // the old Final Deal tab, and printed on the receipt.
   const dealFig = (() => {
@@ -1100,6 +1099,97 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
     ];
     return { sellingPrice, discount, insurance, bankProduct, additionalItems, additionalTotal, loanAmount, bookingFee, balance, plusLines, minusLines };
   })();
+  // Car sent to another dealer: the invoice we send them (old page and the new Dealer sale stage).
+  const downloadDealerInvoice = async () => {
+    const oc = car.outgoingConsignment;
+    if (!oc) return;
+    setGeneratingDealerInvoice(true);
+    try {
+      const dealerRecord = dealers.find(d => d.name.toLowerCase() === oc.dealer.toLowerCase());
+      const input: DealerInvoiceInput = {
+        dealerName: oc.dealer,
+        dealerPhone: dealerRecord?.phone,
+        carLabel: `${car.year} ${car.make} ${car.model}${car.variant ? ' ' + car.variant : ''}`,
+        carPlate: car.carPlate,
+        amount: oc.fixedAmount ?? 0,
+        soldDate: car.finalDeal?.submittedAt ? new Date(car.finalDeal.submittedAt) : new Date(),
+        generatedAt: new Date(),
+      };
+      const bytes = await buildDealerInvoicePdf(input);
+      const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${car.carPlate ?? car.id}-invoice-${oc.dealer}.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      toast.error(err?.message ?? 'Failed to generate invoice');
+    } finally {
+      setGeneratingDealerInvoice(false);
+    }
+  };
+  // Finish a consign out (or start one): the same pop-up as the old page.
+  const openConsignOut = () => setOutgoingConsignModal({
+    dealer: car.outgoingConsignment?.dealer ?? '',
+    fixedAmount: car.outgoingConsignment?.fixedAmount ?? 0,
+    soldDate: new Date().toISOString().slice(0, 10),
+  });
+  // A dealer sale whose save was cut off: retry the same request, never a second sale.
+  const dealerSaleSlot = 'outgoing-send:' + car.id;
+  const retryDealerSale = () => {
+    if (!currentUser) return;
+    void outgoingAction.retry<{payments:Record<string,unknown>[];journals:Record<string,unknown>[];car:Record<string,unknown>}>(dealerSaleSlot).then(saved => {
+      if (saved) { useStore.getState().applyCompanyBankPayment(currentUser.id, saved); setOutgoingConsignModal(null); }
+    });
+  };
+  const dealerSale = dealerSaleOf(car);
+  // Consignment dealer papers (old page and the new Dealer approved stage): the itemised settlement receipt and the take-in summary.
+  const downloadConsignDoc = async (kind: 'settlement' | 'summary') => {
+    const cons = car.consignment;
+    if (!cons || !car.finalDeal) return;
+    setGeneratingConsignDoc(kind);
+    try {
+      const wo = dealCustomer?.loanWorkOrder ?? dealCustomer?.cashWorkOrder;
+      const price = deliveredDealPrice(car, wo);
+      const addOnTotal = (wo?.insurance ?? 0) + (wo?.bankProduct ?? 0) + (wo?.additionalItems ?? []).reduce((s, i) => s + i.amount, 0);
+      const input: ConsignmentSettlementInput = {
+        dealerName: cons.dealer,
+        carLabel: `${car.year} ${car.make} ${car.model}${car.variant ? ' ' + car.variant : ''}`,
+        carPlate: car.carPlate,
+        sellingPrice: price.sellingPrice,
+        addOnTotal,
+        discount: price.discount,
+        purchasePrice: car.purchasePrice,
+        repairCost: totalRepairCost,
+        miscCost: totalMiscCost,
+        disbursementCharges: _disbursementCharges,
+        commission: _commission,
+        intakeBonus: _intakeCommission,
+        sourceCommission: _sourceCommission,
+        panelCharge: car.panelChargeAmount ?? 0,
+        fixedAmount: cons.fixedAmount,
+        otherCarCosts: calcCarNetProfitBreakdown(car, customers, repairs).otherCarCost,
+        netProfit,
+        terms: cons.terms,
+        splitPercent: cons.splitPercent ?? 50,
+        settlementAmount: car.settlementAmount,
+        generatedAt: new Date(),
+      };
+      const bytes = kind === 'settlement' ? await buildConsignmentSettlementPdf(input) : await buildConsignmentSummaryPdf(input);
+      const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${car.carPlate ?? car.id}-${kind === 'settlement' ? 'consignment-settlement' : 'take-in-summary'}.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      toast.error(err?.message ?? (kind === 'settlement' ? 'Failed to generate settlement receipt' : 'Failed to generate summary'));
+    } finally {
+      setGeneratingConsignDoc(null);
+    }
+  };
   const generateDealReceipt = async () => {
     if (!dealCustomer || !dealFig) return;
     setGeneratingReceipt(true);
@@ -1172,8 +1262,15 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
           <ChevronRight size={12} className="text-gray-600" />
           <span className="text-gray-300 truncate max-w-[200px]">{car.year} {car.make} {car.model}</span>
         </nav>
-        <CarSummary car={car} actorId={currentUser.id} role={currentUser.role} profit={isDirectorView && !car.investorFunded ? netProfit : null} costs={profitCosts} detailsOpen={showDetails} onOpenDetails={openDetails} onOpenMedia={(tab) => openGallery(0, tab)}
-          buyerName={dealCustomer?.name} salespersonName={assignedSalesperson?.name}
+        <CarSummary car={car} actorId={currentUser.id} role={currentUser.role} profit={isDirectorView && !car.investorFunded ? netProfit : null} costs={profitCosts} onOpenMedia={(tab) => openGallery(0, tab)}
+          buyerName={dealCustomer?.name} salespersonName={assignedSalesperson?.name} buyer={buyerOf(dealWo)}
+          consignOut={dealerSale ? {
+            ...dealerSale,
+            invoice: dealerSale.finished ? { busy: generatingDealerInvoice, run: () => void downloadDealerInvoice() } : undefined,
+            onFinish: isDirector && !dealerSale.finished && (!companyBankPaymentsEnabled || !car.investorFunded && !car.investorId && !car.consignment) ? openConsignOut : undefined,
+          } : null}
+          dealerSaleRetry={companyBankPaymentsEnabled && outgoingAction.pending.some((p) => p.slot === dealerSaleSlot)
+            ? { busy: !!outgoingAction.busy, run: retryDealerSale, error: outgoingAction.error?.message } : null}
           onEditDeal={dealCustomer ? openEditDeal : undefined}
           deal={finalDealCard} generatingReceipt={generatingReceipt} onReceipt={isDirector || isAdmin ? generateDealReceipt : undefined}
           onAddRepair={isDirector || isAdmin ? openAddRepair : undefined}
@@ -1189,6 +1286,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
             } : undefined,
           }}
           dealerPanel={consignmentPanel}
+          consignDocs={car.consignment && car.finalDeal ? { busy: generatingConsignDoc, onDownload: (k) => void downloadConsignDoc(k) } : undefined}
           onRecordSettlement={isDirector && tradeInChild ? recordTradeInSettlement : undefined}
           moneyPlan={car.outgoingConsignment || car.consignmentFinanceOpen ? undefined : (() => {
             const lwo = dealCustomer?.loanWorkOrder;
@@ -1209,7 +1307,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
           investorLink={car.investorFunded && (isDirector || isAdmin) ? () => navigate('/investor-finance?carId=' + encodeURIComponent(car.id)) : undefined}
           onAddMisc={isDirector || isAdmin ? () => { setMiscForm({ category: '', merchantName: '', description: '', amount: '', notes: '' }); setMiscErrors({}); setMiscDupeOk(false); setShowMiscModal(true); } : undefined} />
       </>}
-      {(!summaryMode || showDetails) && <div className="xl:grid xl:grid-cols-[1fr_380px] xl:gap-6 xl:items-start space-y-6 xl:space-y-0">
+      {!summaryMode && <div className="xl:grid xl:grid-cols-[1fr_380px] xl:gap-6 xl:items-start space-y-6 xl:space-y-0">
         {/* ── Left Column ── */}
         <div className="space-y-6 min-w-0">
 
@@ -1341,50 +1439,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
                     <button
                       type="button"
                       disabled={generatingConsignDoc !== null}
-                      onClick={async () => {
-                        setGeneratingConsignDoc('settlement');
-                        try {
-                          const wo = dealCustomer?.loanWorkOrder ?? dealCustomer?.cashWorkOrder;
-                          const price = deliveredDealPrice(car,wo);
-                          const sellingPrice = price.sellingPrice;
-                          const addOnTotal = (wo?.insurance ?? 0) + (wo?.bankProduct ?? 0) + (wo?.additionalItems ?? []).reduce((s, i) => s + i.amount, 0);
-                          const input: ConsignmentSettlementInput = {
-                            dealerName: car.consignment!.dealer,
-                            carLabel: `${car.year} ${car.make} ${car.model}${car.variant ? ' ' + car.variant : ''}`,
-                            carPlate: car.carPlate,
-                            sellingPrice,
-                            addOnTotal,
-                            discount: price.discount,
-                            purchasePrice: car.purchasePrice,
-                            repairCost: totalRepairCost,
-                            miscCost: totalMiscCost,
-                            disbursementCharges: _disbursementCharges,
-                            commission: _commission,
-                            intakeBonus: _intakeCommission,
-                            sourceCommission: _sourceCommission,
-                            panelCharge: car.panelChargeAmount??0,
-                            fixedAmount: car.consignment!.fixedAmount,
-                            otherCarCosts: calcCarNetProfitBreakdown(car,customers,repairs).otherCarCost,
-                            netProfit,
-                            terms: car.consignment!.terms,
-                            splitPercent: car.consignment!.splitPercent ?? 50,
-                            settlementAmount: car.settlementAmount,
-                            generatedAt: new Date(),
-                          };
-                          const bytes = await buildConsignmentSettlementPdf(input);
-                          const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement('a');
-                          a.href = url;
-                          a.download = `${car.carPlate ?? car.id}-consignment-settlement.pdf`;
-                          a.click();
-                          URL.revokeObjectURL(url);
-                        } catch (err: any) {
-                          toast.error(err?.message ?? 'Failed to generate settlement receipt');
-                        } finally {
-                          setGeneratingConsignDoc(null);
-                        }
-                      }}
+                      onClick={() => void downloadConsignDoc('settlement')}
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 text-xs font-medium transition-colors disabled:opacity-50"
                     >
                       <Receipt size={12} /> {generatingConsignDoc === 'settlement' ? 'Generating…' : 'Settlement Receipt'}
@@ -1392,50 +1447,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
                     <button
                       type="button"
                       disabled={generatingConsignDoc !== null}
-                      onClick={async () => {
-                        setGeneratingConsignDoc('summary');
-                        try {
-                          const wo = dealCustomer?.loanWorkOrder ?? dealCustomer?.cashWorkOrder;
-                          const price = deliveredDealPrice(car,wo);
-                          const sellingPrice = price.sellingPrice;
-                          const addOnTotal = (wo?.insurance ?? 0) + (wo?.bankProduct ?? 0) + (wo?.additionalItems ?? []).reduce((s, i) => s + i.amount, 0);
-                          const input: ConsignmentSettlementInput = {
-                            dealerName: car.consignment!.dealer,
-                            carLabel: `${car.year} ${car.make} ${car.model}${car.variant ? ' ' + car.variant : ''}`,
-                            carPlate: car.carPlate,
-                            sellingPrice,
-                            addOnTotal,
-                            discount: price.discount,
-                            purchasePrice: car.purchasePrice,
-                            repairCost: totalRepairCost,
-                            miscCost: totalMiscCost,
-                            disbursementCharges: _disbursementCharges,
-                            commission: _commission,
-                            intakeBonus: _intakeCommission,
-                            sourceCommission: _sourceCommission,
-                            panelCharge: car.panelChargeAmount??0,
-                            fixedAmount: car.consignment!.fixedAmount,
-                            otherCarCosts: calcCarNetProfitBreakdown(car,customers,repairs).otherCarCost,
-                            netProfit,
-                            terms: car.consignment!.terms,
-                            splitPercent: car.consignment!.splitPercent ?? 50,
-                            settlementAmount: car.settlementAmount,
-                            generatedAt: new Date(),
-                          };
-                          const bytes = await buildConsignmentSummaryPdf(input);
-                          const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement('a');
-                          a.href = url;
-                          a.download = `${car.carPlate ?? car.id}-take-in-summary.pdf`;
-                          a.click();
-                          URL.revokeObjectURL(url);
-                        } catch (err: any) {
-                          toast.error(err?.message ?? 'Failed to generate summary');
-                        } finally {
-                          setGeneratingConsignDoc(null);
-                        }
-                      }}
+                      onClick={() => void downloadConsignDoc('summary')}
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 text-xs font-medium transition-colors disabled:opacity-50"
                     >
                       <FileText size={12} /> {generatingConsignDoc === 'summary' ? 'Generating…' : 'Take-In Summary'}
@@ -1481,34 +1493,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
                   <button
                     type="button"
                     disabled={generatingDealerInvoice}
-                    onClick={async () => {
-                      setGeneratingDealerInvoice(true);
-                      try {
-                        const oc = car.outgoingConsignment!;
-                        const dealerRecord = dealers.find(d => d.name.toLowerCase() === oc.dealer.toLowerCase());
-                        const input: DealerInvoiceInput = {
-                          dealerName: oc.dealer,
-                          dealerPhone: dealerRecord?.phone,
-                          carLabel: `${car.year} ${car.make} ${car.model}${car.variant ? ' ' + car.variant : ''}`,
-                          carPlate: car.carPlate,
-                          amount: oc.fixedAmount ?? 0,
-                          soldDate: car.finalDeal?.submittedAt ? new Date(car.finalDeal.submittedAt) : new Date(),
-                          generatedAt: new Date(),
-                        };
-                        const bytes = await buildDealerInvoicePdf(input);
-                        const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = `${car.carPlate ?? car.id}-invoice-${oc.dealer}.pdf`;
-                        a.click();
-                        URL.revokeObjectURL(url);
-                      } catch (err: any) {
-                        toast.error(err?.message ?? 'Failed to generate invoice');
-                      } finally {
-                        setGeneratingDealerInvoice(false);
-                      }
-                    }}
+                    onClick={() => void downloadDealerInvoice()}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/30 text-orange-300 text-xs font-medium transition-colors disabled:opacity-50"
                   >
                     <Receipt size={12} /> {generatingDealerInvoice ? 'Generating…' : 'Invoice to Dealer'}

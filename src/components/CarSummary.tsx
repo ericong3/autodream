@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Camera, Car as CarIcon, Check, ChevronRight, FileText } from 'lucide-react';
+import { AlertTriangle, Camera, Car as CarIcon, Check, ChevronRight, Download, FileText } from 'lucide-react';
 import type { Car, Payment } from '../types';
 import { useStore } from '../store';
 import { thumbUrl } from '../utils/photoUrl';
@@ -13,6 +13,8 @@ import { PANEL_TBC } from '../utils/tradeIn';
 import { getCommissionMonth } from '../utils/generatePayments';
 import CompanyBankPaymentDialog from './CompanyBankPaymentDialog';
 import CompanyPaymentDocuments from './CompanyPaymentDocuments';
+import { phoneLink, type Buyer, type DealerSale, type RepairDetail } from '../lib/soldCarPage';
+import './carSummary.css';
 
 export type ProfitRow = { label: string; amount: number };
 export type DealLine = { label: string; amount: number };
@@ -48,13 +50,15 @@ export type BillCost = {
   id: string; name: string; sub: string; amount: number | null; receiptUrl?: string;
   state: 'open' | 'nobill' | 'billed' | 'free'; billId?: string; fromLoan?: boolean; group?: 'repairs' | 'costs' | 'fees';
   noBillWhy?: string; actions: CostAction[];
+  /** Parts, labour and notes of a repair. */
+  detail?: RepairDetail | null;
 };
 export type CarRecords = {
   info: [string, string][]; notes?: string; onEdit?: () => void;
-  loans: { id: string; name: string; by: string; inactive: boolean; apps: { bank: string; status: string }[] }[];
+  loans: { id: string; name: string; by: string; inactive: boolean; apps: { bank: string; status: string; onRemove?: () => void }[] }[];
   moves: { id: string; type: 'in' | 'out'; text: string; when: string; notes?: string }[] | null;
 };
-const LOAN_TONE: Record<string, string> = { approved: 'bg-emerald-950 text-emerald-300', rejected: 'bg-red-950 text-red-300', submitted: 'bg-sky-950 text-sky-300' };
+const LOAN_TONE: Record<string, string> = { approved: 'cs-chip-green', rejected: 'cs-chip-red', submitted: 'cs-chip-blue' };
 const day = (iso?: string) => iso ? new Date(iso).toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 type StageId = 'sold' | 'delivered' | 'money' | 'bills' | 'dealer' | 'paper' | 'closed';
 const INBOUND = new Set(['customer_collection', 'loan_disbursement', 'consignment_collection', 'supplier_credit_collection']);
@@ -68,13 +72,21 @@ const cents = (rm: number) => Math.round(rm * 100);
  * (Sold → Money in → Bills paid → Dealer → Paperwork → Closed). Any stage can
  * be opened at any time; each one ends with a button to the next.
  */
-export default function CarSummary({ car, actorId, role, profit, costs, buyerName, salespersonName, detailsOpen, onOpenDetails, onOpenMedia, onEditDeal, onAddRepair, onAddMisc, deal, generatingReceipt, onReceipt, delivery, dealerPanel, refund, billCosts, onPanelCharge, records, investorLink, moneyPlan, onRecordSettlement }: {
+export default function CarSummary({ car, actorId, role, profit, costs, buyerName, salespersonName, onOpenMedia, onEditDeal, onAddRepair, onAddMisc, deal, generatingReceipt, onReceipt, delivery, dealerPanel, refund, billCosts, onPanelCharge, records, investorLink, moneyPlan, onRecordSettlement, consignDocs, buyer, consignOut, dealerSaleRetry }: {
   car: Car; actorId: string; role: string; profit: number | null; costs: ProfitRow[];
-  buyerName?: string; salespersonName?: string; detailsOpen: boolean;
-  onOpenDetails: (section?: string) => void; onOpenMedia: (tab: 'photos' | 'card') => void;
+  buyerName?: string; salespersonName?: string;
+  onOpenMedia: (tab: 'photos' | 'card') => void;
   onEditDeal?: () => void; onAddRepair?: () => void; onAddMisc?: () => void;
   deal?: DealCard | null; generatingReceipt?: boolean; onReceipt?: () => void;
   delivery?: DeliveryInfo; dealerPanel?: ReactNode; refund?: RefundInfo; billCosts?: BillCost[]; onPanelCharge?: () => void; records?: CarRecords; investorLink?: () => void; moneyPlan?: MoneyPlan; onRecordSettlement?: (lender: string) => Promise<string>;
+  /** Consignment papers for the dealer, once the final deal is set. */
+  consignDocs?: { busy: 'settlement' | 'summary' | null; onDownload: (kind: 'settlement' | 'summary') => void };
+  /** The buyer's contact details from the work order. */
+  buyer?: Buyer | null;
+  /** A car sent to another dealer: what they pay us, the invoice, and finishing it. */
+  consignOut?: (DealerSale & { invoice?: { busy: boolean; run: () => void }; onFinish?: () => void }) | null;
+  /** A dealer sale whose save did not finish: retry the same save. */
+  dealerSaleRetry?: { busy: boolean; run: () => void; error?: string } | null;
 }) {
   const director = role === 'director';
   const cases = useInvestorQuery(`car-cases:${actorId}`, loadCarCases);
@@ -88,6 +100,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const [billOpen, setBillOpen] = useState<Record<string, boolean>>({ paid: false });
 
   const [openCost, setOpenCost] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
   const [recTab, setRecTab] = useState<'info' | 'loans' | 'moves'>('info');
   const [uploading, setUploading] = useState(false);
   const [setup, setSetup] = useState<string | null>(null);
@@ -195,6 +208,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
 
   const stages: { id: StageId; done: boolean }[] = c ? [
     { id: 'sold', done: true },
+    ...(consignOut ? [{ id: 'dealer' as const, done: consignOut.finished }] : []),
     ...(delivery ? [{ id: 'delivered' as const, done: delivery.done && !delivery.notBooked }] : []),
     { id: 'money', done: c.toCollectCents === 0 && !loanWaiting && !cashWaiting },
     { id: 'bills', done: financeLoaded && billsLeft === 0 },
@@ -210,21 +224,26 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const shownDone = stages[shownIndex]?.done ?? false;
   const nextStage = stages[shownIndex + 1];
   const when = shownIndex < currentIndex ? 'Done' : shownIndex === currentIndex ? 'Now' : 'Later';
+  const stageName = (id: StageId) => id === 'dealer' && consignOut ? 'Dealer sale' : NAMES[id];
 
   const copy: Record<StageId, [string, string]> = {
-    sold: ['The car is sold', 'Buyer, price and salesperson.'],
+    sold: ['The car is sold', 'Who bought it, for how much, and who sold it.'],
     delivered: [delivery?.done ? (delivery.notBooked ? 'Delivered · book the sale into the accounts' : 'Delivered to the buyer') : 'Hand the car to the buyer', 'The customer’s part must be in before the car leaves. Add the delivery photo when you mark it delivered.'],
     money: [loanWaiting ? `Waiting for the bank loan · ${moneyPlan?.bank ?? ''}` : cashWaiting ? 'Cash from the customer not marked yet' : c && c.toCollectCents > 0 ? `Collect ${formatCents(c.toCollectCents)}` : 'All money is in', 'Mark each payment when it reaches the bank. Add the bank slip if you have it.'],
     bills: [!financeLoaded ? 'Loading the bills…' : billsLeft ? `${billsLeft} still to pay or finish` : 'All bills are paid', 'Each bill: the admin uploads the invoice, you pay, the admin uploads the proof of payment.'],
-    dealer: [!car.consignmentFinanceOpen ? 'Dealer deal not opened yet' : c?.dealerNotApproved ? 'Approve what the dealer receives' : 'Dealer amount approved', 'Check the bills are right, then approve the dealer amount.'],
+    dealer: consignOut
+      ? [!consignOut.finished ? `Finish the sale to ${consignOut.dealer}` : consignOut.paid ? `${consignOut.dealer} has paid` : `Sold to ${consignOut.dealer}`,
+        consignOut.finished ? 'The dealer pays us the agreed amount. Send them the invoice, then mark the money in Money in when it reaches the bank.' : 'Finishing marks the car delivered and adds what the dealer owes us to Money in.']
+      : [!car.consignmentFinanceOpen ? 'Dealer deal not opened yet' : c?.dealerNotApproved ? 'Approve what the dealer receives' : 'Dealer amount approved', 'Check the bills are right, then approve the dealer amount.'],
     paper: [paperwork ? `Finish the paperwork · ${paperwork} open` : 'Paperwork complete', 'Missing invoices, slips and the agreement are handled in the to-do list.'],
     closed: [c?.state === 'closed' ? 'Case closed' : 'Not closed yet', 'The case closes by itself once every stage before it is done.'],
   };
 
-  const card = 'rounded-2xl border border-white/[0.08] bg-[#15151A]';
-  const row = 'rounded-xl border border-white/[0.07] bg-[#15151A] px-4 py-3';
-  const goldBtn = 'btn-gold rounded-xl px-4 min-h-[44px] text-sm font-bold inline-flex items-center justify-center';
-  const ghostBtn = 'rounded-xl px-3 min-h-[40px] text-sm border border-white/10 text-gray-200 hover:text-white inline-flex items-center justify-center';
+  // Liquid-glass pieces (carSummary.css): panel, row, gold action, plain action.
+  const card = 'cs-glass';
+  const row = 'cs-row';
+  const goldBtn = 'cs-btn-gold';
+  const ghostBtn = 'cs-btn';
   // Bills: one line per bill with one status, grouped by category.
   type BillItem = { key: string; cat: string; amountCents: number; node: ReactNode };
   type MenuItem = { label: string; run?: () => void; href?: string; danger?: boolean; disabled?: boolean; title?: string };
@@ -232,21 +251,29 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const catOfBill = (p: Payment, x?: BillCost) => x?.group === 'repairs' || p.type === 'repair' ? 'Repairs' : p.type === 'purchase_settlement' ? 'Trade-in'
     : x?.group === 'fees' || p.type === 'panel_charge' ? 'Panel & fees' : x || p.type === 'misc_cost' ? 'Car costs' : p.type === 'customer_refund' ? 'Customer refund' : 'Other';
   const catOfCost = (x: BillCost) => x.group === 'repairs' ? 'Repairs' : x.group === 'fees' ? 'Panel & fees' : 'Car costs';
-  const chip = (tone: 'gold' | 'green' | 'grey' | 'blue', text: string) => <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${tone === 'gold' ? 'bg-[#2A2210] text-[#F3C969]' : tone === 'green' ? 'bg-emerald-950 text-emerald-300' : tone === 'blue' ? 'bg-sky-950 text-sky-300' : 'bg-white/[0.05] text-gray-400'}`}>{text}</span>;
-  const lineRow = (key: string, name: string, sub: string, amountCents: number | null, paid: boolean, status: ReactNode, main: ReactNode, items: MenuItem[], extra?: ReactNode) =>
+  const chip = (tone: 'gold' | 'green' | 'grey' | 'blue' | 'red', text: string) => <span className={`cs-chip cs-chip-${tone}`}>{text}</span>;
+  // What was done on a repair, shown when its row is opened.
+  const repairMore = (d: RepairDetail) => <div className="cs-cell space-y-1.5 text-sm">
+    {d.parts.length > 0 && <p className="cs-label">Parts</p>}
+    {d.parts.map((p, i) => <div key={i} className="flex justify-between gap-3"><span className="text-gray-200 min-w-0 truncate">{p.name}</span>{p.cost !== null && <span className="cs-num text-gray-300 whitespace-nowrap">{formatCents(cents(p.cost))}</span>}</div>)}
+    {d.labour !== null && <div className="flex justify-between gap-3"><span className="text-gray-400">Labour</span><span className="cs-num text-gray-300 whitespace-nowrap">{formatCents(cents(d.labour))}</span></div>}
+    {d.notes && <p className="text-gray-300 whitespace-pre-line"><span className="text-gray-400">Note: </span>{d.notes}</p>}
+  </div>;
+  const lineRow = (key: string, name: string, sub: string, amountCents: number | null, paid: boolean, status: ReactNode, main: ReactNode, items: MenuItem[], extra?: ReactNode, more?: ReactNode) =>
     <div key={key} className="px-3 py-2.5 border-t border-white/[0.06] first:border-t-0 space-y-2">
       <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1.5">
         <div className="min-w-0 basis-full sm:basis-auto sm:flex-1"><p className="text-sm text-white truncate" title={name}>{name}</p>{sub && <p className="text-xs text-gray-500 truncate" title={sub}>{sub}</p>}</div>
         <p className={`text-sm font-semibold whitespace-nowrap sm:w-28 sm:text-right ${paid ? 'text-emerald-300' : 'text-white'}`}>{amountCents === null ? '—' : formatCents(amountCents)}</p>
         <span className="sm:w-40 flex">{status}</span>
         <span className="flex items-center gap-2 ml-auto sm:ml-0 sm:w-[118px] sm:justify-end">{main}
-          {items.length > 0 && <button type="button" aria-label={`More for ${name}`} aria-expanded={openCost === key} onClick={() => setOpenCost(openCost === key ? null : key)} className="w-9 h-9 flex-shrink-0 rounded-lg border border-white/10 text-gray-300 hover:text-white">⋯</button>}
+          {(items.length > 0 || more) && <button type="button" aria-label={`More for ${name}`} aria-expanded={openCost === key} onClick={() => setOpenCost(openCost === key ? null : key)} className="w-9 h-9 flex-shrink-0 rounded-lg border border-white/10 bg-white/[0.04] text-gray-300 hover:text-white">⋯</button>}
         </span>
       </div>
       {extra}
-      {openCost === key && <div className="flex flex-wrap gap-2 sm:justify-end">
+      {openCost === key && more}
+      {openCost === key && items.length > 0 && <div className="flex flex-wrap gap-2 sm:justify-end">
         {items.map((m) => m.href ? <a key={m.label} href={m.href} target="_blank" rel="noopener noreferrer" className={`${ghostBtn} min-h-[36px]`}>{m.label}</a>
-          : <button key={m.label} type="button" disabled={m.disabled} title={m.title} onClick={() => { setOpenCost(null); m.run?.(); }} className={`${ghostBtn} min-h-[36px] disabled:opacity-40 ${m.danger ? 'text-red-300 border-red-500/30' : ''}`}>{m.label}</button>)}
+          : <button key={m.label} type="button" disabled={m.disabled} title={m.title} onClick={() => { setOpenCost(null); m.run?.(); }} className={`${ghostBtn} disabled:opacity-40 ${m.danger ? 'cs-btn-danger' : ''}`}>{m.label}</button>)}
       </div>}
     </div>;
   const costMenu = (x: BillCost): MenuItem[] => [...(x.receiptUrl ? [{ label: 'Receipt', href: x.receiptUrl }] : []), ...x.actions];
@@ -262,7 +289,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
       : !paid ? chip('gold', invoiceOk ? 'Ready to pay' : `Needs ${invoiceWord}`) : proofOk ? chip('green', 'Done ✓') : chip('gold', 'Paid · needs proof');
     const docWord = !invoiceOk ? `Upload ${invoiceWord}` : paid && !proofOk ? 'Upload proof' : 'Documents';
     const adminMain = admin && !director && (!invoiceOk || (paid && !proofOk));
-    const main = !paid && director && !needsPanel ? <button type="button" className="btn-gold rounded-lg px-4 min-h-[36px] text-sm font-bold" onClick={() => setPaying(p)}>Pay</button>
+    const main = !paid && director && !needsPanel ? <button type="button" className="cs-btn-gold !min-h-[36px] !px-4" onClick={() => setPaying(p)}>Pay</button>
       : adminMain ? <button type="button" className={`${ghostBtn} min-h-[36px]`} onClick={() => setDocs(p.id)}>{docWord}</button> : null;
     const items: MenuItem[] = [...((director || admin) && !adminMain ? [{ label: docWord, run: () => setDocs(p.id) }] : []), ...(x ? costMenu(x) : [])];
     const extra = needsPanel && !paid ? <div className="flex flex-wrap items-center gap-2">
@@ -273,41 +300,47 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
       {panelError && <span role="alert" className="text-xs text-red-400">{panelError}</span>}
     </div> : undefined;
     const amountCents = paid ? cents(p.amount) : paymentBalanceCents(p);
-    return { key: p.id, cat: catOfBill(p, x), amountCents, node: lineRow(p.id, name, sub, amountCents, paid, status, main, items, extra) };
+    return { key: p.id, cat: catOfBill(p, x), amountCents, node: lineRow(p.id, name, sub, amountCents, paid, status, main, items, extra, x?.detail ? repairMore(x.detail) : undefined) };
   };
   const costItem = (x: BillCost, status: ReactNode, paid: boolean): BillItem => {
     const amountCents = x.amount === null ? 0 : cents(x.amount);
-    return { key: x.id, cat: catOfCost(x), amountCents, node: lineRow(x.id, x.name, x.sub, x.amount === null ? null : amountCents, paid, status, null, costMenu(x)) };
+    return { key: x.id, cat: catOfCost(x), amountCents, node: lineRow(x.id, x.name, x.sub, x.amount === null ? null : amountCents, paid, status, null, costMenu(x), undefined, x.detail ? repairMore(x.detail) : undefined) };
   };
   const tick = (on: boolean) => <span aria-hidden="true" className={`w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 ${on ? 'bg-emerald-400 text-emerald-950' : 'border-2 border-white/20'}`}>{on && <Check size={15} strokeWidth={3} />}</span>;
 
   return (
-    <div className="space-y-4">
+    <div className="cs-page space-y-4">
+      {dealerSaleRetry && <div role="alert" className="cs-row cs-warn flex flex-wrap items-center gap-3">
+        <AlertTriangle size={18} className="text-[#F3C969] flex-shrink-0" />
+        <p className="flex-1 min-w-[200px] text-sm text-white">A dealer sale was not fully saved. Retry the same save. It will not be recorded twice.</p>
+        <button type="button" className={goldBtn} disabled={dealerSaleRetry.busy} onClick={dealerSaleRetry.run}>{dealerSaleRetry.busy ? 'Retrying…' : 'Retry the save'}</button>
+        {dealerSaleRetry.error && <p className="basis-full text-xs text-red-300">{dealerSaleRetry.error}</p>}
+      </div>}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:h-[calc(100dvh-7.5rem)] lg:min-h-[600px]">
         <div className="space-y-4 min-w-0 lg:order-1 order-2 lg:flex lg:flex-col lg:space-y-0 lg:gap-4 lg:min-h-0">
-          {stages.length > 0 && <nav aria-label="Case stages" className={`${card} p-4 lg:shrink-0`}>
-            <p className="text-xs text-gray-400 mb-2.5">Where this car is · tap a stage to see or edit it</p>
-            <div className="flex gap-1.5 overflow-x-auto sm:grid sm:overflow-visible" style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))` }}>
+          {stages.length > 0 && <nav aria-label="Case progress" className={`${card} p-3 sm:p-4 lg:shrink-0`}>
+            <p className="text-xs text-gray-400 mb-2 px-1">Progress · tap any step to open it</p>
+            <div className="cs-rail">
               {stages.map((s, i) => {
                 const now = i === currentIndex && !s.done, sel = s.id === shown;
-                return <button key={s.id} type="button" onClick={() => setView(s.id)} aria-current={now ? 'step' : undefined}
-                  className={`flex-shrink-0 min-w-[92px] sm:min-w-0 text-left rounded-xl p-2 space-y-1.5 border transition-colors ${sel ? 'bg-white/[0.06] border-white/15' : 'border-transparent hover:bg-white/[0.03]'}`}>
-                  <span className={`block h-1.5 rounded-full ${s.done ? 'bg-emerald-400' : now ? 'bg-gold-400' : 'bg-white/10'}`} />
-                  <span className={`block text-xs leading-tight ${now ? 'text-gold-300 font-semibold' : s.done ? 'text-emerald-300' : 'text-gray-300'}`}>{NAMES[s.id]}</span>
-                  <span className="block text-[10px] text-gray-500">{s.done ? 'Done' : now ? 'Now' : 'Later'}</span>
+                return <button key={s.id} type="button" onClick={() => setView(s.id)} aria-pressed={sel} aria-current={now ? 'step' : undefined}
+                  className={`cs-step ${s.done ? 'is-done' : now ? 'is-now' : ''}`}>
+                  <span className="cs-step-head"><span className="cs-step-dot">{s.done ? <Check size={14} strokeWidth={3} /> : i + 1}</span><span className="cs-step-line" /></span>
+                  <span className="cs-step-name">{stageName(s.id)}</span>
+                  <span className="cs-step-when">{s.done ? 'Done' : now ? 'Now' : 'Later'}</span>
                 </button>;
               })}
             </div>
           </nav>}
 
-          {c && <section aria-live="polite" className="rounded-2xl border border-[#5A4614] bg-[#1C1708] p-5 space-y-4 lg:flex-1 lg:min-h-0 lg:flex lg:flex-col lg:space-y-0 lg:gap-4">
+          {c && <section aria-live="polite" className="cs-glass cs-now p-5 space-y-4 lg:flex-1 lg:min-h-0 lg:flex lg:flex-col lg:space-y-0 lg:gap-4">
             <div className="flex items-start justify-between gap-3 lg:shrink-0">
               <div className="min-w-0">
-                <p className="text-[11px] font-semibold tracking-wider text-[#F3C969]">STAGE {shownIndex + 1} OF {stages.length} · {NAMES[shown].toUpperCase()} · {(shownDone ? 'Done' : when).toUpperCase()}</p>
+                <p className="text-xs font-medium text-[#F3C969]">Step {shownIndex + 1} of {stages.length} · {stageName(shown)} · {shownDone ? 'Done' : when}</p>
                 <h2 className="text-white text-xl font-semibold leading-snug mt-1">{copy[shown][0]}</h2>
                 <p className="text-sm text-[#C9C3B3] mt-1">{copy[shown][1]}</p>
               </div>
-              {shown === 'money' && moneyItems.length > 0 && <span className="flex-shrink-0 text-xs font-semibold px-3 py-1.5 rounded-full bg-[#2A2210] text-[#F3C969]">{moneyItems.filter((m) => m.covered).length} of {moneyItems.length} received</span>}
+              {shown === 'money' && moneyItems.length > 0 && <span className="flex-shrink-0 cs-chip cs-chip-gold">{moneyItems.filter((m) => m.covered).length} of {moneyItems.length} received</span>}
             </div>
 
             <div className="space-y-4 lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
@@ -317,6 +350,15 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                 <div className={row}><p className="text-xs text-gray-400">Sold for</p><p className="text-sm text-white mt-0.5">{formatCents(cents(soldFor ?? car.sellingPrice))}</p></div>
                 <div className={row}><p className="text-xs text-gray-400">Salesperson</p><p className="text-sm text-white mt-0.5">{salespersonName || '—'}</p></div>
               </div>
+              {buyer && (buyer.ic || buyer.phone || buyer.email || buyer.address) && <div className={`${row} grid gap-x-6 gap-y-2.5 sm:grid-cols-2`}>
+                <p className="sm:col-span-2 text-sm font-semibold text-white">Buyer's details</p>
+                {buyer.ic && <div className="min-w-0"><p className="cs-label">IC number</p><p className="text-sm text-white cs-num">{buyer.ic}</p></div>}
+                {buyer.phone && <div className="min-w-0"><p className="cs-label">Phone</p>{phoneLink(buyer.phone)
+                  ? <a href={phoneLink(buyer.phone)!} className="text-sm text-[#F2CF5B] hover:underline">{buyer.phone}</a>
+                  : <p className="text-sm text-white">{buyer.phone}</p>}</div>}
+                {buyer.email && <div className="min-w-0"><p className="cs-label">Email</p><a href={`mailto:${buyer.email.replace(/\s/g, '')}`} className="text-sm text-[#F2CF5B] break-all hover:underline">{buyer.email}</a></div>}
+                {buyer.address && <div className="min-w-0 sm:col-span-2"><p className="cs-label">Address</p><p className="text-sm text-gray-200 whitespace-pre-line">{buyer.address}</p></div>}
+              </div>}
               {director && onEditDeal && <button type="button" className={ghostBtn} onClick={onEditDeal}>Edit deal</button>}
             </div>}
 
@@ -414,16 +456,16 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
               const sum = (xs: BillItem[]) => xs.reduce((t, i) => t + i.amountCents, 0);
               return <div className="space-y-3">
                 {!financeLoaded && <p role="status" className="text-sm text-[#F3C969]">Loading the latest payments… The list may be out of date until it finishes. If this stays, refresh the page.</p>}
-                <div role="tablist" aria-label="Which bills" className="flex flex-wrap gap-1.5">
+                <div role="tablist" aria-label="Which bills" className="cs-tabs flex-wrap w-fit max-w-full">
                   {([['pay', `To pay · ${toPayItems.length}${toPayItems.length ? ' · ' + formatCents(sum(toPayItems)) : ''}`], ['paid', `Paid · ${paidItems.length}`], ['all', `All · ${toPayItems.length + paidItems.length + oldItems.length}`]] as const).map(([k, label]) =>
                     <button key={k} type="button" role="tab" aria-selected={filter === k} onClick={() => setBillFilter(k)}
-                      className={`min-h-[36px] px-3 rounded-lg text-sm font-semibold border ${filter === k ? 'bg-[#2A2210] text-[#F3C969] border-[#5A4614]' : 'border-white/10 text-gray-400 hover:text-white'}`}>{label}</button>)}
+                      className="cs-tab">{label}</button>)}
                 </div>
                 {list.length === 0 && <p className="text-sm text-gray-400">{filter === 'pay' ? 'Nothing to pay.' : 'Nothing here yet.'}</p>}
                 {CATS.map((cat) => {
                   const xs = list.filter((i) => i.cat === cat); if (!xs.length) return null;
                   const open = billOpen[cat] ?? true;
-                  return <div key={cat} className="rounded-xl border border-white/[0.07] bg-[#15151A] overflow-hidden">
+                  return <div key={cat} className="cs-row !p-0 overflow-hidden">
                     <button type="button" aria-expanded={open} onClick={() => setBillOpen((o) => ({ ...o, [cat]: !(o[cat] ?? true) }))} className="w-full flex items-center justify-between gap-3 px-3 min-h-[40px] text-left bg-white/[0.03]">
                       <span className="flex items-center gap-1.5 text-sm font-semibold text-gray-200"><ChevronRight size={15} className={`text-gray-400 transition-transform ${open ? 'rotate-90' : ''}`} />{cat} · {xs.length}</span>
                       <span className="text-sm text-gray-300">{formatCents(sum(xs))}</span>
@@ -439,10 +481,25 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
               <p className="text-xs text-gray-400">{car.consignment?.dealer || 'Dealer'} · {car.consignment?.terms === 'profit_split' ? `${car.consignment.splitPercent ?? 0}% of profit` : 'fixed amount'}{c.agreementMissing ? ' · agreement can follow later' : ''}</p>
               <div className="rounded-2xl bg-[#0B0B0E]/60 overflow-hidden">{dealerPanel}</div>
             </div>}
-            {shown === 'dealer' && !dealerPanel && <div className={`${row} flex flex-wrap items-center justify-between gap-3`}>
-              <div className="min-w-0"><p className="text-sm text-white">{car.consignment?.dealer || 'Dealer'} · {car.consignment?.terms === 'profit_split' ? `${car.consignment.splitPercent ?? 0}% of profit` : 'fixed amount'}</p>
-                <p className="text-xs text-gray-400">{c.dealerNotApproved ? (c.agreementMissing ? 'Agreement can follow later.' : 'Agreement uploaded.') : 'Approved.'}</p></div>
-              <button type="button" className={c.dealerNotApproved && director ? goldBtn : ghostBtn} onClick={() => onOpenDetails('consignment')}>{c.dealerNotApproved && director ? 'Open dealer approval' : 'View dealer deal'}</button>
+            {shown === 'dealer' && !dealerPanel && !consignOut && <div className={row}>
+              <p className="text-sm text-white">{car.consignment?.dealer || 'Dealer'} · {car.consignment?.terms === 'profit_split' ? `${car.consignment.splitPercent ?? 0}% of profit` : 'fixed amount'}</p>
+              <p className="text-xs text-gray-400">{c.dealerNotApproved ? (c.agreementMissing ? 'Not approved yet · the agreement can follow later.' : 'Not approved yet · agreement uploaded.') : 'Approved.'}</p>
+            </div>}
+            {shown === 'dealer' && consignOut && <div className="space-y-3">
+              <div className="grid gap-2 sm:grid-cols-3">
+                <div className={row}><p className="cs-label">Dealer</p><p className="text-sm text-white mt-0.5 truncate">{consignOut.dealer}</p></div>
+                <div className={row}><p className="cs-label">They pay us</p><p className="text-sm text-white mt-0.5 cs-num">{formatCents(cents(consignOut.amount))}</p></div>
+                <div className={row}><p className="cs-label">Status</p><p className="mt-1">{chip(consignOut.paid ? 'green' : 'gold', consignOut.status)}</p></div>
+              </div>
+              {(consignOut.onFinish || consignOut.invoice) && <div className="flex flex-wrap gap-2">
+                {consignOut.onFinish && <button type="button" className={goldBtn} onClick={consignOut.onFinish}>Finish consign out</button>}
+                {consignOut.invoice && <button type="button" className={ghostBtn} disabled={consignOut.invoice.busy} onClick={consignOut.invoice.run}><Download size={15} />{consignOut.invoice.busy ? 'Making the PDF…' : 'Invoice to dealer'}</button>}
+              </div>}
+            </div>}
+
+            {shown === 'dealer' && consignDocs && <div className="flex flex-wrap gap-2">
+              {(['settlement', 'summary'] as const).map((k) => <button key={k} type="button" className={`${ghostBtn} gap-2 disabled:opacity-50`} disabled={consignDocs.busy !== null} onClick={() => consignDocs.onDownload(k)}>
+                <Download size={15} />{consignDocs.busy === k ? 'Making the PDF…' : k === 'settlement' ? 'Settlement receipt' : 'Take-in summary'}</button>)}
             </div>}
 
             {shown === 'paper' && (todoLink
@@ -455,14 +512,14 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
 
             <div className="flex flex-wrap items-center gap-2 pt-1 lg:shrink-0 lg:pt-3 lg:border-t lg:border-white/[0.08]">
               {shown === 'bills' && (director || admin) && <>
-                {onAddMisc && <button type="button" className="rounded-xl px-4 min-h-[44px] text-sm border border-dashed border-[#5A4614] text-[#F3C969]" onClick={onAddMisc}>+ Add a bill</button>}
-                {onAddRepair && <button type="button" className="rounded-xl px-4 min-h-[44px] text-sm border border-dashed border-[#5A4614] text-[#F3C969]" onClick={onAddRepair}>+ Add a repair</button>}
-                {onPanelCharge && <button type="button" className="rounded-xl px-4 min-h-[44px] text-sm border border-dashed border-[#5A4614] text-[#F3C969]" onClick={onPanelCharge}>+ Panel charge</button>}
+                {onAddMisc && <button type="button" className="cs-add" onClick={onAddMisc}>+ Add a bill</button>}
+                {onAddRepair && <button type="button" className="cs-add" onClick={onAddRepair}>+ Add a repair</button>}
+                {onPanelCharge && <button type="button" className="cs-add" onClick={onPanelCharge}>+ Panel charge</button>}
                 <span className="basis-full lg:basis-auto lg:flex-1" />
               </>}
               {nextStage && <button type="button" onClick={() => setView(nextStage.id)}
-                className={`rounded-xl px-4 min-h-[44px] text-sm font-bold inline-flex items-center gap-1 ${shownDone ? 'bg-emerald-400 text-emerald-950 hover:bg-emerald-300' : 'border border-[#5A4614] text-[#F3C969] hover:bg-[#2A2210]'}`}>
-                {shownDone ? `${NAMES[shown]} done · ` : ''}Next stage: {NAMES[nextStage.id]}<ChevronRight size={16} /></button>}
+                className={shownDone ? goldBtn : ghostBtn}>
+                {shownDone ? `${stageName(shown)} done · ` : ''}Next: {stageName(nextStage.id)}<ChevronRight size={16} /></button>}
               {shown !== current && <button type="button" onClick={() => setView(null)} className="rounded-xl px-3 min-h-[44px] text-sm text-[#F3C969]">Back to current stage</button>}
             </div>
           </section>}
@@ -474,8 +531,9 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
           <section className={`${card} overflow-hidden relative lg:shrink-0`}>
             <button type="button" aria-label="Open photos and green card" onClick={() => onOpenMedia('photos')} className="relative block w-full h-44 lg:h-28 bg-gradient-to-br from-[#2A2A33] to-[#17171C] group">
               {car.photo ? <img src={thumbUrl(car.photo, 900, 75)!} alt="" className="absolute inset-0 w-full h-full object-cover" /> : <CarIcon size={56} className="absolute inset-0 m-auto text-gray-600" />}
+              <span className="cs-fade" />
               {c && <span className={`absolute top-3 left-3 text-xs font-semibold px-2.5 py-1 rounded-full ${c.state === 'closed' ? 'bg-emerald-900/90 text-emerald-200' : 'bg-[#3A2C0E]/95 text-[#F3C969]'}`}>{c.state === 'closed' ? 'Closed case' : 'Active case'}</span>}
-              {car.carPlate && <span className="absolute top-3 right-3 text-xs font-mono font-semibold px-2 py-1 rounded-md bg-black/70 text-gold-300">{car.carPlate}</span>}
+              {car.carPlate && <span className="cs-plate absolute top-3 right-3">{car.carPlate}</span>}
               <span className="absolute bottom-3 left-3 flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-black/70 text-white group-hover:bg-black/85"><Camera size={13} />{photoCount ? `${photoCount} photo${photoCount > 1 ? 's' : ''}` : 'Add photos'}</span>
             </button>
             <button type="button" onClick={() => onOpenMedia('card')} className={`absolute top-[8.75rem] lg:top-[4.75rem] right-3 flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full ${car.greenCard ? 'bg-emerald-900/90 text-emerald-200' : 'bg-[#3A2C0E]/95 text-[#F3C969]'}`}><FileText size={13} />{car.greenCard ? 'Green card ✓' : 'Green card missing'}</button>
@@ -483,19 +541,19 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
               <div>
                 <h1 className="font-display text-white text-2xl font-semibold">{car.year} {car.make} {car.model}</h1>
                 {investorLink && <button type="button" className={`${ghostBtn} mt-2 float-right`} onClick={investorLink}>Investor deal →</button>}
-                <p className="text-sm text-gray-400 mt-0.5">{consignmentIn ? `Consignment · ${car.consignment?.dealer || 'dealer'}` : car.outgoingConsignment ? 'Sent to another dealer' : car.investorFunded ? 'Investor car' : 'Own stock'}</p>
+                <p className="mt-2">{chip(consignmentIn || car.outgoingConsignment ? 'blue' : car.investorFunded ? 'gold' : 'grey', consignmentIn ? `Consignment · ${car.consignment?.dealer || 'dealer'}` : car.outgoingConsignment ? `Sent to ${consignOut?.dealer ?? 'another dealer'}` : car.investorFunded ? 'Investor car' : 'Own stock')}</p>
               </div>
               {profit !== null && soldFor !== null && <div className="flex items-end justify-between gap-3 pt-3 border-t border-white/[0.08]">
-                <div><p className="text-xs text-gray-400">Profit</p><p className={`font-display text-3xl font-bold ${profit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{formatCents(cents(profit))}</p></div>
+                <div><p className="text-xs text-gray-400">Profit</p><p className={`font-display cs-profit text-3xl font-bold ${profit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{formatCents(cents(profit))}</p></div>
                 <div className="text-right"><p className="text-xs text-gray-400">Sold for</p><p className="text-white font-semibold">{formatCents(cents(soldFor))}</p></div>
               </div>}
             </div>
           </section>
 
           {tabs.length > 0 && <section ref={moneyCard} className={`${card} p-5 space-y-3 scroll-mt-24 lg:flex-1 lg:min-h-0 lg:flex lg:flex-col lg:space-y-0 lg:gap-3`}>
-            {tabs.length > 1 && <div role="tablist" aria-label="Profit and deal" className="lg:shrink-0 grid gap-1 rounded-xl border border-white/[0.08] bg-black/20 p-1" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
+            {tabs.length > 1 && <div role="tablist" aria-label="Profit and deal" className="lg:shrink-0 cs-tabs cs-tabs-fill">
               {tabs.map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setMoneyTab(t)}
-                className={`min-h-[40px] rounded-lg text-sm font-semibold ${tab === t ? 'bg-[#2A2210] text-[#F3C969]' : 'text-gray-400 hover:text-white'}`}>{t === 'profit' ? 'Profit' : 'Final deal'}</button>)}
+                className="cs-tab">{t === 'profit' ? 'Profit' : 'Final deal'}</button>)}
             </div>}
             <div className="space-y-3 lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
             {tab === 'profit' && showProfit && <div className="space-y-2.5">
@@ -510,7 +568,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                 <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${deal.approval === 'approved' ? 'bg-emerald-950 text-emerald-300' : deal.approval === 'rejected' ? 'bg-red-950 text-red-300' : 'bg-[#2A2210] text-[#F3C969]'}`}>{deal.approval === 'approved' ? 'Approved ✓' : deal.approval === 'rejected' ? 'Rejected' : 'Waiting for approval'}</span>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                {[['Buyer', buyerName || '—'], ['Salesperson', salespersonName || '—'], ['Payment', deal.payment], ['Loan bank', deal.bank || '—']].filter(([k]) => k !== 'Loan bank' || deal.payment !== 'Cash').map(([k, v]) => <div key={k} className="rounded-xl bg-white/[0.04] px-3 py-2.5 min-w-0"><p className="text-xs text-gray-400">{k}</p><p className="text-sm text-white mt-0.5 truncate" title={v}>{v}</p></div>)}
+                {[['Buyer', buyerName || '—'], ['Salesperson', salespersonName || '—'], ['Payment', deal.payment], ['Loan bank', deal.bank || '—']].filter(([k]) => k !== 'Loan bank' || deal.payment !== 'Cash').map(([k, v]) => <div key={k} className="cs-cell min-w-0"><p className="text-xs text-gray-400">{k}</p><p className="text-sm text-white mt-0.5 truncate" title={v}>{v}</p></div>)}
               </div>
               <div className="space-y-2 pt-3 border-t border-white/[0.08]">
                 <div className="flex justify-between gap-3 text-sm"><span className="text-gray-300 min-w-0">Selling price</span><span className="text-white whitespace-nowrap">{formatCents(cents(deal.sellingPrice))}</span></div>
@@ -575,35 +633,44 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
       {records && <section className={`${card} p-5 space-y-3`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-white font-semibold">Car records</h2>
-          <div role="tablist" aria-label="Car records" className="flex gap-1 rounded-xl border border-white/[0.08] bg-black/20 p-1">
+          <div role="tablist" aria-label="Car records" className="cs-tabs overflow-x-auto max-w-full">
             {([['info', 'Car info'], ['loans', 'Loan log'], ...(records.moves ? [['moves', 'Movement log']] : [])] as ['info' | 'loans' | 'moves', string][]).map(([id, name]) =>
               <button key={id} type="button" role="tab" aria-selected={recTab === id} onClick={() => setRecTab(id)}
-                className={`min-h-[36px] px-3 rounded-lg text-sm font-semibold ${recTab === id ? 'bg-[#2A2210] text-[#F3C969]' : 'text-gray-400 hover:text-white'}`}>{name}</button>)}
+                className="cs-tab">{name}</button>)}
           </div>
         </div>
         {recTab === 'info' && <div className="space-y-2">
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {records.info.map(([k, v]) => <div key={k} className="rounded-xl bg-white/[0.04] px-3 py-2.5 min-w-0"><p className="text-xs text-gray-400">{k}</p><p className="text-sm text-white mt-0.5 truncate" title={v}>{v}</p></div>)}
+            {records.info.map(([k, v]) => <div key={k} className="cs-cell min-w-0"><p className="text-xs text-gray-400">{k}</p><p className="text-sm text-white mt-0.5 truncate" title={v}>{v}</p></div>)}
           </div>
-          {records.notes && <div className="rounded-xl bg-white/[0.04] px-3 py-2.5"><p className="text-xs text-gray-400">Notes</p><p className="text-sm text-gray-200 mt-0.5 whitespace-pre-line">{records.notes}</p></div>}
+          {records.notes && <div className="cs-cell"><p className="text-xs text-gray-400">Notes</p><p className="text-sm text-gray-200 mt-0.5 whitespace-pre-line">{records.notes}</p></div>}
           {records.onEdit && <button type="button" className={ghostBtn} onClick={records.onEdit}>Edit car info</button>}
         </div>}
         {recTab === 'loans' && <div className="space-y-2">
           {records.loans.length === 0 && <p className="text-sm text-gray-400">No loan submissions recorded.</p>}
-          {records.loans.map((l) => <div key={l.id} className={`rounded-xl bg-white/[0.04] px-3 py-2.5 space-y-2 ${l.inactive ? 'opacity-50' : ''}`}>
+          {records.loans.map((l) => <div key={l.id} className={`cs-cell space-y-2 ${l.inactive ? 'opacity-50' : ''}`}>
             <p className="text-sm text-white">{l.name}<span className="text-xs text-gray-400"> · by {l.by}{l.inactive ? ' · inactive' : ''}</span></p>
-            <div className="flex flex-wrap gap-1.5">{l.apps.map((a) => <span key={a.bank} className={`text-xs px-2 py-0.5 rounded-full ${LOAN_TONE[a.status] ?? 'bg-white/[0.06] text-gray-400'}`}>{a.bank} · {a.status}</span>)}</div>
+            <div className="flex flex-wrap items-center gap-1.5">{l.apps.map((a) => {
+              const key = l.id + ':' + a.bank;
+              return <span key={a.bank} className="inline-flex flex-wrap items-center gap-1.5">
+                <span className={`cs-chip ${LOAN_TONE[a.status] ?? 'cs-chip-grey'}`}>{a.bank} · {a.status}</span>
+                {a.onRemove && (removing === key
+                  ? <><button type="button" className="cs-btn cs-btn-danger !min-h-[32px]" onClick={() => { setRemoving(null); a.onRemove?.(); }}>Remove {a.bank}</button>
+                    <button type="button" className="cs-btn !min-h-[32px]" onClick={() => setRemoving(null)}>Keep</button></>
+                  : <button type="button" aria-label={`Remove the rejected ${a.bank} entry`} className="text-xs text-gray-400 hover:text-red-300 hover:underline min-h-[32px] px-1" onClick={() => setRemoving(key)}>Remove</button>)}
+              </span>;
+            })}</div>
           </div>)}
         </div>}
         {recTab === 'moves' && records.moves && <div className="space-y-2">
           {records.moves.length === 0 && <p className="text-sm text-gray-400">No movements recorded.</p>}
-          {records.moves.map((m) => <div key={m.id} className="rounded-xl bg-white/[0.04] px-3 py-2.5 flex items-start gap-3">
-            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${m.type === 'out' ? 'bg-red-950 text-red-300' : 'bg-emerald-950 text-emerald-300'}`}>{m.type === 'out' ? 'OUT' : 'IN'}</span>
+          {records.moves.map((m) => <div key={m.id} className="cs-cell flex items-start gap-3">
+            {chip(m.type === 'out' ? 'red' : 'green', m.type === 'out' ? 'Out' : 'In')}
             <div className="min-w-0"><p className="text-sm text-white">{m.text}</p><p className="text-xs text-gray-400">{m.when}</p>{m.notes && <p className="text-xs text-gray-500 mt-0.5">{m.notes}</p>}</div>
           </div>)}
         </div>}
       </section>}
-      <button type="button" className="text-xs text-gray-500 hover:text-gray-300 underline min-h-[40px]" onClick={() => onOpenDetails()}>{detailsOpen ? 'Hide the old full page' : 'Open the old full page'}</button>
+      <div className="cs-orbs" aria-hidden="true"><span className="cs-orb cs-orb-gold" /><span className="cs-orb cs-orb-steel" /></div>
       {recording && <RecordMoney car={car} actorId={actorId} defaultAmountCents={recording.amountCents} defaultNote={recording.note} loan={recording.loan} onClose={() => setRecording(null)} onSaved={reload} />}
       {paying && <CompanyBankPaymentDialog key={actorId + ':' + paying.id} payments={[paying]} actorId={actorId} onClose={() => { setPaying(null); reload(); }} />}
       {docs && <CompanyPaymentDocuments paymentId={docs} onClose={() => { setDocs(null); reload(); }} />}
