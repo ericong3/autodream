@@ -4,7 +4,7 @@ import {rowToPayment,useStore} from '../store';
 import type {Car,Payment} from '../types';
 import {consignmentRequest,consignmentReviewMessage,type ConsignmentSnapshot,type ConsignmentOpenPreview,type ConsignmentAdjustmentPreview} from '../lib/consignmentFinance';
 import {useInvestorQuery,useInvestorAction,prepareProof,formatCents,parseRinggit} from '../lib/investorFinance';
-import {consignmentBasisPoints} from '../../shared/consignmentRules.mjs';
+import {consignmentBasisPoints,settleIncomingConsignment} from '../../shared/consignmentRules.mjs';
 import {paymentBalanceCents} from '../lib/companyBankPayments';
 import {PendingSaves} from './InvestorFinanceCar';
 import CompanyPaymentDocuments from './CompanyPaymentDocuments';
@@ -30,7 +30,9 @@ export type DealTerms={terms:'profit_split'|'fixed_amount';splitPercent?:number;
  * the dealer receives, and record its money. `embedded` sits inside the sold-car
  * page's Dealer approved step; otherwise it is its own glass panel.
  */
-export default function ConsignmentFinancePanel({car,actorId,role,embedded=false,papers,onSaveTerms}:{car:Car;actorId:string;role:string;embedded?:boolean;
+export default function ConsignmentFinancePanel({car,actorId,role,embedded=false,papers,onSaveTerms,costsCents}:{car:Car;actorId:string;role:string;embedded?:boolean;
+ /** The car's costs known so far (repairs, misc, charges, commissions), so the open check can show what the dealer gets. */
+ costsCents?:number;
  /** The dealer's papers (settlement receipt, take-in summary) for a given deal. */
  papers?:{busy:'settlement'|'summary'|null;make:(kind:'settlement'|'summary',deal:DealTerms)=>void};
  /** Saves the chosen final deal on the car (Director, before the deal is opened). */
@@ -92,6 +94,8 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
  const choice:DealTerms|null=dealType==='profit_split'?(shareValid?{terms:'profit_split',splitPercent:Number(share)}:null):(takeBackCents!==null&&takeBackCents>0?{terms:'fixed_amount',fixedAmount:takeBackCents/100}:null);
  const choiceSaved=dealType===savedTerms&&(dealType==='profit_split'?shareValid&&Number(share)===(car.consignment?.splitPercent??50):takeBackCents===Math.round(savedTakeBack*100));
  const saveChoice=async()=>{if(!choice||!onSaveTerms)return;setSavingTerms(true);setTermsError('');try{await onSaveTerms(choice);}catch(e){setTermsError(e instanceof Error?e.message:'Could not save the final deal.');}finally{setSavingTerms(false);}};
+ // Before opening: what the dealer gets and what we keep, with the server's sale and deal numbers and the car's costs so far.
+ const previewDeal=preview&&costsCents!==undefined?(()=>{try{return settleIncomingConsignment({terms:preview.terms,capitalCents:preview.capitalCents,netProfitCents:preview.revenueCents-preview.capitalCents-costsCents,lenderCents:preview.lenderCents,dealerBasisPoints:preview.dealerBasisPoints??undefined,fixedAmountCents:preview.fixedCents});}catch{return null;}})():null;
  const lockedDeal:DealTerms|null=k?{terms:k.terms,splitPercent:(k.dealer_basis_points??0)/100,fixedAmount:k.fixed_cents/100}:null;
  const paperRow=(deal:DealTerms|null)=>papers?<div className="flex flex-wrap items-center gap-2">{(['settlement','summary'] as const).map(kind=><button key={kind} type="button" className={`${small} gap-1.5`} disabled={papers.busy!==null||!deal} onClick={()=>{if(deal)papers.make(kind,deal);}}><Download size={14}/>{papers.busy===kind?'Making the PDF…':kind==='settlement'?'Settlement receipt':'Take-in summary'}</button>)}</div>:null;
 
@@ -126,12 +130,27 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
     {!onSaveTerms&&!papers&&car.consignment?.terms==='profit_split'&&<label className="block"><span className="cs-label">Dealer’s share of the net profit (%)</span><input type="number" min="0" max="100" step="0.01" className="input block w-full sm:w-52 rounded-xl px-3 py-2 mt-1 text-sm" value={share} onChange={e=>{setShare(e.target.value);setPreview(null);}}/></label>}
     {!preview&&<button type="button" className="cs-btn" disabled={busy||(!!onSaveTerms&&!choiceSaved)} onClick={()=>void check()}>Check numbers</button>}
     {preview&&<div className="cs-row space-y-2">
-     {fact('Customer invoice',formatCents(preview.revenueCents))}
-     {fact('Bank loan',formatCents(preview.loanCents))}
-     {(preview.tradeInCents??0)>0&&fact('Trade-in',formatCents(preview.tradeInCents??0))}
-     {fact('Customer pays',formatCents(Math.max(0,preview.revenueCents-preview.loanCents-(preview.tradeInCents??0))),true)}
-     {preview.lenderCents>0&&fact('Old loan to settle',formatCents(preview.lenderCents))}
-     {fact('Dealer bank',`${preview.dealer.bankName} ···${preview.dealer.accountNumber?.slice(-4)}`)}
+     {previewDeal?<>
+      {fact('Sold for',formatCents(preview.revenueCents))}
+      {fact(preview.terms==='fixed_amount'?'Take back':'Purchase price',`− ${formatCents(preview.terms==='fixed_amount'?preview.fixedCents:preview.capitalCents)}`)}
+      {fact('Car costs so far',`− ${formatCents(costsCents??0)}`)}
+      {preview.terms==='profit_split'&&<div className="border-t border-white/10 pt-2 space-y-2">
+       {fact(previewDeal.netProfitCents<0?'Loss':'Profit',formatCents(Math.abs(previewDeal.netProfitCents)),true)}
+       {previewDeal.dealerProfitCents>0&&fact(`Dealer ${(preview.dealerBasisPoints??0)/100}%`,formatCents(previewDeal.dealerProfitCents))}
+      </div>}
+      <div className="grid grid-cols-2 gap-2 pt-1">
+       {cell('Dealer gets',<span className="font-semibold text-[#F6DA84]">{formatCents(previewDeal.dealerGrossCents)}</span>)}
+       {cell(previewDeal.companyResultCents<0?'We lose':'We keep',formatCents(Math.abs(previewDeal.companyResultCents)))}
+      </div>
+      {preview.lenderCents>0&&<>{fact('Dealer’s old loan paid off',`− ${formatCents(preview.lenderCents)}`)}{fact(previewDeal.dealerOwesCompanyCents>0?'Dealer owes us':'Paid to dealer',formatCents(previewDeal.dealerOwesCompanyCents||previewDeal.dealerPayableCents),true)}</>}
+     </>:<>
+      {fact('Customer invoice',formatCents(preview.revenueCents))}
+      {fact('Bank loan',formatCents(preview.loanCents))}
+      {(preview.tradeInCents??0)>0&&fact('Trade-in',formatCents(preview.tradeInCents??0))}
+      {fact('Customer pays',formatCents(Math.max(0,preview.revenueCents-preview.loanCents-(preview.tradeInCents??0))),true)}
+      {preview.lenderCents>0&&fact('Old loan to settle',formatCents(preview.lenderCents))}
+      {fact('Dealer bank',`${preview.dealer.bankName} ···${preview.dealer.accountNumber?.slice(-4)}`)}
+     </>}
      <div className="flex flex-wrap gap-2 pt-1">
       <button type="button" className="cs-btn-gold" disabled={busy} onClick={()=>setConfirm('open')}>Open this deal</button>
       <button type="button" className="cs-btn" onClick={()=>setPreview(null)}>Back</button>
