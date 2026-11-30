@@ -997,8 +997,9 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
   };
 
   const summaryMode = companyBankPaymentsEnabled && !!currentUser && (isDirector || isAdmin || isShareHolder) && (car.status === 'delivered' || car.status === 'sold');
-  const consignmentPanel = companyBankPaymentsEnabled && car.consignment && !car.outgoingConsignment && currentUser && (isDirector||isAdmin||isShareHolder)
-    ? <ConsignmentFinancePanel key={currentUser.id+':'+currentUser.role+':'+car.id} car={car} actorId={currentUser.id} role={currentUser.role}/> : null;
+  // The dealer deal: inside the Dealer approved step on the sold-car page, its own panel on the full page.
+  const consignmentPanel = (embedded: boolean) => companyBankPaymentsEnabled && car.consignment && !car.outgoingConsignment && currentUser && (isDirector||isAdmin||isShareHolder)
+    ? <ConsignmentFinancePanel key={currentUser.id+':'+currentUser.role+':'+car.id} car={car} actorId={currentUser.id} role={currentUser.role} embedded={embedded}/> : null;
 
   // Bills stage on the sold-car page: every repair, misc cost and the panel charge, and whether each has a bill.
   const openPanelCharge = () => { setPanelForm({ dealerId: car.panelDealerId ?? '', chargeAmount: car.panelChargeAmount ? String(car.panelChargeAmount) : '' }); setShowPanelPopup(true); };
@@ -1302,7 +1303,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
               onBook: async (date) => { await bookDelivery({ carId: car.id, createdBy: currentUser.id, date, withPayments: true }); toast.success('Sale booked into the accounts.'); },
             } : undefined,
           }}
-          dealerPanel={consignmentPanel}
+          dealerPanel={consignmentPanel(true)}
           consignDocs={car.consignment && car.finalDeal ? { busy: generatingConsignDoc, onDownload: (k) => void downloadConsignDoc(k) } : undefined}
           onRecordSettlement={isDirector && tradeInChild ? recordTradeInSettlement : undefined}
           moneyDeal={moneyDeal}
@@ -1347,7 +1348,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
       {!summaryMode && companyBankPaymentsEnabled && currentUser && (isDirector || isAdmin) && <MoneyReceivedPanel key={currentUser.id + ':' + car.id} car={car} actorId={currentUser.id} role={currentUser.role} />}
       {car.investorFunded && (isDirector || isAdmin) && <button className="w-full rounded-xl border border-gold-400/30 bg-gold-400/10 px-4 py-3 text-left text-gold-400" onClick={() => navigate('/investor-finance?carId='+encodeURIComponent(car.id))}>{isAdmin ? 'View current car bills in investor account →' : 'View current costs and profit in investor account →'}</button>}
       {car.investorFunded && isShareHolder && <p className="text-sm text-gray-400">Investor car totals are shown in investor accounts.</p>}
-      {!summaryMode && consignmentPanel && <div id="car-consignment" className="scroll-mt-24">{consignmentPanel}</div>}
+      {!summaryMode && consignmentPanel(false) && <div id="car-consignment" className="scroll-mt-24">{consignmentPanel(false)}</div>}
       {companyBankPaymentsEnabled && car.outgoingConsignment && isDirector && currentUser && payments.filter(p=>p.carId===car.id&&p.type==='consignment_collection'&&!p.obligationReplaced).map(p=><details key={p.id} className="rounded-xl border border-orange-500/30 p-4"><summary className="text-sm font-medium text-orange-300 cursor-pointer">Dealer collection &amp; car costs</summary><div className="mt-3"><OutgoingCollectionApproval paymentId={p.id} actorId={currentUser.id} onApproved={()=>{}}/></div></details>)}
       {companyBankPaymentsEnabled&&currentUser&&outgoingAction.pending.filter(p=>p.slot==='outgoing-send:'+car.id).map(p=><button key={p.slot} type="button" disabled={!!outgoingAction.busy} className="text-amber-300 underline py-2 text-sm" onClick={()=>void outgoingAction.retry<{payments:Record<string,unknown>[];journals:Record<string,unknown>[];car:Record<string,unknown>}>(p.slot).then(saved=>{if(saved){useStore.getState().applyCompanyBankPayment(currentUser.id,saved);setOutgoingConsignModal(null);}})}>Retry original dealer sale</button>)}
       {outgoingAction.error&&<p role="alert" className="text-red-400 text-sm">{outgoingAction.error.message}</p>}

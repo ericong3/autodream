@@ -244,7 +244,8 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
     dealer: consignOut
       ? [!consignOut.finished ? `Finish the sale to ${consignOut.dealer}` : consignOut.paid ? `${consignOut.dealer} has paid` : `Sold to ${consignOut.dealer}`,
         consignOut.finished ? 'The dealer pays us the agreed amount. Send them the invoice, then mark the money in Money in when it reaches the bank.' : 'Finishing marks the car delivered and adds what the dealer owes us to Money in.']
-      : [!car.consignmentFinanceOpen ? 'Dealer deal not opened yet' : c?.dealerNotApproved ? 'Approve what the dealer receives' : 'Dealer amount approved', 'Check the bills are right, then approve the dealer amount.'],
+      : [!car.consignmentFinanceOpen ? 'Set up the dealer deal' : c?.dealerNotApproved ? 'Approve what the dealer receives' : 'Dealer amount approved',
+        !car.consignmentFinanceOpen ? `${car.consignment?.dealer || 'The dealer'} · first open the deal, then check the bills and approve what the dealer receives.` : c?.dealerNotApproved ? 'Check the car’s bills are right, then approve the dealer amount below.' : 'Everything about the dealer deal is below.'],
     paper: [paperwork ? `Finish the paperwork · ${paperwork} open` : 'Paperwork complete', 'Missing invoices, slips and the agreement are handled in the to-do list.'],
     closed: [c?.state === 'closed' ? 'Case closed' : 'Not closed yet', 'The case closes by itself once every stage before it is done.'],
   };
@@ -530,10 +531,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
               </div>;
             })()}
 
-            {shown === 'dealer' && dealerPanel && <div className="space-y-3">
-              <p className="text-xs text-gray-400">{car.consignment?.dealer || 'Dealer'} · {car.consignment?.terms === 'profit_split' ? `${car.consignment.splitPercent ?? 0}% of profit` : 'fixed amount'}{c.agreementMissing ? ' · agreement can follow later' : ''}</p>
-              <div className="rounded-2xl bg-[#0B0B0E]/60 overflow-hidden">{dealerPanel}</div>
-            </div>}
+            {shown === 'dealer' && dealerPanel}
             {shown === 'dealer' && !dealerPanel && !consignOut && <div className={row}>
               <p className="text-sm text-white">{car.consignment?.dealer || 'Dealer'} · {car.consignment?.terms === 'profit_split' ? `${car.consignment.splitPercent ?? 0}% of profit` : 'fixed amount'}</p>
               <p className="text-xs text-gray-400">{c.dealerNotApproved ? (c.agreementMissing ? 'Not approved yet · the agreement can follow later.' : 'Not approved yet · agreement uploaded.') : 'Approved.'}</p>
@@ -550,7 +548,8 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
               </div>}
             </div>}
 
-            {shown === 'dealer' && consignDocs && <div className="flex flex-wrap gap-2">
+            {shown === 'dealer' && consignDocs && <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-xs text-gray-400 w-full sm:w-auto">Papers for the dealer:</span>
               {(['settlement', 'summary'] as const).map((k) => <button key={k} type="button" className={`${ghostBtn} gap-2 disabled:opacity-50`} disabled={consignDocs.busy !== null} onClick={() => consignDocs.onDownload(k)}>
                 <Download size={15} />{consignDocs.busy === k ? 'Making the PDF…' : k === 'settlement' ? 'Settlement receipt' : 'Take-in summary'}</button>)}
             </div>}
