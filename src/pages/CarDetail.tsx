@@ -76,7 +76,7 @@ import { recordInvestorMiscCost } from '../utils/completeInvestorMisc';
 import TradeInFundingChoice from '../components/TradeInFundingChoice';
 import CompanyPurchaseStart from '../components/CompanyPurchaseStart';
 import { GlassSheet, GSection, GField, GGrid, Seg, Choices, SwitchRow, Chips, COMING_SOON_TYPES, Plate, Slip, SlipRule, SlipCaption, gInput, rm } from '../components/carForm/Glass';
-import ConsignmentFinancePanel from '../components/ConsignmentFinancePanel';
+import ConsignmentFinancePanel, { type DealTerms } from '../components/ConsignmentFinancePanel';
 import MoneyReceivedPanel from '../components/MoneyReceivedPanel';
 import CarCaseBadge from '../components/CarCaseBadge';
 import CarSummary, { type BillCost, type CarRecords } from '../components/CarSummary';
@@ -999,7 +999,9 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
   const summaryMode = companyBankPaymentsEnabled && !!currentUser && (isDirector || isAdmin || isShareHolder) && (car.status === 'delivered' || car.status === 'sold');
   // The dealer deal: inside the Dealer approved step on the sold-car page, its own panel on the full page.
   const consignmentPanel = (embedded: boolean) => companyBankPaymentsEnabled && car.consignment && !car.outgoingConsignment && currentUser && (isDirector||isAdmin||isShareHolder)
-    ? <ConsignmentFinancePanel key={currentUser.id+':'+currentUser.role+':'+car.id} car={car} actorId={currentUser.id} role={currentUser.role} embedded={embedded}/> : null;
+    ? <ConsignmentFinancePanel key={currentUser.id+':'+currentUser.role+':'+car.id} car={car} actorId={currentUser.id} role={currentUser.role} embedded={embedded}
+        papers={embedded && car.finalDeal ? { busy: generatingConsignDoc, make: (kind, deal) => void downloadConsignDoc(kind, deal) } : undefined}
+        onSaveTerms={embedded && isDirector && !consignmentTermsLocked ? saveDealTerms : undefined}/> : null;
 
   // Bills stage on the sold-car page: every repair, misc cost and the panel charge, and whether each has a bill.
   const openPanelCharge = () => { setPanelForm({ dealerId: car.panelDealerId ?? '', chargeAmount: car.panelChargeAmount ? String(car.panelChargeAmount) : '' }); setShowPanelPopup(true); };
@@ -1163,9 +1165,12 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
   };
   const dealerSale = dealerSaleOf(car);
   // Consignment dealer papers (old page and the new Dealer approved stage): the itemised settlement receipt and the take-in summary.
-  const downloadConsignDoc = async (kind: 'settlement' | 'summary') => {
-    const cons = car.consignment;
-    if (!cons || !car.finalDeal) return;
+  const downloadConsignDoc = async (kind: 'settlement' | 'summary', deal?: DealTerms) => {
+    if (!car.consignment || !car.finalDeal) return;
+    // The papers can follow a deal chosen on the sold-car page before it is saved or opened.
+    // A take-back amount is what we pay the dealer, so it stands in for the purchase price.
+    const cons = deal ? { ...car.consignment, ...deal } : car.consignment;
+    const paperCar: Car = deal ? { ...car, consignment: cons, purchasePrice: deal.terms === 'fixed_amount' ? deal.fixedAmount ?? 0 : car.purchasePrice } : car;
     setGeneratingConsignDoc(kind);
     try {
       const wo = dealCustomer?.loanWorkOrder ?? dealCustomer?.cashWorkOrder;
@@ -1178,7 +1183,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
         sellingPrice: price.sellingPrice,
         addOnTotal,
         discount: price.discount,
-        purchasePrice: car.purchasePrice,
+        purchasePrice: paperCar.purchasePrice,
         repairCost: totalRepairCost,
         miscCost: totalMiscCost,
         disbursementCharges: _disbursementCharges,
@@ -1187,8 +1192,8 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
         sourceCommission: _sourceCommission,
         panelCharge: car.panelChargeAmount ?? 0,
         fixedAmount: cons.fixedAmount,
-        otherCarCosts: calcCarNetProfitBreakdown(car, customers, repairs).otherCarCost,
-        netProfit,
+        otherCarCosts: calcCarNetProfitBreakdown(paperCar, customers, repairs).otherCarCost,
+        netProfit: deal ? calcCarNetProfitBreakdown(paperCar, customers, repairs).netProfit : netProfit,
         terms: cons.terms,
         splitPercent: cons.splitPercent ?? 50,
         settlementAmount: car.settlementAmount,
@@ -1206,6 +1211,26 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
       toast.error(err?.message ?? (kind === 'settlement' ? 'Failed to generate settlement receipt' : 'Failed to generate summary'));
     } finally {
       setGeneratingConsignDoc(null);
+    }
+  };
+  // Save the final dealer deal chosen on the sold-car page, the same way Edit car saves it:
+  // a take-back amount is also the car's purchase price.
+  const saveDealTerms = async (deal: DealTerms) => {
+    if (!car.consignment) return;
+    if (consignmentTermsLocked) throw new Error('This dealer deal is already open or paid. Use Correct the dealer terms instead.');
+    if (deal.terms === 'profit_split') consignmentBasisPoints(deal.splitPercent ?? 50);
+    if (deal.terms === 'fixed_amount' && car.companyPurchaseRecorded) throw new Error('The purchase price is locked by the recorded purchase, so the take-back amount cannot change here.');
+    const consignment: NonNullable<Car['consignment']> = deal.terms === 'fixed_amount'
+      ? { ...car.consignment, terms: 'fixed_amount', fixedAmount: deal.fixedAmount ?? 0 }
+      : { ...car.consignment, terms: 'profit_split', splitPercent: deal.splitPercent ?? 50 };
+    const changes: Partial<Car> = deal.terms === 'fixed_amount' ? { consignment, purchasePrice: deal.fixedAmount ?? 0 } : { consignment };
+    await updateCar(car.id, changes);
+    toast.success('Final deal saved.');
+    // A change must not silently rewrite an existing dealer bill.
+    const pendingPayout = payments.find(p => p.type === 'consignment_payout' && p.carId === car.id && p.status === 'pending');
+    if (pendingPayout) {
+      const result = calcConsignmentSettlement({ ...car, ...changes }, customers, repairs);
+      if (!result || result.dealerPayableCents !== Math.round(pendingPayout.amount * 100)) toast.error('The existing dealer payout needs review; its amount has not been changed.');
     }
   };
   const generateDealReceipt = async () => {

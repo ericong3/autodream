@@ -1,4 +1,5 @@
 import {useEffect,useState,type ReactNode} from 'react';
+import {Download} from 'lucide-react';
 import {rowToPayment,useStore} from '../store';
 import type {Car,Payment} from '../types';
 import {consignmentRequest,consignmentReviewMessage,type ConsignmentSnapshot,type ConsignmentOpenPreview,type ConsignmentAdjustmentPreview} from '../lib/consignmentFinance';
@@ -21,12 +22,19 @@ const INBOUND=['customer_collection','loan_disbursement','consignment_collection
 const PAY_LABEL:Record<string,string>={customer_collection:'Customer pays us',loan_disbursement:'Bank loan',purchase_settlement:'Old loan to settle',consignment_payout:'Dealer payout',consignment_collection:'Dealer pays us',supplier_credit_collection:'Supplier refund',customer_refund:'Refund to the customer',repair:'Repair',misc_cost:'Cost',panel_charge:'Panel charge'};
 const when=(iso:string)=>new Date(iso).toLocaleString('en-MY',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
 
+/** The final deal with the dealer: profit sharing (a % of the net profit) or a fixed take-back amount. */
+export type DealTerms={terms:'profit_split'|'fixed_amount';splitPercent?:number;fixedAmount?:number};
+
 /**
  * The dealer deal for a consignment car: open it, check the bills, approve what
  * the dealer receives, and record its money. `embedded` sits inside the sold-car
  * page's Dealer approved step; otherwise it is its own glass panel.
  */
-export default function ConsignmentFinancePanel({car,actorId,role,embedded=false}:{car:Car;actorId:string;role:string;embedded?:boolean}){
+export default function ConsignmentFinancePanel({car,actorId,role,embedded=false,papers,onSaveTerms}:{car:Car;actorId:string;role:string;embedded?:boolean;
+ /** The dealer's papers (settlement receipt, take-in summary) for a given deal. */
+ papers?:{busy:'settlement'|'summary'|null;make:(kind:'settlement'|'summary',deal:DealTerms)=>void};
+ /** Saves the chosen final deal on the car (Director, before the deal is opened). */
+ onSaveTerms?:(deal:DealTerms)=>Promise<void>}){
  const director=role==='director',canUpload=director||role==='admin';
  const query=useInvestorQuery<ConsignmentSnapshot>(`consignment:${actorId}:${role}:${car.id}`,()=>consignmentRequest('snapshot',{carId:car.id}));
  const act=useInvestorAction(actorId),[share,setShare]=useState(String(car.consignment?.splitPercent??50)),[preview,setPreview]=useState<ConsignmentOpenPreview|null>(null),[file,setFile]=useState<File|null>(null),[uploading,setUploading]=useState(false),[error,setError]=useState(''),[costsConfirmed,setCostsConfirmed]=useState(false),[agreementLater,setAgreementLater]=useState(false),[confirm,setConfirm]=useState<'open'|'approve'|'correct_terms'|'correct_bill'|null>(null),[documentPayment,setDocumentPayment]=useState(''),[receipt,setReceipt]=useState<Payment|null>(null),[payment,setPayment]=useState<Payment|null>(null),[agreementLink,setAgreementLink]=useState('');
@@ -73,6 +81,18 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
   ...(data?.billCorrections??[]).map(entry=><div key={'b'+entry.id} className="text-sm text-gray-300 border-l-2 border-white/10 pl-3"><p className="text-white">Bill corrected: {formatCents(entry.before_payment.amount*100)} → {formatCents(entry.after_payment.amount*100)}</p><p className="text-gray-400">{entry.reason}</p><p className="text-xs text-gray-500">{entry.actorName} · {when(entry.created_at)}</p></div>),
  ];
 
+ // The final deal chosen here. The papers follow it even before it is saved or the deal is opened.
+ const savedTerms=car.consignment?.terms??'profit_split',savedTakeBack=car.consignment?.fixedAmount??car.purchasePrice??0;
+ const [dealType,setDealType]=useState<'profit_split'|'fixed_amount'>(savedTerms),[takeBack,setTakeBack]=useState(savedTakeBack?String(savedTakeBack):''),[savingTerms,setSavingTerms]=useState(false),[termsError,setTermsError]=useState('');
+ useEffect(()=>{setDealType(savedTerms);setShare(String(car.consignment?.splitPercent??50));setTakeBack(savedTakeBack?String(savedTakeBack):'');setTermsError('');},[savedTerms,car.consignment?.splitPercent,savedTakeBack]);
+ let shareValid=false;try{consignmentBasisPoints(Number(share));shareValid=share.trim()!=='';}catch{/* An invalid share stays unsaveable. */}
+ const takeBackCents=parseRinggit(takeBack);
+ const choice:DealTerms|null=dealType==='profit_split'?(shareValid?{terms:'profit_split',splitPercent:Number(share)}:null):(takeBackCents!==null&&takeBackCents>0?{terms:'fixed_amount',fixedAmount:takeBackCents/100}:null);
+ const choiceSaved=dealType===savedTerms&&(dealType==='profit_split'?shareValid&&Number(share)===(car.consignment?.splitPercent??50):takeBackCents===Math.round(savedTakeBack*100));
+ const saveChoice=async()=>{if(!choice||!onSaveTerms)return;setSavingTerms(true);setTermsError('');try{await onSaveTerms(choice);}catch(e){setTermsError(e instanceof Error?e.message:'Could not save the final deal.');}finally{setSavingTerms(false);}};
+ const lockedDeal:DealTerms|null=k?{terms:k.terms,splitPercent:(k.dealer_basis_points??0)/100,fixedAmount:k.fixed_cents/100}:null;
+ const paperRow=(deal:DealTerms|null,note:string)=>papers?<div className="flex flex-wrap items-center gap-2"><span className="text-xs text-gray-400 w-full sm:w-auto">{note}</span>{(['settlement','summary'] as const).map(kind=><button key={kind} type="button" className={`${small} gap-1.5`} disabled={papers.busy!==null||!deal} onClick={()=>{if(deal)papers.make(kind,deal);}}><Download size={14}/>{papers.busy===kind?'Making the PDF…':kind==='settlement'?'Settlement receipt':'Take-in summary'}</button>)}</div>:null;
+
  return <section className={embedded?'space-y-3':'cs-page cs-glass p-4 sm:p-5 space-y-3'}>
   {!embedded&&<h3 className="text-white font-semibold">Dealer deal</h3>}
   {(error||act.error||query.error)&&<p role="alert" className="text-red-300 text-sm">{error||act.error?.message||query.error?.message}</p>}
@@ -84,12 +104,33 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
   <PendingSaves pending={pending} busy={act.busy} onRetry={slot=>void act.retry<ConsignmentSnapshot>(slot).then(apply)} onDiscard={act.discard}/>
   {query.loading&&!data&&<p className="text-gray-400 text-sm">Loading the dealer deal…</p>}
 
-  {/* Not opened yet: check the numbers, then open the deal. */}
+  {/* Not opened yet: choose the final deal, then check the numbers and open it. */}
   {data&&!k&&<div className="space-y-3">
-   <p className="text-sm text-gray-300">{director?'Check the numbers, then open the deal. Opening only records what was agreed. No bank money moves. After that, the customer’s money can be recorded while the car’s bills are checked.':'The Director sets up the dealer deal here first.'}</p>
+   {(onSaveTerms||papers)&&<div className="space-y-3">
+    <div className="space-y-1.5">
+     <p className="text-sm font-semibold text-white">Final deal with the dealer</p>
+     {onSaveTerms?<div role="radiogroup" aria-label="Final deal with the dealer" className="cs-tabs w-fit max-w-full">
+      {(['profit_split','fixed_amount'] as const).map(t=><button key={t} type="button" role="radio" aria-checked={dealType===t} className="cs-tab" onClick={()=>{setDealType(t);setPreview(null);}}>{t==='profit_split'?'Profit sharing':'Dealer take back'}</button>)}
+     </div>:<p className="text-sm text-gray-200">{dealType==='profit_split'?'Profit sharing':'Dealer take back'}</p>}
+     <p className="text-xs text-gray-400">{dealType==='profit_split'?'The dealer gets the purchase price back plus their share of the net profit. They also share any loss.':'The dealer takes back a fixed amount. We keep the rest and pay all the car’s costs.'}</p>
+    </div>
+    {dealType==='profit_split'?<div className="grid gap-2 sm:grid-cols-2 items-end">
+     <label className="block"><span className="cs-label">Dealer’s share of the net profit (%)</span><input type="number" min="0" max="100" step="0.01" className="input block w-full rounded-xl px-3 py-2 mt-1 text-sm" disabled={!onSaveTerms} value={share} onChange={e=>{setShare(e.target.value);setPreview(null);}}/></label>
+     {cell('Purchase price back to the dealer',car.purchasePrice>0?formatCents(Math.round(car.purchasePrice*100)):'Not set')}
+    </div>
+    :<label className="block"><span className="cs-label">Dealer takes back (RM)</span><input type="text" inputMode="decimal" className="input block w-full sm:w-52 rounded-xl px-3 py-2 mt-1 text-sm" disabled={!onSaveTerms} value={takeBack} onChange={e=>{setTakeBack(e.target.value);setPreview(null);}}/></label>}
+    {dealType==='profit_split'&&!(car.purchasePrice>0)&&<p className="text-xs text-[#F3C969]">This car has no purchase price yet, so the dealer’s money back shows as RM 0. Add it in Edit car.</p>}
+    {onSaveTerms&&!choiceSaved&&<div className="cs-row cs-warn flex flex-wrap items-center gap-3">
+     <p className="flex-1 min-w-[200px] text-sm text-white">{choice?'Not saved yet. Save it as this car’s final deal, then check the numbers.':dealType==='profit_split'?'Enter a share from 0 to 100.':'Enter the amount the dealer takes back.'}</p>
+     <button type="button" className="cs-btn-gold" disabled={!choice||savingTerms} onClick={()=>void saveChoice()}>{savingTerms?'Saving…':'Save the final deal'}</button>
+    </div>}
+    {termsError&&<p role="alert" className="text-sm text-red-300">{termsError}</p>}
+    {paperRow(choice,choiceSaved?'Papers for the dealer:':'Papers for the dealer (with the deal above, not saved yet):')}
+   </div>}
+   <p className="text-sm text-gray-300">{director?'When the deal is right, check the numbers, then open the deal. Opening only records what was agreed. No bank money moves. After that, the customer’s money can be recorded while the car’s bills are checked.':'The Director opens the dealer deal here.'}</p>
    {director&&<>
-    {car.consignment?.terms==='profit_split'&&<label className="block"><span className="cs-label">Dealer’s share of the net profit (%)</span><input type="number" min="0" max="100" step="0.01" className="input block w-full sm:w-52 rounded-xl px-3 py-2 mt-1 text-sm" value={share} onChange={e=>{setShare(e.target.value);setPreview(null);}}/></label>}
-    <button type="button" className="cs-btn" disabled={busy} onClick={()=>void check()}>{preview?'Check again':'Check the numbers'}</button>
+    {!onSaveTerms&&!papers&&car.consignment?.terms==='profit_split'&&<label className="block"><span className="cs-label">Dealer’s share of the net profit (%)</span><input type="number" min="0" max="100" step="0.01" className="input block w-full sm:w-52 rounded-xl px-3 py-2 mt-1 text-sm" value={share} onChange={e=>{setShare(e.target.value);setPreview(null);}}/></label>}
+    <button type="button" className="cs-btn" disabled={busy||(!!onSaveTerms&&!choiceSaved)} onClick={()=>void check()}>{preview?'Check again':'Check the numbers'}</button>
     {preview&&<div className="cs-row space-y-2">
      <p className="text-sm font-semibold text-white">The deal you are opening</p>
      {fact('Dealer',preview.dealer.name)}
@@ -172,6 +213,7 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
      </div>;})}
    </div>}
 
+   {paperRow(lockedDeal,'Papers for the dealer:')}
    {director&&!k.approved_at&&<div>
     <button type="button" className={linkBtn} onClick={()=>{setCorrecting(!correcting);setCorrectedValue(String(k.terms==='profit_split'?(k.dealer_basis_points??0)/100:k.fixed_cents/100));}}>{correcting?'Close':'Correct the dealer terms'}</button>
     {correcting&&<div className="cs-row space-y-2 mt-1">
