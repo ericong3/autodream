@@ -998,12 +998,14 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
 
   const summaryMode = companyBankPaymentsEnabled && !!currentUser && (isDirector || isAdmin || isShareHolder) && (car.status === 'delivered' || car.status === 'sold');
   // The car's costs so far, the same pieces the net profit takes off (repairs, misc, charges, commissions, panel).
-  const dealCostsCents = (() => { const b = calcCarNetProfitBreakdown(car, customers, repairs); return Math.round((b.repairCost + b.miscCost + b.disbursementCharges + b.commission + b.intakeCommission + b.sourceCommission + b.panelCost) * 100); })();
+  const dealBreakdown = calcCarNetProfitBreakdown(car, customers, repairs);
+  const dealCostsCents = Math.round((dealBreakdown.repairCost + dealBreakdown.miscCost + dealBreakdown.disbursementCharges + dealBreakdown.commission + dealBreakdown.intakeCommission + dealBreakdown.sourceCommission + dealBreakdown.panelCost) * 100);
+  const dealSaleCents = Math.round((dealBreakdown.dealPrice + dealBreakdown.addOnRevenue) * 100);
   // The dealer deal: inside the Dealer approved step on the sold-car page, its own panel on the full page.
   const consignmentPanel = (embedded: boolean) => companyBankPaymentsEnabled && car.consignment && !car.outgoingConsignment && currentUser && (isDirector||isAdmin||isShareHolder)
     ? <ConsignmentFinancePanel key={currentUser.id+':'+currentUser.role+':'+car.id} car={car} actorId={currentUser.id} role={currentUser.role} embedded={embedded}
         papers={embedded && car.finalDeal ? { busy: generatingConsignDoc, make: (kind, deal) => void downloadConsignDoc(kind, deal) } : undefined}
-        onSaveTerms={embedded && isDirector && !consignmentTermsLocked ? saveDealTerms : undefined} costsCents={dealCostsCents}/> : null;
+        onSaveTerms={embedded && isDirector && !consignmentTermsLocked ? saveDealTerms : undefined} costsCents={dealCostsCents} saleCents={dealSaleCents}/> : null;
 
   // Bills stage on the sold-car page: every repair, misc cost and the panel charge, and whether each has a bill.
   const openPanelCharge = () => { setPanelForm({ dealerId: car.panelDealerId ?? '', chargeAmount: car.panelChargeAmount ? String(car.panelChargeAmount) : '' }); setShowPanelPopup(true); };

@@ -30,9 +30,11 @@ export type DealTerms={terms:'profit_split'|'fixed_amount';splitPercent?:number;
  * the dealer receives, and record its money. `embedded` sits inside the sold-car
  * page's Dealer approved step; otherwise it is its own glass panel.
  */
-export default function ConsignmentFinancePanel({car,actorId,role,embedded=false,papers,onSaveTerms,costsCents}:{car:Car;actorId:string;role:string;embedded?:boolean;
- /** The car's costs known so far (repairs, misc, charges, commissions), so the open check can show what the dealer gets. */
+export default function ConsignmentFinancePanel({car,actorId,role,embedded=false,papers,onSaveTerms,costsCents,saleCents}:{car:Car;actorId:string;role:string;embedded?:boolean;
+ /** The car's costs known so far (repairs, misc, charges, commissions), so the box can show what the dealer gets. */
  costsCents?:number;
+ /** What the car sold for (deal price plus add-ons), for the numbers shown before the deal is opened. */
+ saleCents?:number;
  /** The dealer's papers (settlement receipt, take-in summary) for a given deal. */
  papers?:{busy:'settlement'|'summary'|null;make:(kind:'settlement'|'summary',deal:DealTerms)=>void};
  /** Saves the chosen final deal on the car (Director, before the deal is opened). */
@@ -58,10 +60,11 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
   if(!saved||useStore.getState().currentUser?.id!==actorId)return;
   useStore.getState().applyCompanyBankPayment(actorId,{payments:saved.payments??[],journals:saved.journals??[],...(saved.repairs?{repairs:saved.repairs}:{}),...(saved.car?{car:saved.car}:{})});setPreview(null);setCostsConfirmed(false);await query.reload();
  };
- const check=async()=>{setError('');try{const dealerBasisPoints=car.consignment?.terms==='profit_split'?consignmentBasisPoints(Number(share)):undefined;const r=await consignmentRequest<{preview:ConsignmentOpenPreview}>('preview_open',{carId:car.id,...(dealerBasisPoints!==undefined?{dealerBasisPoints}:{})});if(useStore.getState().currentUser?.id===actorId)setPreview(r.preview);}catch(e){setError(e instanceof Error?e.message:'Could not load this deal.');}};
+ const check=async()=>{setError('');try{const dealerBasisPoints=car.consignment?.terms==='profit_split'?consignmentBasisPoints(Number(share)):undefined;const r=await consignmentRequest<{preview:ConsignmentOpenPreview}>('preview_open',{carId:car.id,...(dealerBasisPoints!==undefined?{dealerBasisPoints}:{})});if(useStore.getState().currentUser?.id===actorId){setPreview(r.preview);return true;}return false;}catch(e){setError(e instanceof Error?e.message:'Could not load this deal.');return false;}};
  const mutate=async(action:'open'|'approve'|'correct_terms'|'correct_bill')=>{
   if(action==='correct_bill'&&billForm&&data?.billRevision){if(k?.approved_at&&!billPreview)return;const billAction=k?.approved_at?'adjust_approved_bill':'correct_bill';const saved=await act.run<ConsignmentSnapshot>(slotPrefix+billAction,billAction,{scope:'consignment_finance',carId:car.id,paymentId:billForm.payment.id,amountCents:parseRinggit(billForm.amount),invoiceDocumentId:billForm.invoice,reason:billForm.reason,expectedRevision:k?.approved_at?billPreview?.sourceRevision:data.billRevision},'Correct unpaid car bill');await apply(saved);if(saved)setBillForm(null);}
   if(action==='correct_terms'&&k&&data?.termsRevision){const corrected=k.terms==='profit_split'?{dealerBasisPoints:consignmentBasisPoints(Number(correctedValue))}:{fixedAmountCents:parseRinggit(correctedValue)};const saved=await act.run<ConsignmentSnapshot>(slotPrefix+'correct_terms','correct_terms',{scope:'consignment_finance',carId:car.id,expectedRevision:data.termsRevision,reason:correctionReason,...corrected},'Correct dealer terms');await apply(saved);if(saved){setCorrecting(false);setCorrectionReason('');}}
+  if(action==='open'&&!preview){await openFromProjection();return;}
   if(action==='open'&&preview)await apply(await act.run<ConsignmentSnapshot>(slotPrefix+'open','open',{scope:'consignment_finance',carId:car.id,...(preview.dealerBasisPoints!==null?{dealerBasisPoints:preview.dealerBasisPoints}:{}),expectedRevision:preview.sourceRevision},'Open consignment deal'));
   if(action==='approve'&&data?.review&&costsConfirmed)await apply(await act.run<ConsignmentSnapshot>(slotPrefix+'approve','approve',{scope:'consignment_finance',carId:car.id,expectedRevision:data.review.sourceRevision,costsConfirmed:true,...(noAgreement&&agreementLater?{documentsToFollow:true}:{})},'Approve dealer settlement'));
  };
@@ -87,15 +90,55 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
 
  // The final deal chosen here. The papers follow it even before it is saved or the deal is opened.
  const savedTerms=car.consignment?.terms??'profit_split',savedTakeBack=car.consignment?.fixedAmount??car.purchasePrice??0;
- const [dealType,setDealType]=useState<'profit_split'|'fixed_amount'>(savedTerms),[takeBack,setTakeBack]=useState(savedTakeBack?String(savedTakeBack):''),[savingTerms,setSavingTerms]=useState(false),[termsError,setTermsError]=useState('');
+ const [opening,setOpening]=useState(false);
+ const [dealType,setDealType]=useState<'profit_split'|'fixed_amount'>(savedTerms),[takeBack,setTakeBack]=useState(savedTakeBack?String(savedTakeBack):''),[termsError,setTermsError]=useState('');
  useEffect(()=>{setDealType(savedTerms);setShare(String(car.consignment?.splitPercent??50));setTakeBack(savedTakeBack?String(savedTakeBack):'');setTermsError('');},[savedTerms,car.consignment?.splitPercent,savedTakeBack]);
  let shareValid=false;try{consignmentBasisPoints(Number(share));shareValid=share.trim()!=='';}catch{/* An invalid share stays unsaveable. */}
  const takeBackCents=parseRinggit(takeBack);
  const choice:DealTerms|null=dealType==='profit_split'?(shareValid?{terms:'profit_split',splitPercent:Number(share)}:null):(takeBackCents!==null&&takeBackCents>0?{terms:'fixed_amount',fixedAmount:takeBackCents/100}:null);
  const choiceSaved=dealType===savedTerms&&(dealType==='profit_split'?shareValid&&Number(share)===(car.consignment?.splitPercent??50):takeBackCents===Math.round(savedTakeBack*100));
- const saveChoice=async()=>{if(!choice||!onSaveTerms)return;setSavingTerms(true);setTermsError('');try{await onSaveTerms(choice);}catch(e){setTermsError(e instanceof Error?e.message:'Could not save the final deal.');}finally{setSavingTerms(false);}};
- // Before opening: what the dealer gets and what we keep, with the server's sale and deal numbers and the car's costs so far.
- const previewDeal=preview&&costsCents!==undefined?(()=>{try{return settleIncomingConsignment({terms:preview.terms,capitalCents:preview.capitalCents,netProfitCents:preview.revenueCents-preview.capitalCents-costsCents,lenderCents:preview.lenderCents,dealerBasisPoints:preview.dealerBasisPoints??undefined,fixedAmountCents:preview.fixedCents});}catch{return null;}})():null;
+
+ // Before opening: sold for, minus the purchase price (or take back) and the costs so far, then what the dealer gets and what we keep.
+ // `baseC` is the purchase price for profit sharing, or the take-back amount.
+ const dealBox=(terms:'profit_split'|'fixed_amount',saleC:number|undefined,baseC:number,bp:number|null,lenderC:number,actions:ReactNode)=>{
+  if(saleC===undefined||costsCents===undefined||baseC<=0)return null;
+  let d;try{d=settleIncomingConsignment({terms,capitalCents:baseC,netProfitCents:saleC-baseC-costsCents,lenderCents:lenderC,dealerBasisPoints:bp??undefined,fixedAmountCents:baseC});}catch{return null;}
+  return <div className="cs-row space-y-2">
+   <span className="cs-chip cs-chip-grey">Projection</span>
+   {fact('Sold for',formatCents(saleC))}
+   {fact(terms==='fixed_amount'?'Take back':'Purchase price',`− ${formatCents(baseC)}`)}
+   {fact('Car costs so far',`− ${formatCents(costsCents)}`)}
+   {terms==='profit_split'&&<div className="border-t border-white/10 pt-2 space-y-2">
+    {fact(d.netProfitCents<0?'Loss':'Profit',formatCents(Math.abs(d.netProfitCents)),true)}
+    {d.dealerProfitCents>0&&fact(`Dealer ${(bp??0)/100}%`,formatCents(d.dealerProfitCents))}
+   </div>}
+   <div className="grid grid-cols-2 gap-2 pt-1">
+    {cell('Dealer gets',<span className="font-semibold text-[#F6DA84]">{formatCents(d.dealerGrossCents)}</span>)}
+    {cell(d.companyResultCents<0?'We lose':'We keep',formatCents(Math.abs(d.companyResultCents)))}
+   </div>
+   {lenderC>0&&<>{fact('Dealer’s old loan paid off',`− ${formatCents(lenderC)}`)}{fact(d.dealerOwesCompanyCents>0?'Dealer owes us':'Paid to dealer',formatCents(d.dealerOwesCompanyCents||d.dealerPayableCents),true)}</>}
+   {actions&&<div className="flex flex-wrap gap-2 pt-1">{actions}</div>}
+  </div>;
+ };
+ // Open straight from the projection: save the chosen deal on the car if it changed, ask the server for the exact
+ // numbers, and open when they match. If they differ, show the server's numbers instead and let the Director decide.
+ const openFromProjection=async()=>{
+  if(!choice)return;setOpening(true);setError('');setTermsError('');
+  try{
+   if(onSaveTerms&&!choiceSaved){try{await onSaveTerms(choice);}catch(e){setTermsError(e instanceof Error?e.message:'Could not save the deal.');return;}}
+   const bp=choice.terms==='profit_split'?consignmentBasisPoints(choice.splitPercent??0):undefined;
+   const r=await consignmentRequest<{preview:ConsignmentOpenPreview}>('preview_open',{carId:car.id,...(bp!==undefined?{dealerBasisPoints:bp}:{})});
+   if(useStore.getState().currentUser?.id!==actorId)return;
+   const p=r.preview,base=choice.terms==='fixed_amount'?Math.round((choice.fixedAmount??0)*100):Math.round(car.purchasePrice*100);
+   const same=p.terms===choice.terms&&p.revenueCents===saleCents&&(p.terms==='fixed_amount'?p.fixedCents:p.capitalCents)===base&&(bp===undefined||p.dealerBasisPoints===bp)&&p.lenderCents===Math.round((car.settlementAmount??0)*100);
+   if(!same){setPreview(p);return;}
+   await apply(await act.run<ConsignmentSnapshot>(slotPrefix+'open','open',{scope:'consignment_finance',carId:car.id,...(p.dealerBasisPoints!==null?{dealerBasisPoints:p.dealerBasisPoints}:{}),expectedRevision:p.sourceRevision},'Open consignment deal'));
+  }catch(e){setError(e instanceof Error?e.message:'Could not open this deal.');}
+  finally{setOpening(false);}
+ };
+ const openBtn=<button type="button" className="cs-btn-gold" disabled={busy||opening||!choice} onClick={()=>setConfirm('open')}>{opening?'Opening…':'Open this deal'}</button>;
+ let liveBox:ReactNode=null;
+ if(choice){try{liveBox=dealBox(choice.terms,saleCents,choice.terms==='fixed_amount'?Math.round((choice.fixedAmount??0)*100):Math.round(car.purchasePrice*100),choice.terms==='profit_split'?consignmentBasisPoints(choice.splitPercent??0):null,Math.round((car.settlementAmount??0)*100),director?openBtn:null);}catch{liveBox=null;}}
  const lockedDeal:DealTerms|null=k?{terms:k.terms,splitPercent:(k.dealer_basis_points??0)/100,fixedAmount:k.fixed_cents/100}:null;
  const paperRow=(deal:DealTerms|null)=>papers?<div className="flex flex-wrap items-center gap-2">{(['settlement','summary'] as const).map(kind=><button key={kind} type="button" className={`${small} gap-1.5`} disabled={papers.busy!==null||!deal} onClick={()=>{if(deal)papers.make(kind,deal);}}><Download size={14}/>{papers.busy===kind?'Making the PDF…':kind==='settlement'?'Settlement receipt':'Take-in summary'}</button>)}</div>:null;
 
@@ -110,7 +153,7 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
   <PendingSaves pending={pending} busy={act.busy} onRetry={slot=>void act.retry<ConsignmentSnapshot>(slot).then(apply)} onDiscard={act.discard}/>
   {query.loading&&!data&&<p className="text-gray-400 text-sm">Loading…</p>}
 
-  {/* Not opened yet: pick the deal, check the numbers, open it. */}
+  {/* Not opened yet: pick the deal, see the numbers straight away, open it. */}
   {data&&!k&&<div className="space-y-3">
    {(onSaveTerms||papers)&&<>
     {onSaveTerms?<div role="radiogroup" aria-label="Deal" className="cs-tabs w-fit max-w-full">
@@ -121,42 +164,31 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
       ?<label className="block w-36"><span className="cs-label">Dealer share</span><span className="relative block mt-1"><input type="number" min="0" max="100" step="0.01" aria-label="Dealer share (%)" className="input block w-full rounded-xl pl-3 !pr-8 py-2 text-sm" disabled={!onSaveTerms} value={share} onChange={e=>{setShare(e.target.value);setPreview(null);}}/><span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-gray-400 pointer-events-none">%</span></span></label>
       :<label className="block w-48"><span className="cs-label">Take back</span><span className="relative block mt-1"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400 pointer-events-none">RM</span><input type="text" inputMode="decimal" aria-label="Take back (RM)" className="input block w-full rounded-xl !pl-11 pr-3 py-2 text-sm" disabled={!onSaveTerms} value={takeBack} onChange={e=>{setTakeBack(e.target.value);setPreview(null);}}/></span></label>}
      {dealType==='profit_split'&&<div className="cs-cell"><p className="cs-label">Purchase price</p><p className={`text-sm mt-0.5 cs-num ${car.purchasePrice>0?'text-white':'text-[#F3C969]'}`}>{car.purchasePrice>0?formatCents(Math.round(car.purchasePrice*100)):'Not set'}</p></div>}
-     {onSaveTerms&&!choiceSaved&&<button type="button" className="cs-btn-gold" disabled={!choice||savingTerms} onClick={()=>void saveChoice()}>{savingTerms?'Saving…':'Save'}</button>}
+
     </div>
     {termsError&&<p role="alert" className="text-sm text-red-300">{termsError}</p>}
-    {paperRow(choice)}
    </>}
+   {!preview&&liveBox}
    {director&&<>
     {!onSaveTerms&&!papers&&car.consignment?.terms==='profit_split'&&<label className="block"><span className="cs-label">Dealer’s share of the net profit (%)</span><input type="number" min="0" max="100" step="0.01" className="input block w-full sm:w-52 rounded-xl px-3 py-2 mt-1 text-sm" value={share} onChange={e=>{setShare(e.target.value);setPreview(null);}}/></label>}
-    {!preview&&<button type="button" className="cs-btn" disabled={busy||(!!onSaveTerms&&!choiceSaved)} onClick={()=>void check()}>Check numbers</button>}
-    {preview&&<div className="cs-row space-y-2">
-     {previewDeal?<>
-      {fact('Sold for',formatCents(preview.revenueCents))}
-      {fact(preview.terms==='fixed_amount'?'Take back':'Purchase price',`− ${formatCents(preview.terms==='fixed_amount'?preview.fixedCents:preview.capitalCents)}`)}
-      {fact('Car costs so far',`− ${formatCents(costsCents??0)}`)}
-      {preview.terms==='profit_split'&&<div className="border-t border-white/10 pt-2 space-y-2">
-       {fact(previewDeal.netProfitCents<0?'Loss':'Profit',formatCents(Math.abs(previewDeal.netProfitCents)),true)}
-       {previewDeal.dealerProfitCents>0&&fact(`Dealer ${(preview.dealerBasisPoints??0)/100}%`,formatCents(previewDeal.dealerProfitCents))}
-      </div>}
-      <div className="grid grid-cols-2 gap-2 pt-1">
-       {cell('Dealer gets',<span className="font-semibold text-[#F6DA84]">{formatCents(previewDeal.dealerGrossCents)}</span>)}
-       {cell(previewDeal.companyResultCents<0?'We lose':'We keep',formatCents(Math.abs(previewDeal.companyResultCents)))}
-      </div>
-      {preview.lenderCents>0&&<>{fact('Dealer’s old loan paid off',`− ${formatCents(preview.lenderCents)}`)}{fact(previewDeal.dealerOwesCompanyCents>0?'Dealer owes us':'Paid to dealer',formatCents(previewDeal.dealerOwesCompanyCents||previewDeal.dealerPayableCents),true)}</>}
-     </>:<>
+    {!preview&&!liveBox&&openBtn}
+    {preview&&(dealBox(preview.terms,preview.revenueCents,preview.terms==='fixed_amount'?preview.fixedCents:preview.capitalCents,preview.dealerBasisPoints,preview.lenderCents,<>
+     <button type="button" className="cs-btn-gold" disabled={busy} onClick={()=>setConfirm('open')}>Open this deal</button>
+     <button type="button" className="cs-btn" onClick={()=>setPreview(null)}>Back</button>
+    </>)??<div className="cs-row space-y-2">
       {fact('Customer invoice',formatCents(preview.revenueCents))}
       {fact('Bank loan',formatCents(preview.loanCents))}
       {(preview.tradeInCents??0)>0&&fact('Trade-in',formatCents(preview.tradeInCents??0))}
       {fact('Customer pays',formatCents(Math.max(0,preview.revenueCents-preview.loanCents-(preview.tradeInCents??0))),true)}
       {preview.lenderCents>0&&fact('Old loan to settle',formatCents(preview.lenderCents))}
       {fact('Dealer bank',`${preview.dealer.bankName} ···${preview.dealer.accountNumber?.slice(-4)}`)}
-     </>}
      <div className="flex flex-wrap gap-2 pt-1">
       <button type="button" className="cs-btn-gold" disabled={busy} onClick={()=>setConfirm('open')}>Open this deal</button>
       <button type="button" className="cs-btn" onClick={()=>setPreview(null)}>Back</button>
      </div>
-    </div>}
+    </div>)}
    </>}
+   {paperRow(choice)}
    {!director&&<p className="text-sm text-gray-400">Waiting for the Director to open the deal.</p>}
   </div>}
 
@@ -233,6 +265,6 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
   {documentPayment&&<CompanyPaymentDocuments paymentId={documentPayment} onClose={()=>{setDocumentPayment('');void query.reload();}}/>}
   {receipt&&<CompanyBankReceiptDialog key={actorId+':'+receipt.id} payment={receipt} actorId={actorId} onClose={()=>{setReceipt(null);void query.reload();}}/>}
   {payment&&<CompanyBankPaymentDialog key={actorId+':'+payment.id} payments={[payment]} actorId={actorId} onClose={()=>{setPayment(null);void query.reload();}}/>}
-  <ConfirmSheet isOpen={confirm!==null} onClose={()=>setConfirm(null)} title={confirm==='correct_bill'?(k?.approved_at?'Adjust this approved bill?':'Correct this unpaid bill?'):confirm==='correct_terms'?'Correct these dealer terms?':confirm==='open'?'Open this dealer deal?':'Approve the dealer amount?'} variant="warning" message={confirm==='correct_bill'?(k?.approved_at?'The original bill and bank payments stay in history. This records the revised car cost, supplier balance and profit shares. A refund only changes bank money when separately recorded with proof.':'The old bill values, selected invoice and your reason stay in the history. Only the unpaid bill and matching car cost change. No bank money moves.'):confirm==='correct_terms'?'The old terms and your reason will stay in the history. Upload a new dealer agreement before approval. This does not move bank money.':confirm==='open'?(preview?.tradeInCents?'The agreed customer invoice, trade-in credit, dealer terms and lender balance will be recorded. No bank money moves at this step.':'The agreed customer invoice, dealer terms and lender balance will be recorded. No bank money moves at this step.'):'This saves the checked car costs and agreed dealer balance. Future changes need a reviewed correction. No bank money moves at this step.'} confirmLabel={confirm==='correct_bill'?(k?.approved_at?'Save bill adjustment':'Save bill correction'):confirm==='correct_terms'?'Save correction':confirm==='open'?'Open deal':'Approve settlement'} onConfirm={()=>{const action=confirm;setConfirm(null);if(action)void mutate(action);}}/>
+  <ConfirmSheet isOpen={confirm!==null} onClose={()=>setConfirm(null)} title={confirm==='correct_bill'?(k?.approved_at?'Adjust this approved bill?':'Correct this unpaid bill?'):confirm==='correct_terms'?'Correct these dealer terms?':confirm==='open'?'Open this dealer deal?':'Approve the dealer amount?'} variant="warning" message={confirm==='correct_bill'?(k?.approved_at?'The original bill and bank payments stay in history. This records the revised car cost, supplier balance and profit shares. A refund only changes bank money when separately recorded with proof.':'The old bill values, selected invoice and your reason stay in the history. Only the unpaid bill and matching car cost change. No bank money moves.'):confirm==='correct_terms'?'The old terms and your reason will stay in the history. Upload a new dealer agreement before approval. This does not move bank money.':confirm==='open'&&!preview&&choice?`${choice.terms==='profit_split'?`Profit sharing · dealer ${choice.splitPercent}%`:`Take back · ${formatCents(Math.round((choice.fixedAmount??0)*100))}`}. The deal is saved on the car and recorded. No bank money moves.`:confirm==='open'?(preview?.tradeInCents?'The agreed customer invoice, trade-in credit, dealer terms and lender balance will be recorded. No bank money moves at this step.':'The agreed customer invoice, dealer terms and lender balance will be recorded. No bank money moves at this step.'):'This saves the checked car costs and agreed dealer balance. Future changes need a reviewed correction. No bank money moves at this step.'} confirmLabel={confirm==='correct_bill'?(k?.approved_at?'Save bill adjustment':'Save bill correction'):confirm==='correct_terms'?'Save correction':confirm==='open'?'Open deal':'Approve settlement'} onConfirm={()=>{const action=confirm;setConfirm(null);if(action)void mutate(action);}}/>
  </section>;
 }
