@@ -168,6 +168,9 @@ function DragGhostCard({ car }: { car: Car }) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Own stock = the company's cars only. Cars bought with an investor's money (e.g. Ting) sit under Investor.
+const isInvestorCar = (c: Car) => !!c.investorFunded || !!c.investorId;
+
 export default function Inventory() {
   const cars = useStore((s) => s.cars);
   const users = useStore((s) => s.users);
@@ -264,7 +267,7 @@ export default function Inventory() {
   const [comingSoonOrder, setComingSoonOrder] = useState<string[]>([]);
   const [pendingOrder, setPendingOrder] = useState<string[]>([]);
   const [comingSoonView, setComingSoonView] = useState<'cars' | 'shipments'>('cars');
-  const [stockView, setStockView] = useState<'own' | 'consignment' | 'out' | 'unpriced'>('own');
+  const [stockView, setStockView] = useState<'own' | 'investor' | 'consignment' | 'out' | 'unpriced'>('own');
   const [showQR, setShowQR] = useState(false);
 
   const sensors = useSensors(
@@ -542,7 +545,8 @@ export default function Inventory() {
     const ordered = stockOrder.map(id => filtered.find(c => c.id === id)).filter(Boolean) as Car[];
     return [...ordered].sort((a, b) => (unreadCarIds.has(a.id) ? 0 : 1) - (unreadCarIds.has(b.id) ? 0 : 1));
   }, [filtered, stockOrder, unreadCarIds]);
-  const ownStockOrdered      = useMemo(() => filteredOrdered.filter(c => !c.consignment), [filteredOrdered]);
+  const ownStockOrdered      = useMemo(() => filteredOrdered.filter(c => !c.consignment && !isInvestorCar(c)), [filteredOrdered]);
+  const investorOrdered      = useMemo(() => filteredOrdered.filter(c => !c.consignment && isInvestorCar(c)), [filteredOrdered]);
   const outOrdered           = useMemo(() => filteredOrdered.filter(c => {
     if (!c.consignment) return false;
     const movements = carMovements
@@ -577,6 +581,8 @@ export default function Inventory() {
     if (c.consignment?.terms === 'fixed_amount' && !c.purchasePrice) missing.push("Dealer's Fixed Amount");
     return missing;
   };
+  // The cars in the chosen sub-tab
+  const stockList = stockView === 'own' ? ownStockOrdered : stockView === 'investor' ? investorOrdered : stockView === 'out' ? outOrdered : stockView === 'unpriced' ? unpricedOrdered : consignmentOrdered;
   // Same post-it concept on Pending Delivery — what's actually blocking this car from
   // being marked Delivered, mirroring the same customerBalance formula CarDetail uses.
   const deliveryBlockers = (c: Car, buyer?: Customer): string[] => {
@@ -851,7 +857,7 @@ export default function Inventory() {
       {/* Count, only while searching or filtering */}
       {filtering && inventoryTab !== 'pending_delivery' && (
         <p className="inv-summary">
-          <b>{inventoryTab === 'coming_soon' ? comingSoonFiltered.length : (stockView === 'own' ? ownStockOrdered : stockView === 'out' ? outOrdered : stockView === 'unpriced' ? unpricedOrdered : consignmentOrdered).length}</b> found
+          <b>{inventoryTab === 'coming_soon' ? comingSoonFiltered.length : stockList.length}</b> found
           <button type="button" onClick={clearFilters} className="inv-link ml-3">Clear</button>
         </p>
       )}
@@ -1325,6 +1331,7 @@ export default function Inventory() {
           <div className="inv-subtabs w-max" role="tablist" aria-label="Stock">
             {([
               ['own', 'Own stock', ownStockOrdered.length],
+              ['investor', 'Investor', investorOrdered.length],
               ['consignment', 'Consignment', consignmentOrdered.length],
               ['out', 'Out', outOrdered.length],
               ['unpriced', 'Unpriced', unpricedOrdered.length],
@@ -1403,10 +1410,10 @@ export default function Inventory() {
       )}
 
       {/* Empty state */}
-      {!initialLoad && (stockView === 'own' ? ownStockOrdered : stockView === 'out' ? outOrdered : stockView === 'unpriced' ? unpricedOrdered : consignmentOrdered).length === 0 && (
+      {!initialLoad && stockList.length === 0 && (
         <div className="inv-empty">
           <div className="inv-empty-icon"><CarIcon size={30} /></div>
-          <p className="inv-empty-title">{stockView === 'consignment' ? 'No consignment cars' : stockView === 'out' ? 'No cars out' : stockView === 'unpriced' ? 'No unpriced cars' : 'No cars found'}</p>
+          <p className="inv-empty-title">{stockView === 'investor' ? 'No investor cars' : stockView === 'consignment' ? 'No consignment cars' : stockView === 'out' ? 'No cars out' : stockView === 'unpriced' ? 'No unpriced cars' : 'No cars found'}</p>
           {filtering && <button type="button" onClick={clearFilters} className="inv-act mt-4 !w-auto px-5">Clear filters</button>}
         </div>
       )}
@@ -1424,7 +1431,7 @@ export default function Inventory() {
       )}
 
       {/* Grid view */}
-      {!initialLoad && view === 'grid' && (stockView === 'own' ? ownStockOrdered : stockView === 'out' ? outOrdered : stockView === 'unpriced' ? unpricedOrdered : consignmentOrdered).length > 0 && (
+      {!initialLoad && view === 'grid' && stockList.length > 0 && (
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
@@ -1442,9 +1449,9 @@ export default function Inventory() {
           }}
           onDragCancel={() => { dragActiveRef.current = false; setDragActiveId(null); }}
         >
-          <SortableContext items={(stockView === 'own' ? ownStockOrdered : stockView === 'out' ? outOrdered : stockView === 'unpriced' ? unpricedOrdered : consignmentOrdered).map(c => c.id)} strategy={rectSortingStrategy}>
+          <SortableContext items={stockList.map(c => c.id)} strategy={rectSortingStrategy}>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              {(stockView === 'own' ? ownStockOrdered : stockView === 'out' ? outOrdered : stockView === 'unpriced' ? unpricedOrdered : consignmentOrdered).map((car, idx) => {
+              {stockList.map((car, idx) => {
                 const unreadNotifs = carNotifs(car.id);
                 const hasUnread = unreadNotifs.length > 0;
                 const latestUnread = unreadNotifs[0] ?? null;
@@ -1529,7 +1536,7 @@ export default function Inventory() {
       )}
 
       {/* List view */}
-      {!initialLoad && view === 'list' && (stockView === 'own' ? ownStockOrdered : stockView === 'out' ? outOrdered : stockView === 'unpriced' ? unpricedOrdered : consignmentOrdered).length > 0 && (
+      {!initialLoad && view === 'list' && stockList.length > 0 && (
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
@@ -1546,9 +1553,9 @@ export default function Inventory() {
           }}
           onDragCancel={() => { dragActiveRef.current = false; setDragActiveId(null); }}
         >
-        <SortableContext items={(stockView === 'own' ? ownStockOrdered : stockView === 'out' ? outOrdered : stockView === 'unpriced' ? unpricedOrdered : consignmentOrdered).map(c => c.id)} strategy={verticalListSortingStrategy}>
+        <SortableContext items={stockList.map(c => c.id)} strategy={verticalListSortingStrategy}>
         <div className="space-y-2">
-          {(stockView === 'own' ? ownStockOrdered : stockView === 'out' ? outOrdered : stockView === 'unpriced' ? unpricedOrdered : consignmentOrdered).map((car, idx) => {
+          {stockList.map((car, idx) => {
             const badge = getDealBadge(car);
             const leadCount = carStats[car.id]?.leadCount ?? 0;
             const submissions = car.loanSubmissions ?? [];
