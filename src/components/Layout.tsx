@@ -58,7 +58,7 @@ const DIRECTOR_MORE = [
   { to: '/data',            icon: Database,      label: 'Data'         },
   { to: '/claims',          icon: Receipt,       label: 'Claims'       },
   { to: '/reminders',       icon: ClipboardList, label: 'Instructions' },
-  { to: '/history',         icon: History,       label: 'History'      },
+  { to: '/history',         icon: History,       label: 'Delivered'    },
   { to: '/ai-assistant',    icon: Bot,           label: 'AI Assistant' },
 ];
 
@@ -203,7 +203,7 @@ export default function Layout() {
               {currentUser?.avatar ? (
                 <img src={currentUser.avatar} alt={currentUser.name} className="h-8 w-8 rounded-full object-cover border border-white/15" />
               ) : (
-                <div className="h-8 w-8 rounded-full flex items-center justify-center text-[#16120A] font-semibold text-sm uppercase" style={{ background: 'linear-gradient(180deg,#E4C47C 0%,#C9A24E 100%)' }}>
+                <div className="h-8 w-8 rounded-full flex items-center justify-center text-[#16120A] font-semibold text-sm uppercase" style={{ background: 'linear-gradient(180deg,#F7D24A 0%,#D9A10C 100%)' }}>
                   {currentUser?.name?.charAt(0) ?? '?'}
                 </div>
               )}
@@ -301,13 +301,13 @@ export default function Layout() {
 
         {/* ── Enable notifications banner ─────────────────────── */}
         {pushStatus !== 'granted' && pushStatus !== 'unavailable' && (
-          <div className="md:hidden flex items-center justify-between gap-3 px-4 py-2.5 bg-[#D6B25E]/[0.08] border-b border-white/[0.07]">
-            <p className="text-[13px] text-[#E6CB8A]">Turn on notifications</p>
+          <div className="md:hidden flex items-center justify-between gap-3 px-4 py-2.5 bg-[#EAB820]/[0.08] border-b border-white/[0.07]">
+            <p className="text-[13px] text-[#EAB820]">Turn on notifications</p>
             <button
               type="button"
               onClick={requestPermission}
               className="shrink-0 text-[13px] font-semibold px-4 min-h-[34px] rounded-full text-[#16120A]"
-              style={{ background: 'linear-gradient(180deg,#E4C47C 0%,#C9A24E 100%)' }}
+              style={{ background: 'linear-gradient(180deg,#F7D24A 0%,#D9A10C 100%)' }}
             >
               Enable
             </button>

@@ -6,11 +6,11 @@
   --cd-text: #F5F5F4;
   --cd-sub: #A3A3A3;
   --cd-faint: #737373;
-  --cd-gold: #E6CB8A;
-  --cd-sage: #9CC5A1;
-  --cd-slate: #A9C1E0;
-  --cd-clay: #E8917C;
-  --cd-amber: #E7B877;
+  --cd-gold: #EAB820;
+  --cd-sage: #4ADE80;
+  --cd-slate: #60A5FA;
+  --cd-clay: #F87171;
+  --cd-amber: #FB923C;
   --cd-glass: linear-gradient(145deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.025) 100%);
   --cd-edge: rgba(255, 255, 255, 0.11);
   --cd-shine: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 24px 48px -30px rgba(0, 0, 0, 0.9);
@@ -20,8 +20,8 @@
 .cd-page::before {
   content: ""; position: absolute; z-index: -1; inset: -16px -16px 0; pointer-events: none;
   background:
-    radial-gradient(620px 480px at 100% 0%, rgba(214, 178, 94, 0.14), rgba(214, 178, 94, 0) 70%),
-    radial-gradient(560px 560px at 0% 30%, rgba(150, 98, 48, 0.11), rgba(150, 98, 48, 0) 70%);
+    radial-gradient(620px 480px at 100% 0%, rgba(234, 184, 32, 0.20), rgba(234, 184, 32, 0) 70%),
+    radial-gradient(560px 560px at 0% 30%, rgba(196, 120, 24, 0.15), rgba(196, 120, 24, 0) 70%);
   /* fade out at the right edge so the light never stops in a hard line */
   -webkit-mask-image: linear-gradient(90deg, #000 75%, transparent 100%);
   mask-image: linear-gradient(90deg, #000 75%, transparent 100%);
@@ -77,7 +77,7 @@
 .cd-plate { flex: none; margin-top: 3px; font-size: 12.5px; }
 .cd-sub { margin-top: 4px; font-size: 14px; color: var(--cd-sub); }
 .cd-info-end { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
-.cd-price { font-size: 34px; font-weight: 300; line-height: 1.05; letter-spacing: -0.02em; color: var(--cd-gold); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cd-price { font-size: 34px; font-weight: 700; line-height: 1.05; letter-spacing: -0.02em; color: var(--cd-gold); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cd-status { padding-bottom: 3px; font-size: 14px; font-weight: 500; color: #D4D4D4; white-space: nowrap; }
 
 @media (min-width: 768px) {
@@ -122,7 +122,7 @@
 .cd-profit > div > span:last-child { font-variant-numeric: tabular-nums; }
 .cd-profit-total { margin-top: 2px; padding-top: 11px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .cd-profit > .cd-profit-total > span:first-child { color: var(--cd-text); font-weight: 500; }
-.cd-profit-total > span:last-child { font-size: 20px; font-weight: 400; }
+.cd-profit-total > span:last-child { font-size: 20px; font-weight: 700; }
 
 /* Buttons: glass, and one gold for the main job */
 .cd-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
@@ -142,18 +142,18 @@
 .cd-btn:hover { border-color: rgba(255, 255, 255, 0.28); }
 .cd-btn.cd-gold {
   border: 0; color: #16120A; font-weight: 600;
-  background: linear-gradient(180deg, #E4C47C 0%, #C9A24E 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 12px 26px -14px rgba(214, 178, 94, 0.7);
+  background: linear-gradient(180deg, #F7D24A 0%, #D9A10C 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 12px 26px -14px rgba(234, 184, 32, 0.7);
 }
-.cd-btn.cd-gold:hover { background: linear-gradient(180deg, #ECCF8C 0%, #D1AB57 100%); }
+.cd-btn.cd-gold:hover { background: linear-gradient(180deg, #FADB63 0%, #E3AD17 100%); }
 
 /* Something to settle: amber line that opens the place to do it */
 .cd-need {
   width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; cursor: pointer;
   padding: 13px 16px; border-radius: 16px; font-size: 14px; font-weight: 500; color: var(--cd-amber);
-  background: rgba(231, 184, 119, 0.10); border: 1px solid rgba(231, 184, 119, 0.3);
+  background: rgba(251, 146, 60, 0.10); border: 1px solid rgba(251, 146, 60, 0.3);
 }
-.cd-need:hover { background: rgba(231, 184, 119, 0.16); }
+.cd-need:hover { background: rgba(251, 146, 60, 0.16); }
 
 .cd-notes { padding: 16px 20px; }
 .cd-label { margin-bottom: 4px; font-size: 12.5px; color: var(--cd-faint); }
@@ -179,9 +179,9 @@
 :is(.cd-main, .cd-side) > .bg-card-gradient :is(.border-obsidian-400\/30, .border-obsidian-400\/40, .border-obsidian-400\/50, .border-obsidian-400\/60, .border-obsidian-400\/70) { border-color: rgba(255, 255, 255, 0.08); }
 :is(.cd-main, .cd-side) > .bg-card-gradient :is(.bg-obsidian-700\/40, .bg-obsidian-700\/60, .bg-obsidian-800\/60) { background-color: rgba(255, 255, 255, 0.04); }
 .cd-page :is(.text-gold-400, .text-gold-300) { color: var(--cd-gold); }
-.cd-page .btn-gold { color: #16120A; background: linear-gradient(180deg, #E4C47C 0%, #C9A24E 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 10px 22px -14px rgba(214, 178, 94, 0.7); }
+.cd-page .btn-gold { color: #16120A; background: linear-gradient(180deg, #F7D24A 0%, #D9A10C 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 10px 22px -14px rgba(234, 184, 32, 0.7); }
 @media (hover: hover) {
-  .cd-page .btn-gold:hover:not(:disabled) { background: linear-gradient(180deg, #ECCF8C 0%, #D1AB57 100%); }
+  .cd-page .btn-gold:hover:not(:disabled) { background: linear-gradient(180deg, #FADB63 0%, #E3AD17 100%); }
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {

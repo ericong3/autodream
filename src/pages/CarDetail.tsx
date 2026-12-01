@@ -153,7 +153,7 @@ function FormField({ label, children, error, className }: { label: string; child
 function SectionHeader({ icon: Icon, title, count }: { icon: React.ElementType; title: string; count?: number; color?: string }) {
   return (
     <div className="flex items-center gap-2.5 px-5 py-4 border-b border-white/[0.07]">
-      <Icon size={17} className="text-[#E6CB8A]" />
+      <Icon size={17} className="text-[#EAB820]" />
       <h3 className="text-[#F5F5F4] font-medium text-[15.5px]">{title}</h3>
       {count !== undefined && (
         <span className="text-[#737373] text-[13px] tabular-nums">{count}</span>
@@ -1759,7 +1759,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
           <button
             onClick={() => setJobTab('repairs')}
             className={`flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-t-lg border-b-2 transition-colors -mb-px ${
-              jobTab === 'repairs' ? 'border-[#E6CB8A] text-[#F5F5F4]' : 'border-transparent text-[#737373] hover:text-[#F5F5F4]'
+              jobTab === 'repairs' ? 'border-[#EAB820] text-[#F5F5F4]' : 'border-transparent text-[#737373] hover:text-[#F5F5F4]'
             }`}
           >
             <Wrench size={14} /> Repair Jobs
@@ -1768,7 +1768,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
           <button
             onClick={() => setJobTab('loans')}
             className={`flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-t-lg border-b-2 transition-colors -mb-px ${
-              jobTab === 'loans' ? 'border-[#E6CB8A] text-[#F5F5F4]' : 'border-transparent text-[#737373] hover:text-[#F5F5F4]'
+              jobTab === 'loans' ? 'border-[#EAB820] text-[#F5F5F4]' : 'border-transparent text-[#737373] hover:text-[#F5F5F4]'
             }`}
           >
             <Banknote size={14} /> Loan Log
@@ -1778,7 +1778,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
             <button
               onClick={() => setJobTab('misc')}
               className={`flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-t-lg border-b-2 transition-colors -mb-px ${
-                jobTab === 'misc' ? 'border-[#E6CB8A] text-[#F5F5F4]' : 'border-transparent text-[#737373] hover:text-[#F5F5F4]'
+                jobTab === 'misc' ? 'border-[#EAB820] text-[#F5F5F4]' : 'border-transparent text-[#737373] hover:text-[#F5F5F4]'
               }`}
             >
               <Receipt size={14} /> Misc
@@ -1789,7 +1789,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
             <button
               onClick={() => setJobTab('final_deal')}
               className={`flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-t-lg border-b-2 transition-colors -mb-px ${
-                jobTab === 'final_deal' ? 'border-[#E6CB8A] text-[#F5F5F4]' : 'border-transparent text-[#737373] hover:text-[#F5F5F4]'
+                jobTab === 'final_deal' ? 'border-[#EAB820] text-[#F5F5F4]' : 'border-transparent text-[#737373] hover:text-[#F5F5F4]'
               }`}
             >
               <CheckCircle size={14} /> Final Deal
@@ -2690,18 +2690,18 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
           {isDirectorView && !car.investorFunded && !summaryMode && (
             <div className="bg-card-gradient border border-obsidian-400/70 rounded-xl p-5 space-y-4">
               <p className="text-[#F5F5F4] font-medium text-[15.5px] flex items-center gap-2">
-                <TrendingUp size={16} className="text-[#E6CB8A]" /> Financial Summary
+                <TrendingUp size={16} className="text-[#EAB820]" /> Financial Summary
               </p>
               <div className="space-y-2.5">
                 {/* Asking / Deal Price */}
                 <div className="flex justify-between items-center">
                   <span className="text-[#A3A3A3] text-[13px]">Asking Price</span>
-                  <span className="text-sm font-medium text-[#E6CB8A] tabular-nums">{formatRM(car.sellingPrice)}</span>
+                  <span className="text-sm font-medium text-[#EAB820] tabular-nums">{formatRM(car.sellingPrice)}</span>
                 </div>
                 {_addOnRevenue > 0 && (
                   <div className="flex justify-between items-center">
                     <span className="text-[#A3A3A3] text-[13px]">Customer Add-ons</span>
-                    <span className="text-sm font-medium text-[#9CC5A1] tabular-nums">+ {formatRM(_addOnRevenue)}</span>
+                    <span className="text-sm font-medium text-[#4ADE80] tabular-nums">+ {formatRM(_addOnRevenue)}</span>
                   </div>
                 )}
                 {_loanAmount > 0 && (
@@ -2719,7 +2719,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
                 {_dealPrice !== car.sellingPrice && _discount === 0 && (
                   <div className="flex justify-between items-center">
                     <span className="text-[#A3A3A3] text-[13px]">Deal Price</span>
-                    <span className="text-sm font-medium text-[#E6CB8A] tabular-nums">{formatRM(_dealPrice)}</span>
+                    <span className="text-sm font-medium text-[#EAB820] tabular-nums">{formatRM(_dealPrice)}</span>
                   </div>
                 )}
                 <div className="flex justify-between items-center">
@@ -2743,7 +2743,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
                 {car.consignment && (car.panelChargeAmount??0)>0 && <div className="flex justify-between items-center"><span className="text-[#A3A3A3] text-[13px]">Panel Charge</span><span className="text-sm text-[#D4D4D4] tabular-nums">− {formatRM(car.panelChargeAmount!)}</span></div>}
                 <div className="flex justify-between items-center">
                   <span className="text-[#A3A3A3] text-[13px]">Commission</span>
-                  <span className={`text-sm font-medium ${car.isStaffSale || car.waiveCommission ? 'text-[#E7B877]' : 'text-[#D4D4D4] tabular-nums'}`}>
+                  <span className={`text-sm font-medium ${car.isStaffSale || car.waiveCommission ? 'text-[#FB923C]' : 'text-[#D4D4D4] tabular-nums'}`}>
                     {car.isStaffSale ? 'Waived (Staff)' : car.waiveCommission ? 'Waived' : `− ${formatRM(_commission)}`}
                   </span>
                 </div>
@@ -2755,7 +2755,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
                 )}
                 <div className="pt-2 border-t border-white/10 flex justify-between items-center">
                   <span className="text-[#F5F5F4] text-[13.5px] font-medium">Net Profit</span>
-                  <span className={`text-lg font-normal tabular-nums ${netProfit >= 0 ? 'text-[#9CC5A1]' : 'text-[#E8917C]'}`}>{formatRM(netProfit)}</span>
+                  <span className={`text-lg font-bold tabular-nums ${netProfit >= 0 ? 'text-[#4ADE80]' : 'text-[#F87171]'}`}>{formatRM(netProfit)}</span>
                 </div>
               </div>
             </div>

@@ -750,7 +750,7 @@ export default function Inventory() {
     <div className={`inv-page${liteGlass ? ' is-lite' : ''}`}>
 
       {/* Sticky glass header: title, tabs, search, filter, add */}
-      <div className="inv-head sticky -top-4 md:-top-6 z-10 -mx-4 px-4 md:-mx-6 md:px-6 pt-3 pb-3 space-y-3">
+      <div className="inv-head sticky -top-4 md:-top-6 z-10 -mx-4 px-4 md:-mx-6 md:px-6 -mt-4 md:-mt-6 pt-7 md:pt-9 pb-3 space-y-3">
         <div className="inv-top">
           <h1 className="inv-title">Inventory</h1>
           <div className="inv-seg" role="tablist" aria-label="Inventory">
@@ -1577,7 +1577,7 @@ export default function Inventory() {
                       : <CarIcon size={20} />}
                     {car.status === 'delivered' && (
                       <div className="absolute inset-0 flex items-center justify-center bg-black/40">
-                        <span className="text-[9px] font-semibold text-[#E8917C] border border-[#E8917C]/60 rounded px-1 py-0.5 rotate-[-15deg] tracking-widest">SOLD</span>
+                        <span className="text-[9px] font-semibold text-[#F87171] border border-[#F87171]/60 rounded px-1 py-0.5 rotate-[-15deg] tracking-widest">SOLD</span>
                       </div>
                     )}
                   </div>
@@ -1595,7 +1595,7 @@ export default function Inventory() {
                       <span className="flex items-center gap-1"><MapPin size={11} />{getLocation(car)}</span>
                     )}
                     {days >= 30 && (
-                      <span className={`flex items-center gap-0.5 font-medium ${days >= 90 ? 'text-[#E8917C]' : days >= 60 ? 'text-[#E7B877]' : 'text-[#E6CB8A]'}`}><Clock size={10} />{days}d</span>
+                      <span className={`flex items-center gap-0.5 font-medium ${days >= 90 ? 'text-[#F87171]' : days >= 60 ? 'text-[#FB923C]' : 'text-[#EAB820]'}`}><Clock size={10} />{days}d</span>
                     )}
                   </div>
                 </div>
@@ -1603,7 +1603,7 @@ export default function Inventory() {
                 {/* Deal summary */}
                 <div className="hidden md:flex flex-col gap-1 min-w-[120px] text-xs">
                   {leadCount > 0 && <span className="flex items-center gap-1 text-[#A3A3A3]"><Users size={11} />{leadCount} lead{leadCount > 1 ? 's' : ''}</span>}
-                  {pending.length > 0 && <span className="text-[#A9C1E0]">{pending.length} pending</span>}
+                  {pending.length > 0 && <span className="text-[#60A5FA]">{pending.length} pending</span>}
                   {deal && <span className="text-[#A3A3A3] truncate">{deal.bank}</span>}
                 </div>
 

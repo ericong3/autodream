@@ -505,7 +505,7 @@ export default function History() {
     <div className={`inv-page${liteGlass ? ' is-lite' : ''}`}>
 
       {/* Sticky glass header: title, month, search, filter, edit lock */}
-      <div className="inv-head sticky -top-4 md:-top-6 z-10 -mx-4 px-4 md:-mx-6 md:px-6 pt-3 pb-3 space-y-3">
+      <div className="inv-head sticky -top-4 md:-top-6 z-10 -mx-4 px-4 md:-mx-6 md:px-6 -mt-4 md:-mt-6 pt-7 md:pt-9 pb-3 space-y-3">
         <div className="inv-top">
           <h1 className="inv-title">Delivered</h1>
           <div className="inv-month">
