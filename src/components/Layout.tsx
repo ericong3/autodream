@@ -15,6 +15,7 @@ import ProfileModal from './ProfileModal';
 import CommandPalette from './CommandPalette';
 import QuickActions from './QuickActions';
 import { useStore } from '../store';
+import './nav.css';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
 import { usePushNotifications } from '../hooks/usePushNotifications';
 
@@ -185,9 +186,9 @@ export default function Layout() {
       <div className="flex-1 flex flex-col h-screen overflow-hidden">
 
         {/* ── Topbar ─────────────────────────────────────────── */}
-        <header className="safe-area-top glass-header border-b border-gold-500/20
+        <header className="safe-area-top nav-top
           flex items-center justify-between px-4 md:px-6 shrink-0
-          shadow-card sticky top-0 z-20"
+          sticky top-0 z-20"
           style={{ minHeight: 'calc(3.5rem + env(safe-area-inset-top, 0px))' }}
         >
 
@@ -200,21 +201,21 @@ export default function Layout() {
             <div className="md:hidden flex items-center gap-2 shrink-0">
               <img src="/logo.png?v=3" alt="AutoDream" className="h-8 w-auto" />
               {currentUser?.avatar ? (
-                <img src={currentUser.avatar} alt={currentUser.name} className="h-8 w-8 rounded-full object-cover border border-gold-400/40" />
+                <img src={currentUser.avatar} alt={currentUser.name} className="h-8 w-8 rounded-full object-cover border border-white/15" />
               ) : (
-                <div className="h-8 w-8 rounded-full bg-gold-gradient flex items-center justify-center text-obsidian-950 font-bold text-sm uppercase">
+                <div className="h-8 w-8 rounded-full flex items-center justify-center text-[#16120A] font-semibold text-sm uppercase" style={{ background: 'linear-gradient(180deg,#E4C47C 0%,#C9A24E 100%)' }}>
                   {currentUser?.name?.charAt(0) ?? '?'}
                 </div>
               )}
             </div>
             <div>
-              <h2 className="text-white font-semibold text-sm md:text-base leading-none">
+              <h2 className="text-[#F5F5F4] font-medium text-[15px] md:text-base leading-none">
                 {currentUser?.name ?? 'AutoDream'}
               </h2>
-              <p className="text-[10px] text-gold-300 uppercase tracking-widest font-medium mt-0.5 md:hidden capitalize">
+              <p className="nav-top-role md:hidden">
                 {currentUser?.position || currentUser?.role}
               </p>
-              <p className="text-[10px] text-gold-300 uppercase tracking-widest font-medium mt-0.5 hidden md:block capitalize">
+              <p className="nav-top-role hidden md:block">
                 {currentUser?.role}
               </p>
             </div>
@@ -233,19 +234,19 @@ export default function Layout() {
           <div className="flex items-center gap-1">
             {/* Search / Command Palette trigger */}
             <button
+              type="button"
               onClick={() => setShowCmd(true)}
-              className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg
-                border border-obsidian-400/50 bg-obsidian-700/40
-                text-gray-500 hover:text-gray-300 hover:border-obsidian-400/80
-                transition-colors text-xs"
+              className="nav-top-search hidden md:inline-flex mr-1"
             >
-              <Search size={13} />
+              <Search size={14} />
               <span>Search</span>
-              <span className="ml-1 text-[10px] text-gray-600 border border-obsidian-400/40 rounded px-1">⌘K</span>
+              <kbd>⌘K</kbd>
             </button>
             <button
+              type="button"
               onClick={() => setShowCmd(true)}
-              className="md:hidden p-2 rounded-lg text-gray-500 hover:text-white hover:bg-obsidian-600/60 transition-colors"
+              aria-label="Search"
+              className="nav-top-btn md:hidden"
             >
               <Search size={18} />
             </button>
@@ -259,49 +260,40 @@ export default function Layout() {
                   }
                   setShowNotifPanel(v => !v);
                 }}
-                className="relative p-2 rounded-lg text-gold-400 hover:text-gold-300 hover:bg-obsidian-600/60 transition-colors"
+                aria-label="Notifications"
+                className="nav-top-btn"
               >
                 <Bell size={18} />
-                {unreadNotifs.length > 0 && (
-                  <span className="absolute top-1 right-1 w-4 h-4 bg-red-500 rounded-full text-[9px] text-white flex items-center justify-center font-bold shadow-[0_0_8px_rgba(239,68,68,0.5)]">
-                    {unreadNotifs.length}
-                  </span>
-                )}
+                {unreadNotifs.length > 0 && <span className="nav-count">{unreadNotifs.length}</span>}
               </button>
             ) : (
               <button
+                type="button"
                 onClick={() => navigate('/reminders')}
-                className="relative p-2 rounded-lg text-gold-400 hover:text-gold-300
-                  hover:bg-obsidian-600/60 transition-colors"
+                aria-label="Instructions"
+                className="nav-top-btn"
               >
                 <Bell size={18} />
-                {pendingCount > 0 && (
-                  <span className="absolute top-1 right-1 w-4 h-4 bg-red-500 rounded-full
-                    text-[9px] text-white flex items-center justify-center font-bold
-                    shadow-[0_0_8px_rgba(239,68,68,0.5)]">
-                    {pendingCount}
-                  </span>
-                )}
+                {pendingCount > 0 && <span className="nav-count">{pendingCount}</span>}
               </button>
             )}
             {currentUser?.businessAccess === 'both' && (
               <button
+                type="button"
                 onClick={() => navigate('/choose-business')}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg
-                  text-gold-400 hover:text-gold-300 hover:bg-obsidian-600/60
-                  transition-colors text-sm"
+                className="nav-top-btn"
               >
-                <ArrowLeftRight size={15} />
+                <ArrowLeftRight size={16} />
                 <span className="hidden sm:inline">Switch</span>
               </button>
             )}
             <button
+              type="button"
               onClick={handleLogout}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg
-                text-gold-400 hover:text-gold-300 hover:bg-obsidian-600/60
-                transition-colors text-sm"
+              aria-label="Logout"
+              className="nav-top-btn"
             >
-              <LogOut size={15} />
+              <LogOut size={16} />
               <span className="hidden sm:inline">Logout</span>
             </button>
           </div>
@@ -309,11 +301,13 @@ export default function Layout() {
 
         {/* ── Enable notifications banner ─────────────────────── */}
         {pushStatus !== 'granted' && pushStatus !== 'unavailable' && (
-          <div className="md:hidden flex items-center justify-between gap-3 px-4 py-2.5 bg-gold-500/10 border-b border-gold-500/20">
-            <p className="text-xs text-gold-300 font-medium">Enable notifications to stay updated</p>
+          <div className="md:hidden flex items-center justify-between gap-3 px-4 py-2.5 bg-[#D6B25E]/[0.08] border-b border-white/[0.07]">
+            <p className="text-[13px] text-[#E6CB8A]">Turn on notifications</p>
             <button
+              type="button"
               onClick={requestPermission}
-              className="shrink-0 text-xs font-semibold px-3 py-1.5 rounded-lg bg-gold-500 text-obsidian-950 active:bg-gold-600 transition-colors"
+              className="shrink-0 text-[13px] font-semibold px-4 min-h-[34px] rounded-full text-[#16120A]"
+              style={{ background: 'linear-gradient(180deg,#E4C47C 0%,#C9A24E 100%)' }}
             >
               Enable
             </button>
@@ -357,49 +351,29 @@ export default function Layout() {
       )}
 
       {/* ── Mobile Bottom Nav ───────────────────────────────────── */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30
-        glass-header border-t border-gold-500/20
-        flex items-center justify-around px-1
-        shadow-card-lg"
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 nav-tabbar
+        flex items-center justify-around px-1"
         style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 8px)', paddingTop: '0.25rem' }}
       >
         {primaryNav.map(item => (
           <NavLink
             key={item.to}
             to={item.to}
-            className={({ isActive }) =>
-              `flex flex-col items-center gap-0.5 px-2 py-2 rounded-xl transition-all ${
-                isActive ? 'text-gold-300' : 'text-gray-400'
-              }`
-            }
+            className={({ isActive }) => `nav-tab${isActive ? ' is-active' : ''}`}
           >
-            {({ isActive }) => (
-              <>
-                <item.icon
-                  size={20}
-                  className={isActive
-                    ? 'drop-shadow-[0_0_8px_rgba(234,184,32,0.6)]'
-                    : ''}
-                />
-                <span className={`text-[10px] font-medium ${isActive ? 'text-gold-300' : ''}`}>
-                  {item.label}
-                </span>
-                {isActive && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-gold-300 shadow-[0_0_6px_rgba(234,184,32,0.7)]" />
-                )}
-              </>
-            )}
+            <item.icon size={21} />
+            <span>{item.label}</span>
           </NavLink>
         ))}
         {moreNav.length > 0 && (
           <button
+            type="button"
             onClick={() => setShowMore(true)}
-            className={`flex flex-col items-center gap-0.5 px-2 py-2 rounded-xl transition-all ${
-              showMore ? 'text-gold-300' : 'text-gray-400'
-            }`}
+            aria-expanded={showMore}
+            className={`nav-tab${showMore ? ' is-active' : ''}`}
           >
-            <MoreHorizontal size={20} />
-            <span className="text-[10px] font-medium">More</span>
+            <MoreHorizontal size={21} />
+            <span>More</span>
           </button>
         )}
       </nav>
@@ -410,48 +384,38 @@ export default function Layout() {
         onClick={() => setShowMore(false)}
       />
       <div
-        className={`md:hidden fixed bottom-0 left-0 right-0 z-50
-          bg-gradient-to-b from-obsidian-800 to-obsidian-900
-          border-t border-gold-500/10 rounded-t-3xl shadow-[0_-8px_40px_rgba(0,0,0,0.6)]
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-50 nav-sheet rounded-t-[28px]
           transition-transform duration-300 ease-out
           ${showMore ? 'translate-y-0' : 'translate-y-full'}`}
         style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 24px)' }}
       >
         {/* Drag handle */}
         <div className="flex justify-center pt-3 pb-1">
-          <div className="w-10 h-1 rounded-full bg-obsidian-400/50" />
+          <div className="w-10 h-1 rounded-full bg-white/15" />
         </div>
 
-        <div className="flex items-center justify-between px-5 py-3 border-b border-obsidian-400/20">
-          <p className="font-display text-white font-semibold text-sm tracking-wide">Quick Access</p>
+        <div className="flex items-center justify-between px-5 pt-1 pb-2">
+          <p className="nav-sheet-title">More</p>
           <button
+            type="button"
             onClick={() => setShowMore(false)}
-            className="w-7 h-7 flex items-center justify-center rounded-full bg-obsidian-700/60 text-gray-400 hover:text-white transition-colors"
+            aria-label="Close"
+            className="nav-sheet-close"
           >
-            <X size={14} />
+            <X size={16} />
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5 p-4">
+        <div className="grid grid-cols-3 gap-2.5 px-4 pt-2 pb-4">
           {moreNav.map(item => (
             <NavLink
               key={item.to}
               to={item.to}
               onClick={() => setShowMore(false)}
-              className={({ isActive }) =>
-                `flex flex-col items-center gap-2 p-3.5 rounded-2xl border transition-all active:scale-95 ${
-                  isActive
-                    ? 'bg-gradient-to-br from-gold-500/[0.18] to-transparent border-gold-400/40 text-gold-300 shadow-gold-sm'
-                    : 'bg-obsidian-700/50 border-obsidian-400/50 text-gray-400 hover:text-white hover:border-obsidian-300/40 hover:bg-obsidian-600/60'
-                }`
-              }
+              className={({ isActive }) => `nav-tile${isActive ? ' is-active' : ''}`}
             >
-              {({ isActive }) => (
-                <>
-                  <item.icon size={22} className={isActive ? 'drop-shadow-[0_0_8px_rgba(234,184,32,0.5)]' : ''} />
-                  <span className="text-[11px] font-medium text-center leading-tight">{item.label}</span>
-                </>
-              )}
+              <item.icon size={22} />
+              <span>{item.label}</span>
             </NavLink>
           ))}
         </div>

@@ -9,17 +9,14 @@ import { toast } from '../utils/toast';
 import { salesCommission } from '../utils/salesCommission';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { thumbUrl } from '../utils/photoUrl';
+import { createPortal } from 'react-dom';
+import { FilterGroup, useLiteGlass } from '../components/GlassBits';
+import './inventory.css';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Search,
-  LayoutGrid,
-  List,
   Car as CarIcon,
-  TrendingUp,
   CheckCircle,
-  DollarSign,
-  MapPin,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Banknote,
@@ -31,6 +28,7 @@ import {
   Clock,
   Pencil,
   AlertTriangle,
+  X,
 } from 'lucide-react';
 import {
   DndContext,
@@ -59,8 +57,7 @@ import { getDeliveryDate, calcConsignmentPayoutAmount, calcConsignmentSettlement
 import { deliveredDealPrice } from '../utils/deliveredDealPrice';
 import { recordDisbursement } from '../utils/recordDisbursement';
 import { getCaseCompletion } from '../utils/caseCompletion';
-import { formatRM, formatMileage, shortName, generateId } from '../utils/format';
-import StatCard from '../components/StatCard';
+import { formatRM, shortName, generateId } from '../utils/format';
 import { CarDetailContent } from './CarDetail';
 import { TransferModal } from './Payments';
 import { privateCompanyEvidence, prepareDisbursementEvidence } from '../lib/companyEvidence';
@@ -112,8 +109,9 @@ function DragGhostCard({ car }: { car: Car }) {
   );
 }
 
-function MonthDropZone({ id, onClick, children, isDragActive }: {
+function MonthDropZone({ id, label, onClick, children, isDragActive }: {
   id: string;
+  label: string;
   onClick: () => void;
   children: React.ReactNode;
   isDragActive: boolean;
@@ -122,37 +120,13 @@ function MonthDropZone({ id, onClick, children, isDragActive }: {
   return (
     <div ref={setNodeRef}>
       <button
+        type="button"
         onClick={onClick}
-        className={`px-3 py-2.5 transition-all duration-150 ${
-          isOver
-            ? 'text-white bg-gold-500 scale-125'
-            : isDragActive
-            ? 'text-gold-400 bg-gold-500/20'
-            : 'text-gray-400 hover:text-white hover:bg-obsidian-500/60'
-        }`}
+        aria-label={label}
+        className={`inv-month-btn${isOver ? ' is-over' : isDragActive ? ' is-drop' : ''}`}
       >
         {children}
       </button>
-    </div>
-  );
-}
-
-// ── Select helper ─────────────────────────────────────────────────────────────
-function Select({ value, onChange, options, labels, placeholder }: {
-  value: string;
-  onChange: (v: string) => void;
-  options: string[];
-  labels?: string[];
-  placeholder?: string;
-}) {
-  return (
-    <div className="relative">
-      <select value={value} onChange={(e) => onChange(e.target.value)} className="input appearance-none pl-3 pr-8 py-2.5 cursor-pointer">
-        {options.map((opt, i) => (
-          <option key={opt} value={opt}>{labels ? labels[i] : opt === 'All' ? (placeholder ?? opt) : opt}</option>
-        ))}
-      </select>
-      <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none" />
     </div>
   );
 }
@@ -191,6 +165,16 @@ export default function History() {
   const view = viewPreference[viewKey] ?? 'grid';
 
   const [search, setSearch] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setFilterOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [filterOpen]);
+  // Weak phones get the same look without the live blur on every card.
+  const liteGlass = useLiteGlass();
   const [monthFilter, setMonthFilter] = useState<string>(new Date().toISOString().slice(0, 7));
   const [initialLoad, setInitialLoad] = useState(true);
   const [dragActiveId, setDragActiveId] = useState<string | null>(null);
@@ -446,6 +430,8 @@ export default function History() {
     : '';
 
   const hasFilters = search || filterMake !== 'All' || moneyStageFilter !== 'all' || caseFilter !== 'all';
+  const filterCount = [filterMake !== 'All', caseFilter !== 'all'].filter(Boolean).length;
+  const clearFilters = () => { setSearch(''); setFilterMake('All'); setMoneyStageFilter('all'); setCaseFilter('all'); };
 
   if (selectedCarId) {
     return (
@@ -516,130 +502,129 @@ export default function History() {
     onDragEnd={handleDragEnd}
     onDragCancel={() => { dragActiveRef.current = false; setDragActiveId(null); }}
   >
-    <div className="space-y-5">
-      {/* Stat cards */}
-      <div className={`grid grid-cols-1 gap-4 ${isDirectorView ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
-        <StatCard title="Units Delivered" value={soldCars.length} icon={CheckCircle} borderColor="border-l-green-400" iconColor="text-green-400" />
-        <StatCard title="Total Revenue" value={formatRM(totalRevenue)} icon={DollarSign} borderColor="border-l-gold-400" iconColor="text-gold-400" />
-        {isDirectorView && <StatCard title={hasInvestorCars ? (hasOtherCars ? 'Profit · other cars' : 'Investor car profit') : 'Total Profit'} value={hasInvestorCars && !hasOtherCars ? 'In investor accounts' : formatRM(totalProfit)} icon={TrendingUp} borderColor="border-l-yellow-400" iconColor="text-yellow-400" />}
-      </div>
-      {isDirectorView && hasInvestorCars && (isDirector ? <button className="text-sm text-gold-400 hover:underline text-left" onClick={() => navigate('/investor-finance')}>View investor car costs and profit in investor accounts →</button> : <p className="text-sm text-gray-400">Investor car totals are shown in investor accounts.</p>)}
+    <div className={`inv-page${liteGlass ? ' is-lite' : ''}`}>
 
-      {/* ── Money stage filter — where each delivered car sits in the
-          Submit → Processing → Disbursed → (consignment) Pay Dealer chain,
-          so a director can jump straight to what still needs action. ── */}
-      {isDirectorView && (
-        <div className="flex gap-1 rounded-xl bg-obsidian-800/60 border border-obsidian-400/40 p-1 overflow-x-auto">
-          {([
-            { key: 'all',        label: 'All',                     icon: null,          count: soldCars.length },
-            { key: 'awaiting',   label: 'Awaiting Disbursement',    icon: Banknote,      count: moneyStageCounts.awaiting },
-            { key: 'processing', label: 'Processing',               icon: Clock,         count: moneyStageCounts.processing },
-            { key: 'payout',     label: 'Dealer Settlement Review',   icon: HeartHandshake, count: moneyStageCounts.payout },
-            { key: 'settled',    label: 'Settled',                  icon: CheckCircle,  count: moneyStageCounts.settled },
-          ] as { key: 'all' | MoneyStage; label: string; icon: any; count: number }[]).map(({ key, label, icon: Icon, count }) => (
-            <button
-              key={key}
-              onClick={() => setMoneyStageFilter(key)}
-              className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                moneyStageFilter === key ? 'bg-gold-gradient text-obsidian-950 font-bold shadow-gold-sm' : 'text-gray-400 hover:text-white'
-              }`}
-            >
-              {Icon && <Icon size={11} />}
-              {label}
-              {count > 0 && (
-                <span className={`text-[10px] px-1.5 rounded-full font-bold ${moneyStageFilter === key ? 'bg-obsidian-900/60 text-gold-400' : 'bg-gold-500/20 text-gold-400'}`}>
-                  {count}
-                </span>
+      {/* Sticky glass header: title, month, search, filter, edit lock */}
+      <div className="inv-head sticky -top-4 md:-top-6 z-10 -mx-4 px-4 md:-mx-6 md:px-6 pt-3 pb-3 space-y-3">
+        <div className="inv-top">
+          <h1 className="inv-title">Delivered</h1>
+          <div className="inv-month">
+            <MonthDropZone id="prev-month" label="Previous month" onClick={() => shiftMonth(-1)} isDragActive={!!dragActiveId}>
+              <ChevronLeft size={18} />
+            </MonthDropZone>
+            <span className="inv-month-label">{monthLabel}</span>
+            <MonthDropZone id="next-month" label="Next month" onClick={() => shiftMonth(1)} isDragActive={!!dragActiveId}>
+              <ChevronRight size={18} />
+            </MonthDropZone>
+          </div>
+          <div className="inv-actions">
+            <div className="inv-search-wide">
+              <Search size={17} className="inv-search-icon" />
+              <input type="text" placeholder="Search delivered" aria-label="Search delivered" value={search} onChange={(e) => setSearch(e.target.value)} className="inv-search" />
+            </div>
+            <button type="button" className="inv-round inv-search-toggle" aria-label="Search delivered" aria-expanded={searchOpen || search !== ''} onClick={() => setSearchOpen((o) => !o)}>
+              <Search size={19} />
+            </button>
+            <button type="button" className="inv-round inv-wide-md" aria-label="Filter" aria-expanded={filterOpen} onClick={() => setFilterOpen(true)}>
+              <SlidersHorizontal size={18} />
+              <span className="hidden md:inline">Filter</span>
+              {filterCount > 0 && <span className="inv-badge">{filterCount}</span>}
+            </button>
+            {/* Director must unlock before cards can be dragged onto a month arrow */}
+            {isDirector && (
+              <button
+                type="button"
+                onClick={() => setEditMode((v) => !v)}
+                aria-pressed={editMode}
+                aria-label={editMode ? 'Lock moving cars' : 'Unlock to move cars between months'}
+                title={editMode ? 'Drag a card onto a month arrow to move it. Tap to lock.' : 'Unlock to drag cards between months'}
+                className="inv-round inv-wide-md inv-lock"
+              >
+                {editMode ? <Unlock size={17} /> : <Lock size={17} />}
+                <span className="hidden md:inline">{editMode ? 'Moving on' : 'Move'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {(searchOpen || search !== '') && (
+          <div className="inv-search-row">
+            <Search size={17} className="inv-search-icon" />
+            <input type="text" placeholder="Search delivered" aria-label="Search delivered" value={search} onChange={(e) => setSearch(e.target.value)} className="inv-search" autoFocus={searchOpen && search === ''} />
+          </div>
+        )}
+      </div>
+
+      {/* Filter sheet: brand, case and view in one place */}
+      {filterOpen && createPortal(
+        <>
+          <div className="inv-filter-back" onClick={() => setFilterOpen(false)} />
+          <div className="inv-filter" role="dialog" aria-modal="true" aria-labelledby="hist-filter-title">
+            <div className="inv-filter-head">
+              <h2 id="hist-filter-title">Filter</h2>
+              <button type="button" className="inv-round" aria-label="Close filter" onClick={() => setFilterOpen(false)}><X size={18} /></button>
+            </div>
+            <div className="inv-filter-body">
+              <FilterGroup label="Brand" value={filterMake} onChange={setFilterMake}
+                options={['All', 'Perodua', 'Proton', 'Honda', 'Toyota', 'Nissan', 'Other'].map((m) => [m, m] as const)} />
+              {showCases && caseQuery.data && (
+                <FilterGroup label="Case" value={caseFilter} onChange={(v) => setCaseFilter(v as 'all' | 'active' | 'closed')}
+                  options={[['all', 'All'], ['active', `Active ${caseCounts.active}`], ['closed', `Closed ${caseCounts.closed}`]]} />
               )}
-            </button>
-          ))}
-        </div>
+              <FilterGroup label="View" value={view} onChange={(v) => setViewPreference(currentUser!.id, 'history', v as 'grid' | 'list')}
+                options={[['grid', 'Cards'], ['list', 'List']]} />
+            </div>
+            <div className="inv-filter-foot">
+              <button type="button" className="inv-ghost" onClick={clearFilters}>Clear</button>
+              <button type="button" className="inv-gold" onClick={() => setFilterOpen(false)}>Done</button>
+            </div>
+          </div>
+        </>,
+        document.body
       )}
 
-      {showCases && caseQuery.data && (
-        <div className="flex gap-1 rounded-xl bg-obsidian-800/60 border border-obsidian-400/40 p-1">
-          {([['all', 'All cases', soldCars.length], ['active', 'Active', caseCounts.active], ['closed', 'Closed', caseCounts.closed]] as const).map(([key, label, count]) => (
-            <button key={key} onClick={() => setCaseFilter(key)} className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${caseFilter === key ? 'bg-gold-gradient text-obsidian-950 font-bold' : 'text-gray-400 hover:text-white'}`}>
-              {label} <span className="opacity-70">{count}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="space-y-4 pt-4">
 
-      {/* ── Sticky filter bar ── */}
-      <div className="sticky top-0 z-10 bg-obsidian-950/95 backdrop-blur-sm -mx-4 px-4 md:-mx-6 md:px-6 py-3 border-b border-obsidian-400/20">
-        <div className="flex flex-wrap gap-3 items-center">
-          {/* Search */}
-          <div className="relative flex-1 min-w-[180px]">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
-            <input
-              type="text"
-              placeholder="Search delivered..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="input pl-9 pr-4 py-2.5 w-full"
-            />
+      {/* Month totals in one glass strip */}
+      <div className={`inv-stats${isDirectorView ? ' is-three' : ''}`}>
+        <div><span>Delivered</span><b>{soldCars.length}</b></div>
+        <div><span>Sales</span><b className="is-gold">{formatRM(totalRevenue)}</b></div>
+        {isDirectorView && (
+          <div>
+            <span>{hasInvestorCars ? (hasOtherCars ? 'Profit, other cars' : 'Investor car profit') : 'Profit'}</span>
+            <b className={hasInvestorCars && !hasOtherCars ? 'is-faint' : totalProfit < 0 ? 'is-clay' : 'is-sage'}>{hasInvestorCars && !hasOtherCars ? 'In investor accounts' : formatRM(totalProfit)}</b>
           </div>
-
-          {/* Month navigator */}
-          <div className="flex items-center border border-obsidian-400/60 rounded-lg overflow-hidden" style={{ background: '#0E0D0B' }}>
-            <MonthDropZone id="prev-month" onClick={() => shiftMonth(-1)} isDragActive={!!dragActiveId}>
-              <ChevronLeft size={16} />
-            </MonthDropZone>
-            <span className="px-3 text-sm text-white font-medium whitespace-nowrap">{monthLabel}</span>
-            <MonthDropZone id="next-month" onClick={() => shiftMonth(1)} isDragActive={!!dragActiveId}>
-              <ChevronRight size={16} />
-            </MonthDropZone>
-          </div>
-
-          {/* Edit mode toggle — director must explicitly unlock before cards can be dragged between months */}
-          {isDirector && (
-            <button
-              onClick={() => setEditMode((v) => !v)}
-              title={editMode ? 'Editing enabled — drag a card onto a month arrow to move it. Click to lock.' : 'Unlock to drag cards between months'}
-              className={`flex items-center gap-1.5 px-3 py-2.5 rounded-lg border text-xs font-medium transition-colors ${
-                editMode
-                  ? 'bg-gold-500/15 border-gold-500/40 text-gold-400'
-                  : 'border-obsidian-400/60 text-gray-400 hover:text-white'
-              }`}
-              style={editMode ? undefined : { background: '#0E0D0B' }}
-            >
-              {editMode ? <Unlock size={14} /> : <Lock size={14} />}
-              {editMode ? 'Editing On' : 'Edit Mode'}
-            </button>
-          )}
-
-          {/* Make filter */}
-          <Select
-            value={filterMake}
-            onChange={setFilterMake}
-            options={['All', 'Perodua', 'Proton', 'Honda', 'Toyota', 'Nissan', 'Other']}
-            placeholder="Brand"
-          />
-
-          {/* View toggle */}
-          <div className="flex border border-obsidian-400/60 rounded-lg p-1 gap-1" style={{ background: '#0E0D0B' }}>
-            <button
-              onClick={() => setViewPreference(currentUser!.id, 'history', 'grid')}
-              className={`p-1.5 rounded-md transition-colors ${view === 'grid' ? 'bg-gold-500 text-white' : 'text-gray-400 hover:text-white'}`}
-            >
-              <LayoutGrid size={16} />
-            </button>
-            <button
-              onClick={() => setViewPreference(currentUser!.id, 'history', 'list')}
-              className={`p-1.5 rounded-md transition-colors ${view === 'list' ? 'bg-gold-500 text-white' : 'text-gray-400 hover:text-white'}`}
-            >
-              <List size={16} />
-            </button>
-          </div>
-        </div>
+        )}
       </div>
+      {isDirectorView && hasInvestorCars && (isDirector
+        ? <button type="button" className="inv-link text-sm text-left" onClick={() => navigate('/investor-finance')}>Investor car costs and profit</button>
+        : <p className="inv-summary">Investor car totals are in investor accounts.</p>)}
 
-      {/* Count */}
-      {!initialLoad && filterByStage(soldCars).length > 0 && (
-        <p className="text-gray-500 text-sm">
-          <span className="text-white font-medium">{filterByStage(soldCars).length}</span> delivered unit{filterByStage(soldCars).length !== 1 ? 's' : ''}
-          {monthLabel && <span className="ml-1">in {monthLabel}</span>}
+      {/* Where each car's money is: tap a stage to see only those cars */}
+      {isDirectorView && (
+        <div className="inv-scroll -mx-4 px-4 md:mx-0 md:px-0">
+          <div className="inv-subtabs w-max" role="tablist" aria-label="Money">
+            {([
+              ['all', 'All', soldCars.length],
+              ['awaiting', 'Awaiting money', moneyStageCounts.awaiting],
+              ['processing', 'Processing', moneyStageCounts.processing],
+              ['payout', 'Dealer review', moneyStageCounts.payout],
+              ['settled', 'Settled', moneyStageCounts.settled],
+            ] as const).map(([key, label, count]) => (
+              <button key={key} type="button" role="tab" aria-selected={moneyStageFilter === key} onClick={() => setMoneyStageFilter(key)} className="inv-subtab">
+                {label}
+                {count > 0 && <span className="inv-count">{count}</span>}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Count, only while searching or filtering */}
+      {!initialLoad && hasFilters && filterByStage(soldCars).length > 0 && (
+        <p className="inv-summary">
+          <b>{filterByStage(soldCars).length}</b> found
+          <button type="button" onClick={clearFilters} className="inv-link ml-3">Clear</button>
         </p>
       )}
 
@@ -657,22 +642,10 @@ export default function History() {
 
       {/* ── Empty state ── */}
       {!initialLoad && filterByStage(soldCars).length === 0 && (
-        <div className="flex flex-col items-center justify-center py-24 text-center">
-          <div className="w-16 h-16 rounded-2xl bg-obsidian-800/80 border border-obsidian-400/40 flex items-center justify-center mb-4">
-            <CarIcon size={28} className="text-gray-600" />
-          </div>
-          <p className="text-white font-semibold text-base">No delivered units</p>
-          <p className="text-gray-500 text-sm mt-1">
-            {hasFilters ? 'No results match your filters' : `Nothing delivered in ${monthLabel}`}
-          </p>
-          {hasFilters && (
-            <button
-              onClick={() => { setSearch(''); setFilterMake('All'); setMoneyStageFilter('all'); setCaseFilter('all'); }}
-              className="mt-4 px-4 py-2 rounded-lg bg-obsidian-700/60 border border-obsidian-400/40 text-gray-300 hover:text-white hover:border-gold-500/30 text-sm transition-colors flex items-center gap-2"
-            >
-              <SlidersHorizontal size={14} /> Clear Filters
-            </button>
-          )}
+        <div className="inv-empty">
+          <div className="inv-empty-icon"><CarIcon size={30} /></div>
+          <p className="inv-empty-title">{hasFilters ? 'No cars match' : `Nothing delivered in ${monthLabel}`}</p>
+          {hasFilters && <button type="button" onClick={clearFilters} className="inv-act mt-4 !w-auto px-5">Clear filters</button>}
         </div>
       )}
 
@@ -683,99 +656,48 @@ export default function History() {
           {filterByStage(orderedCars).map((car, idx) => {
             const dealPrice = carCalcMap[car.id]?.dealNetPrice ?? car.sellingPrice;
             const profit = carCalcMap[car.id]?.profit;
-            const staggerCls = `stagger-enter stagger-${Math.min(idx + 1, 12)}`;
+            const caseState = caseOf(car.id);
             return (
               <SortableCarItem key={car.id} id={car.id} dragEnabled={canDragCars}>
+              <div className="inv-cell">
               <div
                 onClick={() => navigate(`/history/${car.id}`)}
-                className={`relative bg-obsidian-900 rounded-xl overflow-hidden cursor-pointer aspect-[4/3] shadow-card border border-obsidian-400/50 hover:border-gold-500/30 transition-colors duration-300 group card-lift card-streak ${staggerCls}`}
+                className={`inv-card stagger-enter stagger-${Math.min(idx + 1, 12)}`}
               >
-                {/* Full-bleed photo */}
-                <div className="absolute inset-0">
+                <div className="inv-photo">
                   {car.photo
-                    ? <img
-                        src={thumbUrl(car.photo, 640, 72)!}
-                        alt=""
-                        className="w-full h-full object-cover"
-                        loading="lazy"
-                      />
-                    : <div className="w-full h-full flex items-center justify-center bg-obsidian-800">
-                        <CarIcon size={40} className="text-gray-700" />
-                      </div>
-                  }
+                    ? <img src={thumbUrl(car.photo, 640, 72)!} alt="" loading="lazy" />
+                    : <div className="inv-nophoto"><CarIcon size={40} /></div>}
+                  {car.carPlate && <span className="inv-on-photo top-3 left-3 cs-plate inv-plate">{car.carPlate}</span>}
+                  {caseState && <span className={`inv-on-photo top-2.5 right-2.5 inv-pill ${caseState === 'closed' ? 'is-green' : 'is-amber'}`}>{caseState === 'closed' ? 'Closed' : 'Active'}</span>}
                 </div>
 
-                {/* Gradient overlay */}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-black/10" />
-
-                {/* SOLD stamp */}
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div className="border-[3px] border-red-500/60 rounded-lg px-4 py-1 rotate-[-20deg] bg-black/20">
-                    <span className="text-red-500/80 font-display font-bold text-2xl tracking-widest">SOLD</span>
-                  </div>
-                </div>
-
-                {/* Top badges */}
-                <div className="absolute top-2 left-2 right-2 flex items-start justify-between gap-1">
-                  <span className="flex gap-1"><span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-500/80 text-white">
-                    {car.finalDeal?.bank ? car.finalDeal.bank : 'Delivered'}
-                  </span>{caseOf(car.id) && <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${caseOf(car.id) === 'closed' ? 'bg-emerald-500/80 text-white' : 'bg-amber-500/80 text-obsidian-950'}`}>{caseOf(car.id) === 'closed' ? 'Closed' : 'Active'}</span>}</span>
-                  {car.carPlate && (
-                    <span className="text-[10px] font-mono text-gold-300 bg-black/60 backdrop-blur-sm px-1.5 py-0.5 rounded border border-gold-500/20">
-                      {car.carPlate}
-                    </span>
-                  )}
-                </div>
-
-                {/* Bottom info overlay */}
-                <div className="absolute bottom-0 left-0 right-0 p-3">
-                  <p className="text-white font-semibold text-sm leading-tight line-clamp-1">
-                    {car.year} {car.make} {car.model}
-                  </p>
-                  {car.variant && <p className="text-gray-400 text-[11px] mt-0.5 line-clamp-1">{car.variant}</p>}
-                  <p className="text-gray-500 text-[10px] mt-0.5">{car.colour} · {car.transmission} · {formatMileage(car.mileage)}</p>
-                  <div className="flex items-center justify-between mt-1.5">
-                    <p
-                      className="text-gold-400 font-bold text-base"
-                      style={{ animation: 'priceIn 0.5s ease forwards', opacity: 0 }}
-                    >
-                      {formatRM(dealPrice)}
-                    </p>
+                <div className="inv-body">
+                  <p className="inv-name">{car.year} {car.make} {car.model}</p>
+                  <p className="inv-sub">{[car.finalDeal?.bank, getSalesperson(getDealSalespersonId(car))].filter(Boolean).join(', ')}</p>
+                  <div className="inv-price-row">
+                    <span className="inv-price">{formatRM(dealPrice)}</span>
                     {isDirectorView && profit !== undefined && (
-                      <p className={`text-xs font-semibold ${profit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                        {profit >= 0 ? '+' : ''}{formatRM(profit)}
-                      </p>
+                      <span className={`inv-profit${profit < 0 ? ' is-neg' : ''}`}>{profit >= 0 ? '+' : ''}{formatRM(profit)}</span>
                     )}
-                    {isDirectorView && car.investorFunded && (isDirector ? <button className="text-xs text-gold-300 hover:underline" onClick={e => { e.stopPropagation(); navigate('/investor-finance?carId='+encodeURIComponent(car.id)); }}>Investor account →</button> : <span className="text-xs text-gray-400">Investor car</span>)}
+                    {isDirectorView && car.investorFunded && (isDirector
+                      ? <button type="button" className="inv-link text-xs" onClick={e => { e.stopPropagation(); navigate('/investor-finance?carId='+encodeURIComponent(car.id)); }}>Investor account</button>
+                      : <span className="inv-cost">Investor car</span>)}
                   </div>
-                  <p className="text-gray-600 text-[10px] mt-0.5 truncate">{getSalesperson(getDealSalespersonId(car))}</p>
 
-                  {/* Money received button — all delivered cars */}
+                  {/* Money in: tap to move it along (awaiting, processing, received) */}
                   {isDirectorView && (() => {
                     const { icon: Icon, text, state } = getMoneyStatusDisplay(car);
                     const { type } = getPaymentType(car);
                     const editable = state === 'received' && (type === 'loan' || type === 'consignment');
                     return (
-                      <div className="mt-1.5 flex items-center gap-1">
-                        <button
-                          onClick={(e) => { e.stopPropagation(); handleMoneyStatusClick(car); }}
-                          className={`flex-1 flex items-center justify-center gap-1.5 py-1 rounded-lg border text-[10px] font-bold transition-colors ${
-                            state === 'received'
-                              ? 'bg-green-500/15 border-green-500/40 text-green-400 cursor-default'
-                              : state === 'processing'
-                              ? 'bg-sky-500/15 border-sky-500/40 text-sky-400 hover:border-green-500/40 hover:text-green-400'
-                              : 'bg-black/30 border-amber-500/30 text-amber-400 hover:border-green-500/40 hover:text-green-400'
-                          }`}
-                        >
-                          <Icon size={9} /> {text}
+                      <div className="inv-money">
+                        <button type="button" onClick={(e) => { e.stopPropagation(); handleMoneyStatusClick(car); }} className={`inv-money-btn is-${state}`}>
+                          <Icon size={14} className="shrink-0" /><span className="truncate">{text}</span>
                         </button>
                         {editable && (
-                          <button
-                            onClick={(e) => { e.stopPropagation(); openDisbursalModal(car); }}
-                            title="Edit disbursement details"
-                            className="p-1 rounded-lg border border-green-500/40 text-green-400 hover:bg-green-500/15 transition-colors"
-                          >
-                            <Pencil size={9} />
+                          <button type="button" onClick={(e) => { e.stopPropagation(); openDisbursalModal(car); }} aria-label="Edit disbursement details" title="Edit disbursement details" className="inv-money-edit">
+                            <Pencil size={13} />
                           </button>
                         )}
                       </div>
@@ -785,19 +707,14 @@ export default function History() {
                   {isDirectorView && car.moneyReceived && car.consignment && (() => {
                     const paid = getConsignmentPaid(car);
                     if (paid) return (
-                      <div className="mt-1 w-full flex items-center justify-center gap-1.5 py-1 rounded-lg border border-green-500/40 bg-green-500/10 text-green-400 text-[10px] font-bold">
-                        <HeartHandshake size={9} /> Paid {paid.recipientName}: RM {paid.amount.toLocaleString()}
-                      </div>
+                      <p className="inv-tag is-green mt-2"><HeartHandshake size={12} /> Paid {paid.recipientName}: RM {paid.amount.toLocaleString()}</p>
                     );
                     const payout = getConsignmentPayout(car);
                     const calculation=calcConsignmentSettlement(car,customers,repairs);
-                    if(payout&&reviewConsignmentPayout({recordedCents:Math.round(payout.amount*100),calculatedCents:calculation?.dealerPayableCents??null,paidCents:payout.bankPaidCents??0}).requiresReview)return <button className="text-xs text-amber-300" onClick={e=>{e.stopPropagation();navigate('/inventory/'+car.id);}}>Dealer payout needs review</button>;
+                    if(payout&&reviewConsignmentPayout({recordedCents:Math.round(payout.amount*100),calculatedCents:calculation?.dealerPayableCents??null,paidCents:payout.bankPaidCents??0}).requiresReview)return <button type="button" className="inv-need" onClick={e=>{e.stopPropagation();navigate('/inventory/'+car.id);}}><AlertTriangle size={13} className="shrink-0" /><span>Dealer payout needs review</span></button>;
                     if (payout) return (
-                      <button
-                        onClick={(e) => { e.stopPropagation(); setPayingConsignmentId(payout.id); }}
-                        className="mt-1 w-full flex items-center justify-center gap-1.5 py-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 text-indigo-300 text-[10px] font-bold hover:bg-indigo-500/20 transition-colors"
-                      >
-                        <HeartHandshake size={9} /> Pay {payout.recipientName}: RM {payout.amount.toLocaleString()}
+                      <button type="button" onClick={(e) => { e.stopPropagation(); setPayingConsignmentId(payout.id); }} className="inv-act is-gold">
+                        <HeartHandshake size={14} /> Pay {payout.recipientName}: RM {payout.amount.toLocaleString()}
                       </button>
                     );
                     // No payment on record yet — figure out whether it's just
@@ -805,43 +722,37 @@ export default function History() {
                     // are genuinely missing data (purchase price never entered).
                     const amount = calcConsignmentPayoutAmount(car, customers, repairs);
                     const settlement=calcConsignmentSettlement(car,customers,repairs);
-                    if(settlement&&car.purchasePrice>0&&settlement.dealerBalanceCents<=0)return <span className="text-xs text-amber-300">{settlement.dealerOwesCompanyCents>0?`Dealer owes company: ${formatRM(settlement.dealerOwesCompanyCents/100)}`:'No dealer payout due'}</span>;
-                    if(amount<=0&&car.consignment.terms!=='fixed_amount')return <button className="text-xs text-amber-300" onClick={e=>{e.stopPropagation();navigate('/inventory/'+car.id);}}>Review consignment terms</button>;
+                    if(settlement&&car.purchasePrice>0&&settlement.dealerBalanceCents<=0)return <p className="inv-tag is-amber mt-2">{settlement.dealerOwesCompanyCents>0?`Dealer owes company: ${formatRM(settlement.dealerOwesCompanyCents/100)}`:'No dealer payout due'}</p>;
+                    if(amount<=0&&car.consignment.terms!=='fixed_amount')return <button type="button" className="inv-need" onClick={e=>{e.stopPropagation();navigate('/inventory/'+car.id);}}><AlertTriangle size={13} className="shrink-0" /><span>Review consignment terms</span></button>;
                     if (amount > 0) return (
                       <button
+                        type="button"
                         onClick={async (e) => {
                           e.stopPropagation();
                           const created = await createConsignmentPayout(car, amount);
                           if(created)setPayingConsignmentId(created.id);
                         }}
-                        className="mt-1 w-full flex items-center justify-center gap-1.5 py-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 text-indigo-300 text-[10px] font-bold hover:bg-indigo-500/20 transition-colors"
+                        className="inv-act is-gold"
                       >
-                        <HeartHandshake size={9} /> Pay {car.consignment.dealer}: RM {amount.toLocaleString()}
+                        <HeartHandshake size={14} /> Pay {car.consignment.dealer}: RM {amount.toLocaleString()}
                       </button>
                     );
                     return (
-                      <button
-                        onClick={(e) => { e.stopPropagation(); setFixPriceCarId(car.id); setFixPriceValue(''); }}
-                        className="mt-1 w-full flex items-center justify-center gap-1.5 py-1 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-300 text-[10px] font-bold hover:bg-amber-500/20 transition-colors"
-                      >
-                        <AlertTriangle size={9} /> Set purchase price for {car.consignment.dealer}
+                      <button type="button" onClick={(e) => { e.stopPropagation(); setFixPriceCarId(car.id); setFixPriceValue(''); }} className="inv-need">
+                        <AlertTriangle size={13} className="shrink-0" /><span>Set purchase price for {car.consignment.dealer}</span>
                       </button>
                     );
                   })()}
 
+                  {/* What is still open on this case. Nothing shows once it is complete. */}
                   {isDirectorView && (() => {
                     const { complete, openItems } = getCaseCompletion({ car, customers, payments });
-                    return (
-                      <div
-                        className={`mt-1 flex items-center gap-1 text-[9px] font-semibold ${complete ? 'text-emerald-500' : 'text-amber-500'}`}
-                        title={complete ? 'Case complete' : openItems.join(', ')}
-                      >
-                        {complete ? <CheckCircle size={8} /> : <Clock size={8} />}
-                        {complete ? 'Case Complete' : openItems.join(' · ')}
-                      </div>
+                    return complete ? null : (
+                      <p className="inv-open" title={openItems.join(', ')}><Clock size={12} className="shrink-0" /><span>{openItems.join(', ')}</span></p>
                     );
                   })()}
                 </div>
+              </div>
               </div>
               </SortableCarItem>
             );
@@ -856,75 +767,43 @@ export default function History() {
           {filterByStage(soldCars).map((car, idx) => {
             const dealPrice = carCalcMap[car.id]?.dealNetPrice ?? car.sellingPrice;
             const profit = carCalcMap[car.id]?.profit;
+            const caseState = caseOf(car.id);
             return (
               <div
                 key={car.id}
                 onClick={() => navigate(`/history/${car.id}`)}
-                className={`row-item bg-card-gradient border border-obsidian-400/70 rounded-xl shadow-card cursor-pointer hover:border-gold-500/40 hover:bg-obsidian-700/30 transition-all flex items-center gap-4 px-4 py-3 stagger-enter stagger-${Math.min(idx + 1, 12)}`}
+                className={`inv-row flex items-center gap-3 sm:gap-4 stagger-enter stagger-${Math.min(idx + 1, 12)}`}
               >
-                {/* Thumbnail with SOLD badge */}
-                <div className="w-24 h-16 bg-obsidian-700/60 rounded-lg overflow-hidden flex-shrink-0 flex items-center justify-center relative">
+                <div className="inv-thumb">
                   {car.photo
-                    ? <img src={thumbUrl(car.photo, 300, 72)!} alt={`${car.make} ${car.model}`} className="w-full h-full object-cover" loading="lazy" />
-                    : <CarIcon size={20} className="text-gray-600" />
-                  }
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/40">
-                    <span className="text-[9px] font-bold text-red-400 border border-red-500/60 rounded px-1 py-0.5 rotate-[-15deg] tracking-widest">SOLD</span>
-                  </div>
+                    ? <img src={thumbUrl(car.photo, 300, 72)!} alt={`${car.make} ${car.model}`} loading="lazy" />
+                    : <CarIcon size={20} />}
                 </div>
 
                 {/* Car name + details */}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-white font-semibold text-sm">
-                      {car.year} {car.make} {car.model}{car.variant ? ` ${car.variant}` : ''}
-                    </span>
-                    {caseOf(car.id) && <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${caseOf(car.id) === 'closed' ? 'bg-emerald-500/80 text-white' : 'bg-amber-500/80 text-obsidian-950'}`}>{caseOf(car.id) === 'closed' ? 'Closed' : 'Active'}</span>}
-                    {car.carPlate && (
-                      <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded bg-[#2C2415] text-gold-300 border border-[#3C321E] tracking-wider">
-                        {car.carPlate}
-                      </span>
-                    )}
+                    <span className="inv-row-name">{car.year} {car.make} {car.model}{car.variant ? ` ${car.variant}` : ''}</span>
+                    {car.carPlate && <span className="cs-plate inv-plate">{car.carPlate}</span>}
+                    {caseState && <span className={`inv-status ${caseState === 'closed' ? 'is-green' : 'is-gold'}`}>{caseState === 'closed' ? 'Closed' : 'Active'}</span>}
                   </div>
-                  <div className="flex items-center gap-3 mt-1 flex-wrap">
-                    <span className="text-gray-500 text-xs">{car.colour} · {car.transmission} · {formatMileage(car.mileage)}</span>
-                    {car.currentLocation && (
-                      <span className="flex items-center gap-1 text-gray-500 text-xs">
-                        <MapPin size={10} />{car.currentLocation}
-                      </span>
-                    )}
-                  </div>
+                  <p className="inv-sub">{[car.finalDeal?.bank, getSalesperson(getDealSalespersonId(car))].filter(Boolean).join(', ')}</p>
                 </div>
 
-                {/* Deal info */}
-                <div className="hidden md:flex flex-col gap-1 min-w-[140px]">
-                  <span className="text-xs text-gray-500">{getSalesperson(getDealSalespersonId(car))}</span>
-                  {car.finalDeal?.bank && <p className="text-xs text-violet-400">{car.finalDeal.bank}</p>}
+                {/* Money and case */}
+                <div className="hidden md:flex flex-col items-start gap-1 min-w-[160px] max-w-[240px]">
                   {isDirectorView && (() => {
                     const { icon: Icon, text, state } = getMoneyStatusDisplay(car);
                     const { type } = getPaymentType(car);
                     const editable = state === 'received' && (type === 'loan' || type === 'consignment');
                     return (
                       <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={(e) => { e.stopPropagation(); handleMoneyStatusClick(car); }}
-                          className={`flex items-center gap-1 text-[10px] font-bold transition-colors ${
-                            state === 'received'
-                              ? 'text-green-400 cursor-default'
-                              : state === 'processing'
-                              ? 'text-sky-400 hover:text-green-400'
-                              : 'text-amber-400 hover:text-green-400'
-                          }`}
-                        >
-                          <Icon size={9} /> {text}
+                        <button type="button" onClick={(e) => { e.stopPropagation(); handleMoneyStatusClick(car); }} className={`inv-money-text is-${state}`}>
+                          <Icon size={12} /> {text}
                         </button>
                         {editable && (
-                          <button
-                            onClick={(e) => { e.stopPropagation(); openDisbursalModal(car); }}
-                            title="Edit disbursement details"
-                            className="text-green-400 hover:text-green-300 transition-colors"
-                          >
-                            <Pencil size={9} />
+                          <button type="button" onClick={(e) => { e.stopPropagation(); openDisbursalModal(car); }} aria-label="Edit disbursement details" title="Edit disbursement details" className="inv-money-text is-received">
+                            <Pencil size={12} />
                           </button>
                         )}
                       </div>
@@ -934,77 +813,57 @@ export default function History() {
                   {isDirectorView && car.moneyReceived && car.consignment && (() => {
                     const paid = getConsignmentPaid(car);
                     if (paid) return (
-                      <span className="flex items-center gap-1 text-[10px] font-bold text-green-400">
-                        <HeartHandshake size={9} /> Paid {paid.recipientName}: RM {paid.amount.toLocaleString()}
-                      </span>
+                      <span className="inv-tag is-green"><HeartHandshake size={12} /> Paid {paid.recipientName}: RM {paid.amount.toLocaleString()}</span>
                     );
                     const payout = getConsignmentPayout(car);
                     const calculation=calcConsignmentSettlement(car,customers,repairs);
-                    if(payout&&reviewConsignmentPayout({recordedCents:Math.round(payout.amount*100),calculatedCents:calculation?.dealerPayableCents??null,paidCents:payout.bankPaidCents??0}).requiresReview)return <button className="text-xs text-amber-300" onClick={e=>{e.stopPropagation();navigate('/inventory/'+car.id);}}>Dealer payout needs review</button>;
+                    if(payout&&reviewConsignmentPayout({recordedCents:Math.round(payout.amount*100),calculatedCents:calculation?.dealerPayableCents??null,paidCents:payout.bankPaidCents??0}).requiresReview)return <button type="button" className="inv-tag is-amber" onClick={e=>{e.stopPropagation();navigate('/inventory/'+car.id);}}>Dealer payout needs review</button>;
                     if (payout) return (
-                      <button
-                        onClick={(e) => { e.stopPropagation(); setPayingConsignmentId(payout.id); }}
-                        className="flex items-center gap-1 text-[10px] font-bold text-indigo-300 hover:text-indigo-200 transition-colors"
-                      >
-                        <HeartHandshake size={9} /> Pay {payout.recipientName}: RM {payout.amount.toLocaleString()}
+                      <button type="button" onClick={(e) => { e.stopPropagation(); setPayingConsignmentId(payout.id); }} className="inv-tag is-gold">
+                        <HeartHandshake size={12} /> Pay {payout.recipientName}: RM {payout.amount.toLocaleString()}
                       </button>
                     );
                     const amount = calcConsignmentPayoutAmount(car, customers, repairs);
                     const settlement=calcConsignmentSettlement(car,customers,repairs);
-                    if(settlement&&car.purchasePrice>0&&settlement.dealerBalanceCents<=0)return <span className="text-xs text-amber-300">{settlement.dealerOwesCompanyCents>0?`Dealer owes company: ${formatRM(settlement.dealerOwesCompanyCents/100)}`:'No dealer payout due'}</span>;
-                    if(amount<=0&&car.consignment.terms!=='fixed_amount')return <button className="text-xs text-amber-300" onClick={e=>{e.stopPropagation();navigate('/inventory/'+car.id);}}>Review consignment terms</button>;
+                    if(settlement&&car.purchasePrice>0&&settlement.dealerBalanceCents<=0)return <span className="inv-tag is-amber">{settlement.dealerOwesCompanyCents>0?`Dealer owes company: ${formatRM(settlement.dealerOwesCompanyCents/100)}`:'No dealer payout due'}</span>;
+                    if(amount<=0&&car.consignment.terms!=='fixed_amount')return <button type="button" className="inv-tag is-amber" onClick={e=>{e.stopPropagation();navigate('/inventory/'+car.id);}}>Review consignment terms</button>;
                     if (amount > 0) return (
                       <button
+                        type="button"
                         onClick={async (e) => {
                           e.stopPropagation();
                           const created = await createConsignmentPayout(car, amount);
                           if(created)setPayingConsignmentId(created.id);
                         }}
-                        className="flex items-center gap-1 text-[10px] font-bold text-indigo-300 hover:text-indigo-200 transition-colors"
+                        className="inv-tag is-gold"
                       >
-                        <HeartHandshake size={9} /> Pay {car.consignment.dealer}: RM {amount.toLocaleString()}
+                        <HeartHandshake size={12} /> Pay {car.consignment.dealer}: RM {amount.toLocaleString()}
                       </button>
                     );
                     return (
-                      <button
-                        onClick={(e) => { e.stopPropagation(); setFixPriceCarId(car.id); setFixPriceValue(''); }}
-                        className="flex items-center gap-1 text-[10px] font-bold text-amber-300 hover:text-amber-200 transition-colors"
-                      >
-                        <AlertTriangle size={9} /> Set purchase price for {car.consignment.dealer}
+                      <button type="button" onClick={(e) => { e.stopPropagation(); setFixPriceCarId(car.id); setFixPriceValue(''); }} className="inv-tag is-amber">
+                        <AlertTriangle size={12} /> Set purchase price for {car.consignment.dealer}
                       </button>
                     );
                   })()}
 
                   {isDirectorView && (() => {
                     const { complete, openItems } = getCaseCompletion({ car, customers, payments });
-                    return (
-                      <div
-                        className={`flex items-center gap-1 text-[9px] font-semibold ${complete ? 'text-emerald-500' : 'text-amber-500'}`}
-                        title={complete ? 'Case complete' : openItems.join(', ')}
-                      >
-                        {complete ? <CheckCircle size={8} /> : <Clock size={8} />}
-                        {complete ? 'Case Complete' : openItems.join(' · ')}
-                      </div>
+                    return complete ? null : (
+                      <span className="inv-tag is-amber max-w-full" title={openItems.join(', ')}><Clock size={11} className="shrink-0" /><span className="truncate">{openItems.join(', ')}</span></span>
                     );
                   })()}
                 </div>
 
-                {/* Badge */}
-                <div className="hidden sm:flex flex-col items-end gap-1.5 flex-shrink-0">
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-violet-500/90 text-white">
-                    Delivered
-                  </span>
-                </div>
-
                 {/* Price + profit */}
                 <div className="text-right flex-shrink-0">
-                  <p className="text-gold-400 font-bold text-sm">{formatRM(dealPrice)}</p>
+                  <p className="inv-row-price">{formatRM(dealPrice)}</p>
                   {isDirectorView && profit !== undefined && (
-                    <p className={`text-xs font-medium mt-0.5 ${profit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                      {profit >= 0 ? '+' : ''}{formatRM(profit)}
-                    </p>
+                    <p className={`inv-profit mt-0.5${profit < 0 ? ' is-neg' : ''}`}>{profit >= 0 ? '+' : ''}{formatRM(profit)}</p>
                   )}
-                  {isDirectorView && car.investorFunded && (isDirector ? <button className="text-xs text-gold-300 hover:underline mt-0.5" onClick={e => { e.stopPropagation(); navigate('/investor-finance?carId='+encodeURIComponent(car.id)); }}>Investor account →</button> : <span className="text-xs text-gray-400">Investor car</span>)}
+                  {isDirectorView && car.investorFunded && (isDirector
+                    ? <button type="button" className="inv-link text-xs mt-0.5" onClick={e => { e.stopPropagation(); navigate('/investor-finance?carId='+encodeURIComponent(car.id)); }}>Investor account</button>
+                    : <span className="inv-cost">Investor car</span>)}
                 </div>
               </div>
             );
@@ -1012,6 +871,7 @@ export default function History() {
         </div>
       )}
 
+      </div>
       {/* ── Disbursement Modal ── */}
       {(() => {
         if (companyBankPaymentsEnabled) { const selected = cars.find(c => c.id === disbursalCarId); if(selected?.outgoingConsignment&&currentUser?.role==='director'){const dealerBill=payments.find(p=>p.carId===selected.id&&p.type==='consignment_collection'&&p.status==='pending'&&!p.obligationReplaced);if(dealerBill)return <CompanyBankReceiptDialog key={currentUser.id+':'+dealerBill.id} payment={dealerBill} actorId={currentUser.id} onClose={()=>setDisbursalCarId(null)}/>;} if(selected&&((selected.consignment&&!selected.consignmentFinanceOpen)||selected.outgoingConsignment||selected.investorFunded||selected.investorId))return <Modal isOpen title="Record money received" onClose={()=>setDisbursalCarId(null)}><p className="text-sm text-gray-300">Open this car’s investor or consignment settlement workflow to record the bank receipt. No collection has been recorded.</p></Modal>; return selected && currentUser ? <CompanyLoanReceiptStart key={currentUser.id + ':' + selected.id} car={selected} actorId={currentUser.id} expectedAmount={Number(disbursalForm.expected) || undefined} onClose={() => { setDisbursalCarId(null); setDisbursalDealInfo(null); }} /> : null; }

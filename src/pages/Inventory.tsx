@@ -6,6 +6,7 @@ import { QRCodeCanvas } from 'qrcode.react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { thumbUrl } from '../utils/photoUrl';
+import { FilterGroup, useLiteGlass } from '../components/GlassBits';
 import {
   Search,
   Plus,
@@ -150,20 +151,6 @@ function SortableCarItem({ id, children }: { id: string; children: React.ReactNo
   );
 }
 
-// One group of choices in the Filter sheet.
-function FilterGroup({ label, value, options, onChange }: { label: string; value: string; options: readonly (readonly [string, string])[]; onChange: (v: string) => void }) {
-  return (
-    <div className="inv-fgroup" role="group" aria-label={label}>
-      <span className="inv-flabel">{label}</span>
-      <div className="inv-opts">
-        {options.map(([v, l]) => (
-          <button key={v} type="button" className="inv-opt" aria-pressed={value === v} onClick={() => onChange(v)}>{l}</button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 function DragGhostCard({ car }: { car: Car }) {
   const photo = car.photos?.[0] || car.photo;
   return (
@@ -257,11 +244,7 @@ export default function Inventory() {
     return () => window.removeEventListener('keydown', onKey);
   }, [filterOpen]);
   // Weak phones get the same look without the live blur on every card.
-  const liteGlass = useMemo(() => {
-    if (typeof navigator === 'undefined') return false;
-    const n = navigator as Navigator & { deviceMemory?: number };
-    return (n.deviceMemory !== undefined && n.deviceMemory <= 4) || (n.hardwareConcurrency !== undefined && n.hardwareConcurrency <= 4);
-  }, []);
+  const liteGlass = useLiteGlass();
   const [showModal, setShowModal] = useState(false);
   // Each time Add car opens it starts as a company car, so an investor picked last time is not used by mistake.
   useEffect(() => { if (showModal) { setAddOwnerInvestor(false); setFunding({ potId: '', percent: '40' }); } }, [showModal]);
