@@ -278,3 +278,15 @@ test('the one-payment setup SQL only adds a condition where the salary rule stop
  assert.match(sql,/uc_company_evidence_allows_before_one_payment\(p_tier,p_actor,p_type,p_recipient,p_kind\)\s+and not \(p_tier='admin'/,'admin only loses access, nobody gains');
  assert.match(sql,/acct-exp-source-comm/);
 });
+
+test('bonus investor-car fix adds one condition to the latest bonus count',()=>{
+ const src=readFileSync(new URL('../supabase/migrations/20261101020000_bonus_early_commission_units.sql',import.meta.url),'utf8');
+ const start=src.indexOf('create or replace function public.used_car_bonus_preview');
+ const fn=src.slice(start,src.indexOf('$$;',start));
+ const fix=readFileSync(new URL('../supabase/migrations/20261202030000_bonus_skip_investor_cars.sql',import.meta.url),'utf8');
+ assert.ok(fix.includes(String.raw`from\s+cars\s+c\s+where\s+`),'script uses this pattern');
+ assert.equal(fn.match(/from\s+cars\s+c\s+where\s+/gi).length,1);
+ const patched=fn.replace(/from\s+cars\s+c\s+where\s+/i,'from cars c where not uc_bonus_investor_car(c.id::text) and ');
+ assert.match(patched,/where not uc_bonus_investor_car\(c\.id::text\) and \(c\.consignment is null/);
+ assert.match(fn,/units>=campaign\.minimum_units/,'at least the minimum units qualifies');
+});

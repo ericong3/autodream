@@ -342,6 +342,9 @@ export interface User {
   // needing to be manually removed.
   temporaryBoost?: number;
   temporaryBoostUntil?: string;
+  // EPF, SOCSO, EIS and PCB on payslips. Empty means the default:
+  // salesmen off, everyone else on (see hasStatutoryDeductions).
+  statutoryDeductions?: boolean;
   // Payslip identity fields — separate from position/bio, since those are
   // profile-card display text while these are formal HR record fields.
   employeeId?: string;

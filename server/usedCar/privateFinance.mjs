@@ -3,7 +3,7 @@ import {ApiError,authenticate,canUseApp,respond,readJson,onlyKeys} from '../gara
 export const PRIVATE_FINANCE_TABLES=['users','payments','payslips','journal_entries','bank_transactions','bank_statement_uploads','investor_transactions','ledger_accounts','payroll_months'];
 const payrollMonth=v=>typeof v==='string'&&/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(v);
 const salaryTypes=new Set(['salary','allowance','director_fee','campaign_bonus','payroll','payslip','salary_paid','allowance_paid','director_fee_paid','campaign_bonus_paid']);
-const salaryFields=['basic_salary','allowance','salary_increment','temporary_boost','temporary_boost_until'];
+const salaryFields=['basic_salary','allowance','salary_increment','temporary_boost','temporary_boost_until','statutory_deductions'];
 const profileFields=new Set(['name','phone','avatar','position','bio','email','whatsapp','instagram','facebook','website','bank_name','bank_account_number','bank_account_holder']);
 const payrollAccounts=new Set(['acct-exp-salary','acct-exp-allowance','acct-exp-director-fee','acct-exp-campaign-bonus','acct-investor-payable','acct-inv-investor','acct-rev-investor-share','acct-bank-investor','acct-uc-sale-clearing']);
 const salaryJournal=r=>r.source_type==='investor_finance'||salaryTypes.has(r.source_type)||Array.isArray(r.lines)&&r.lines.some(l=>payrollAccounts.has(l.accountId));

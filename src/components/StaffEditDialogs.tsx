@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Modal from './Modal';
 import { useStore } from '../store';
 import { basicPayLabel } from '../utils/generatePayments';
+import { hasStatutoryDeductions } from '../utils/payslip';
 import type { User } from '../types';
 
 export type StaffEdit = 'work' | 'pay' | 'contact' | 'bank';
@@ -39,6 +40,7 @@ export default function StaffEditDialog({ user, edit, onClose }: { user: User; e
     salaryIncrement: user.salaryIncrement ?? 0,
     temporaryBoost: user.temporaryBoost ?? 0,
     temporaryBoostUntil: user.temporaryBoostUntil ?? '',
+    deductions: hasStatutoryDeductions(user),
     phone: user.phone ?? '',
     email: user.email ?? '',
     bankName: user.bankName ?? '',
@@ -67,6 +69,8 @@ export default function StaffEditDialog({ user, edit, onClose }: { user: User; e
         salaryIncrement: full ? f.salaryIncrement : 0,
         temporaryBoost: full ? f.temporaryBoost : 0,
         temporaryBoostUntil: full ? (f.temporaryBoostUntil || undefined) : undefined,
+        // Only sent when changed, so the default stays for people never switched.
+        ...(full && f.deductions !== hasStatutoryDeductions(user) ? { statutoryDeductions: f.deductions } : {}),
       };
     }
     if (edit === 'contact') return { phone: f.phone.trim(), email: f.email.trim() };
@@ -133,6 +137,19 @@ export default function StaffEditDialog({ user, edit, onClose }: { user: User; e
                     <input type="month" className={inputCls(errors.temporaryBoostUntil)} value={f.temporaryBoostUntil} onChange={(e) => set({ temporaryBoostUntil: e.target.value })} />
                   </Field>
                 )}
+              </div>
+            )}
+            {f.employmentType === 'full_time' && (
+              <div>
+                <span className="block text-gray-300 text-xs font-medium mb-1.5">EPF · SOCSO · EIS · PCB</span>
+                <div className="flex gap-2" role="group" aria-label="EPF · SOCSO · EIS · PCB">
+                  {([true, false] as const).map((on) => (
+                    <button key={String(on)} type="button" aria-pressed={f.deductions === on} onClick={() => set({ deductions: on })}
+                      className={`flex-1 min-h-[44px] rounded-lg text-sm font-medium border transition-colors ${f.deductions === on ? 'bg-gold-500/20 border-gold-500/50 text-gold-300' : 'bg-obsidian-700/60 border-obsidian-400/60 text-gray-400 hover:text-gray-200'}`}>
+                      {on ? 'On' : 'Off'}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
             <p className="text-gray-500 text-xs">Locked months keep their saved pay.</p>

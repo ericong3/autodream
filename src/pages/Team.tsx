@@ -11,7 +11,7 @@ import { accountRequest, BUSINESS_LABELS, STAFF_ROLE_LABELS, type StaffAccount, 
 import { garageSessionRequest } from '../lib/garageSession';
 import { formatRM } from '../utils/format';
 import { basicPayLabel } from '../utils/generatePayments';
-import { computeYtdForPayslip } from '../utils/payslip';
+import { computeYtdForPayslip, hasStatutoryDeductions } from '../utils/payslip';
 import { carPayLines, defaultPayrollMonth, draftPayroll, payrollMonthLabel, type PayrollPerson } from '../utils/payrollMonth';
 import type { Payment, Payslip, User } from '../types';
 
@@ -276,7 +276,7 @@ function PayTab({ person, month, saved, pay, payments, payslips, onEdit, onOpenP
         {fullTime && <div className="tm-kv"><span>Allowance</span><b>{u.allowance ? formatRM(u.allowance) : '–'}</b></div>}
         {fullTime && !!u.salaryIncrement && <div className="tm-kv"><span>Increment</span><b>{formatRM(u.salaryIncrement)}</b></div>}
         {fullTime && !!u.temporaryBoost && <div className="tm-kv"><span>Boost</span><b>{formatRM(u.temporaryBoost)}{boostUntil ? ` to ${boostUntil}` : ''}</b></div>}
-        <div className="tm-kv"><span>EPF · SOCSO · EIS</span><b>{fullTime ? 'On' : '–'}</b></div>
+        <div className="tm-kv"><span>EPF · SOCSO · EIS · PCB</span><b>{!fullTime ? '–' : hasStatutoryDeductions(u) ? 'On' : 'Off'}</b></div>
         <div className="tm-kv"><span>Commission</span><b>{u.role === 'salesperson' ? 'Per car' : '–'}</b></div>
       </div>
       <div className="pr-card tm-card">

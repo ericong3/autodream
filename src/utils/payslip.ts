@@ -92,6 +92,12 @@ export function findExistingPayslip(payslips: Payslip[], userId: string, month: 
 // Shared calc used by both the director's generation form (pre-fill, still
 // editable there) and self-service generation (used as-is, no editing —
 // self-declared deductions would let someone influence their own net pay).
+// EPF, SOCSO, EIS and PCB: the person's own switch (Team > Pay settings).
+// Not set yet: salesmen off (Dec 2026), everyone else on.
+export function hasStatutoryDeductions(user: Pick<User, 'role' | 'statutoryDeductions'>): boolean {
+  return user.statutoryDeductions ?? user.role !== 'salesperson';
+}
+
 // Never sets onProbation — that's an employer decision, not something
 // self-service exposes.
 export function computePayslipDraft(opts: {
@@ -117,7 +123,8 @@ export function computePayslipDraft(opts: {
   const performanceBonus = (isFullTime ? round2(((user.salaryIncrement ?? 0) + (boostActive ? user.temporaryBoost! : 0)) * proration) : 0) + (opts.campaignBonus ?? 0);
   const wage = basicSalary + allowance;
   const grossTaxable = basicSalary + salesCommission + performanceBonus + allowance;
-  const epfEmployee = calcEpfEmployee(wage);
+  const deduct = hasStatutoryDeductions(user);
+  const epfEmployee = deduct ? calcEpfEmployee(wage) : 0;
   const [year, monthNum] = month.split('-');
   return {
     userId: user.id,
@@ -125,12 +132,12 @@ export function computePayslipDraft(opts: {
     payPeriodEnd: new Date(Number(year), Number(monthNum), 0).toISOString().slice(0, 10),
     basicSalary, salesCommission, performanceBonus, allowance,
     epfEmployee,
-    socsoEmployee: calcSocsoEmployee(wage),
-    eisEmployee: calcEisEmployee(wage),
-    epfEmployer: calcEpfEmployer(wage),
-    socsoEmployer: calcSocsoEmployer(wage),
-    eisEmployer: calcEisEmployer(wage),
-    pcbTax: calcPcbTax(grossTaxable, epfEmployee),
+    socsoEmployee: deduct ? calcSocsoEmployee(wage) : 0,
+    eisEmployee: deduct ? calcEisEmployee(wage) : 0,
+    epfEmployer: deduct ? calcEpfEmployer(wage) : 0,
+    socsoEmployer: deduct ? calcSocsoEmployer(wage) : 0,
+    eisEmployer: deduct ? calcEisEmployer(wage) : 0,
+    pcbTax: deduct ? calcPcbTax(grossTaxable, epfEmployee) : 0,
     otherDeduction: 0,
   };
 }

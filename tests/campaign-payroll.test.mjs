@@ -29,3 +29,16 @@ test('new payslip draft adds campaign bonus separately from basic/commission, wi
  const bonus=computePayslipDraft({user:fullTime,month:'2026-10',salesCommission:0,campaignBonus:750});
  assert.equal(bonus.performanceBonus-base.performanceBonus,750);assert.equal(bonus.basicSalary,base.basicSalary);
 });
+test('salesmen have no EPF, SOCSO, EIS or PCB; other full-time staff still do',()=>{
+ const sales={id:'s',role:'salesperson',employmentType:'full_time',basicSalary:1700,allowance:300};
+ const slip=computePayslipDraft({user:sales,month:'2026-11',salesCommission:7000,campaignBonus:875});
+ for(const k of ['epfEmployee','socsoEmployee','eisEmployee','epfEmployer','socsoEmployer','eisEmployer','pcbTax'])assert.equal(slip[k],0,k);
+ assert.equal(slip.basicSalary,1700);assert.equal(slip.performanceBonus,875);
+ const admin=computePayslipDraft({user:{...sales,id:'a',role:'admin'},month:'2026-11',salesCommission:0});
+ assert.ok(admin.epfEmployee>0&&admin.socsoEmployee>0&&admin.eisEmployee>0&&admin.epfEmployer>0);
+ // The person's own switch wins over the default, both ways.
+ const on=computePayslipDraft({user:{...sales,statutoryDeductions:true},month:'2026-11',salesCommission:7000});
+ assert.ok(on.epfEmployee>0&&on.pcbTax>0);
+ const off=computePayslipDraft({user:{...sales,id:'a',role:'admin',statutoryDeductions:false},month:'2026-11',salesCommission:0});
+ assert.equal(off.epfEmployee+off.socsoEmployee+off.eisEmployee+off.pcbTax,0);
+});

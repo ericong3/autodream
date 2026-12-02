@@ -64,9 +64,14 @@ try{
  await person.getByRole('button',{name:'Edit'}).click();
  await page.getByRole('heading',{name:'Jason Lim · Pay settings'}).waitFor();
  await page.getByLabel('Allowance (RM/mo)').fill('250');
+ const ded=page.getByRole('group',{name:'EPF · SOCSO · EIS · PCB'});
+ assert.equal(await ded.getByRole('button',{name:'Off'}).getAttribute('aria-pressed'),'true','salesman default is off');
+ await shot(page,'6-pc-pay-settings.png');
+ await ded.getByRole('button',{name:'On'}).click();
  await page.getByRole('button',{name:'Save'}).click();
  await page.getByRole('heading',{name:'Jason Lim · Pay settings'}).waitFor({state:'detached'});
  assert.equal(userSave(calls).at(-1).allowance,250);
+ assert.equal(userSave(calls).at(-1).statutory_deductions,true);
 
  await person.getByRole('tab',{name:'Login'}).click();
  await person.getByText('@jason',{exact:true}).waitFor();
@@ -121,6 +126,11 @@ try{
  assert.equal(await phone.page.getByRole('group',{name:'Sales'}).isVisible(),false,'list hides behind the person');
  assert.ok(await phone.page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'no sideways scroll');
  await shot(phone.page,'5-phone-pay.png');
+ await phone.page.getByRole('button',{name:'Edit'}).click();
+ await phone.page.getByRole('group',{name:'EPF · SOCSO · EIS · PCB'}).waitFor();
+ await phone.page.waitForTimeout(300);
+ await phone.page.screenshot(shots?{path:join(shots,'7-phone-pay-settings.png')}:{});
+ await phone.page.getByRole('button',{name:'Cancel'}).click();
  await phone.page.getByRole('button',{name:'Team',exact:true}).click();
  await phone.page.getByRole('group',{name:'Sales'}).waitFor();
  await phone.page.close();

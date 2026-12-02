@@ -946,6 +946,7 @@ function rowToUser(r: any): User {
     salaryIncrement: r.salary_increment ?? undefined,
     temporaryBoost: r.temporary_boost ?? undefined,
     temporaryBoostUntil: r.temporary_boost_until ?? undefined,
+    statutoryDeductions: r.statutory_deductions ?? undefined,
     employeeId: r.employee_id ?? undefined,
     department: r.department ?? undefined,
     joiningDate: r.joining_date ?? undefined,
@@ -982,6 +983,7 @@ function userToRow(u: Partial<User>) {
   if (u.salaryIncrement !== undefined) row.salary_increment = u.salaryIncrement;
   if (u.temporaryBoost !== undefined) row.temporary_boost = u.temporaryBoost;
   if (u.temporaryBoostUntil !== undefined) row.temporary_boost_until = u.temporaryBoostUntil;
+  if (u.statutoryDeductions !== undefined) row.statutory_deductions = u.statutoryDeductions;
   if (u.employeeId !== undefined) row.employee_id = u.employeeId;
   if (u.department !== undefined) row.department = u.department;
   if (u.joiningDate !== undefined) row.joining_date = u.joiningDate;
