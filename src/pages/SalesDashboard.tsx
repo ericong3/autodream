@@ -12,7 +12,7 @@ import { verifyPassword } from '../utils/password';
 import { confirmOwnSessionPassword } from '../lib/garageSession';
 import { ownPayrollProfile } from '../utils/ownPayrollProfile';
 import { campaignBonusFor } from '../utils/campaignPayroll';
-import { effectiveMonthlyBasic, basicPayLabel, getCommissionMonth, getDeliveryDate, getProrationFactor } from '../utils/generatePayments';
+import { effectiveMonthlyBasic, basicPayLabel, getCommissionMonth, getDeliveryDate, getProrationFactor, getSourcingMonth } from '../utils/generatePayments';
 import { RepairJob } from '../types';
 
 export default function SalesDashboard() {
@@ -164,10 +164,10 @@ export default function SalesDashboard() {
   const monthCommission = useMemo(() => mySoldCarsMonth.reduce((s, c) => s + calcDealCommission(c), 0), [mySoldCarsMonth, customers, repairs]);
 
   const mySourcingCars = useMemo(() =>
-    cars.filter(c => c.sourceType === 'internal' && c.sourceSalesmanId === myId && c.status !== 'coming_soon' && c.carInDate),
+    cars.filter(c => c.sourceType === 'internal' && c.sourceSalesmanId === myId && !!getSourcingMonth(c)),
     [cars, myId]
   );
-  const mySourcingCarsMonth = useMemo(() => mySourcingCars.filter(c => c.carInDate!.startsWith(monthFilter)), [mySourcingCars, monthFilter]);
+  const mySourcingCarsMonth = useMemo(() => mySourcingCars.filter(c => getSourcingMonth(c) === monthFilter), [mySourcingCars, monthFilter]);
   const totalSourcingComm = mySourcingCars.reduce((s, c) => s + (c.sourceCommission ?? 0), 0);
   const monthSourcingComm = mySourcingCarsMonth.reduce((s, c) => s + (c.sourceCommission ?? 0), 0);
 

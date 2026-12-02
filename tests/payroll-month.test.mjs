@@ -72,6 +72,34 @@ test('a car saved in a locked month is never counted again',()=>{
  assert.equal(d.commission,0);
 });
 
+test('trade-in sourcing waits for the Director to pick its month, then locks with it',()=>{
+ const trade=(id,o={})=>car(id,{status:'deal_pending',comingSoonType:'trade_in',tradeInSourceCarId:'x',sourceType:'internal',sourceSalesmanId:'sp2',sourceCommission:500,dateAdded:'2026-11-05',...o});
+ const notIn=trade('t1');                                            // never had Car In
+ const inDec=trade('t2',{status:'available',carInDate:'2026-12-02',dateAdded:'2026-11-27'});
+ const inNov=trade('t3',{status:'available',carInDate:'2026-11-21'}); // already in November
+ const later=trade('t4',{dateAdded:'2026-12-01'});                    // taken after November
+ const cars=[notIn,inDec,inNov,later];
+ const nov=draft({month:'2026-11',cars});
+ assert.deepEqual(plain(nov.tradeIns.map(t=>[t.carId,t.currentMonth??null])),[['t1',null],['t2','2026-12']]);
+ assert.equal(nov.people.find(p=>p.userId==='sp2').commission,500,'only the November Car In counts until a month is picked');
+ assert.equal(draft({month:'2026-10',cars}).tradeIns.length,0,'not offered before it was taken');
+ // Picking November counts both there; picking December keeps the Forte-like car in December.
+ const picked=[{...notIn,sourceCreditedMonth:'2026-11'},{...inDec,sourceCreditedMonth:'2026-12'},inNov,later];
+ const nov2=draft({month:'2026-11',cars:picked});
+ assert.equal(nov2.tradeIns.length,0);
+ const lines=nov2.people.find(p=>p.userId==='sp2').lines;
+ assert.deepEqual(plain(lines.map(l=>[l.carId,l.kind,!!l.counted]).sort()),[['t1','sourcing',true],['t3','sourcing',false]]);
+ const dec=draft({month:'2026-12',cars:picked}).people.find(p=>p.userId==='sp2').lines.filter(l=>l.kind==='sourcing');
+ assert.deepEqual(plain(dec.map(l=>[l.carId,!!l.kept])),[['t2',true]]);
+ // Once November is locked with it, the pick cannot change; a new pick cannot go into it.
+ const saved=lockOf('2026-11',[{userId:'sp2',lines:plain(lines)}]);
+ const lock=(before,after)=>P.payrollLockProblem({locked:[saved],carBefore:before,carAfter:after,customersBefore:[],customersAfter:[]});
+ assert.equal(lock(picked[0],{...picked[0],sourceCreditedMonth:'2026-12'}),'November 2026 payroll is locked.');
+ assert.equal(lock(picked[0],{...picked[0],sourceCreditedMonth:''}),'November 2026 payroll is locked.');
+ assert.equal(lock(later,{...later,sourceCreditedMonth:'2026-11'}),'November 2026 payroll is locked.');
+ assert.equal(lock(later,{...later,sourceCreditedMonth:'2026-12'}),null);
+});
+
 test('cars delivered in the first 7 days of next month are offered for this month',()=>{
  const cars=[car('d3'),car('d9'),car('counted',{commissionCreditedEarly:true,commissionCreditedMonth:'2026-12'})];
  const customers=[buyer('d3','2026-12-03T05:00:00Z'),buyer('d9','2026-12-09T05:00:00Z'),buyer('counted','2026-12-02T05:00:00Z')];
@@ -80,6 +108,11 @@ test('cars delivered in the first 7 days of next month are offered for this mont
  const moved=draft({month:'2026-11',cars:[car('d3',{commissionCreditedEarly:true,commissionCreditedMonth:'2026-11'})],customers:[customers[0]]});
  assert.equal(moved.people.find(p=>p.userId==='sp1').lines[0].counted,true);
  assert.equal(P.realDeliveryDate(car('d3'),customers),'2026-12-03T05:00:00Z');
+ // "Keep in Dec" saves the choice: not offered again, and paid in December as normal.
+ const kept=car('d3',{commissionCreditedEarly:false,commissionCreditedMonth:'2026-12'});
+ assert.equal(draft({month:'2026-11',cars:[kept],customers:[customers[0]]}).early.length,0);
+ const dec=draft({month:'2026-12',cars:[kept],customers:[customers[0]]}).people.find(p=>p.userId==='sp1').lines;
+ assert.equal(dec.length,1);assert.equal(dec[0].counted,false);assert.equal(dec[0].kept,true);
 });
 
 test('the lock check blocks moves and pay changes, but allows price fixes and late deliveries',()=>{
@@ -196,4 +229,17 @@ test('saved months are read by the Director and shareholders only',async()=>{
  let touched=false;const sb={from:()=>{touched=true;return {};}};
  assert.deepEqual(await privateFinanceQuery(sb,{table:'payroll_months',operation:'select',filters:[],orders:[],range:[0,10],policy:{manager:false}}),{data:[],error:null});
  assert.equal(touched,false);
+});
+
+test('a Coming Soon car sold before Car In gets that day as its Car In date',()=>{
+ const G=load('../src/utils/generatePayments.ts');
+ const soon=car('cs',{status:'coming_soon',carInDate:undefined});
+ assert.equal(G.carInDateOnLeavingComingSoon(soon,{status:'deal_pending'},'2026-12-02'),'2026-12-02');
+ assert.equal(G.carInDateOnLeavingComingSoon(soon,{status:'available'},'2026-12-02'),'2026-12-02');
+ assert.equal(G.carInDateOnLeavingComingSoon(soon,{sellingPrice:1},'2026-12-02'),undefined,'no status change');
+ assert.equal(G.carInDateOnLeavingComingSoon({...soon,carInDate:'2026-11-20'},{status:'deal_pending'},'2026-12-02'),undefined,'keeps a real Car In date');
+ assert.equal(G.carInDateOnLeavingComingSoon(car('x',{status:'available'}),{status:'deal_pending'},'2026-12-02'),undefined,'only when leaving Coming Soon');
+ // Then its sourcing counts in that month without anyone choosing.
+ const sold={...soon,status:'deal_pending',carInDate:'2026-12-02',sourceType:'internal',sourceSalesmanId:'sp2',sourceCommission:500};
+ assert.equal(G.getSourcingMonth(sold),'2026-12');
 });

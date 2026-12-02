@@ -7,7 +7,7 @@ import { useStore } from '../store';
 import Modal from '../components/Modal';
 import DeleteConfirmModal from '../components/DeleteConfirmModal';
 import { formatRM, generateId } from '../utils/format';
-import { getCommissionMonth, getDeliveryDate } from '../utils/generatePayments';
+import { getCommissionMonth, getDeliveryDate, getSourcingMonth } from '../utils/generatePayments';
 
 type EditState = { carId: string; field: 'deal' | 'intake' | 'source'; customerId?: string; value: string };
 
@@ -93,13 +93,13 @@ export default function Commission() {
   const monthIntake = filteredIntakeCars.reduce((s, c) => s + (c.intakeCommission ?? 0), 0);
 
   // Sourcing commission — cars where this salesperson is the internal source
+  // Month: the one chosen on Payroll (trade-ins), otherwise the Car In month.
   const allSourcingCars = cars.filter(c =>
-    c.sourceType === 'internal' &&
-    c.status !== 'coming_soon' && c.carInDate &&
+    c.sourceType === 'internal' && !!getSourcingMonth(c) &&
     (!salesFilter || c.sourceSalesmanId === salesFilter)
   );
   const filteredSourcingCars = allSourcingCars.filter(c =>
-    !monthFilter || c.carInDate!.startsWith(monthFilter)
+    !monthFilter || getSourcingMonth(c) === monthFilter
   );
   const totalSourcingAll = allSourcingCars.reduce((s, c) => s + (c.sourceCommission ?? 0), 0);
   const monthSourcing = filteredSourcingCars.reduce((s, c) => s + (c.sourceCommission ?? 0), 0);

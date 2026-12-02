@@ -33,14 +33,33 @@ try{
  const {page,calls}=await open(1440,1000);
  await page.getByText('November 2026',{exact:true}).waitFor();
  await page.getByText('PMA 8812 · Proton X70',{exact:true}).waitFor();
+ await page.getByText('NFA 1209 · Perodua Bezza',{exact:true}).waitFor();
+ await page.getByText('QAB 6892 · Perodua Bezza',{exact:true}).waitFor();
+ await page.getByText('QAC 9691 · Naza Forte',{exact:true}).waitFor();
  await page.getByText('No staff ID · no payslip',{exact:true}).waitFor();
  await page.getByText('BMS 7720 · Perodua Myvi',{exact:true}).waitFor();
  await shot(page,'1-pc-draft.png');
- await page.getByRole('button',{name:'Count in Nov',exact:true}).first().click();
+ // A or B: keep one early car in December, count the other in November.
+ const need=plate=>page.locator('.pr-need',{hasText:plate});
+ // The screen updates first; wait for the save to reach the (blocked) server.
+ const carCall=async n=>{for(let i=0;i<50&&calls.filter(c=>c.table==='cars').length<=n;i++)await page.waitForTimeout(100);return calls.filter(c=>c.table==='cars')[n];};
+ await need('NFA 1209').getByRole('button',{name:'Keep in Dec',exact:true}).click();
+ await page.getByText('NFA 1209 · Perodua Bezza',{exact:true}).waitFor({state:'detached'});
+ const kept=await carCall(0);
+ assert.equal(kept.data.commission_credited_month,'2026-12');assert.equal(kept.data.commission_credited_early,false);
+ await need('PMA 8812').getByRole('button',{name:'Count in Nov',exact:true}).click();
  await page.getByRole('button',{name:/Jason Lim/}).click();
  await page.getByText('Counted in Nov',{exact:true}).waitFor();
- const moved=calls.find(c=>c.table==='cars');
+ const moved=await carCall(1);
  assert.equal(moved.data.commission_credited_month,'2026-11');assert.equal(moved.data.commission_credited_early,true);
+ // Trade-in sourcing: count one in November, keep the other in its Car In month.
+ await need('QAB 6892').getByRole('button',{name:'Count in Nov',exact:true}).click();
+ await page.getByText('QAB 6892 · Perodua Bezza',{exact:true}).waitFor({state:'detached'});
+ assert.equal((await carCall(2)).data.source_credited_month,'2026-11');
+ await need('QAC 9691').getByRole('button',{name:'Keep in Dec',exact:true}).click();
+ await page.getByText('QAC 9691 · Naza Forte',{exact:true}).waitFor({state:'detached'});
+ assert.equal((await carCall(3)).data.source_credited_month,'2026-12');
+ assert.ok(calls.filter(c=>c.table==='cars').every(c=>Object.keys(c.data).length<=2),'only the chosen fields are saved');
  assert.equal(await page.getByText('PMA 8812 · Proton X70',{exact:true}).count(),0,'the suggestion is gone once counted');
  await page.getByRole('button',{name:'Confirm payroll',exact:true}).click();
  await page.getByText('Confirm November 2026 payroll?',{exact:true}).waitFor();

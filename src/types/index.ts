@@ -833,6 +833,8 @@ export interface Car {
   /** Commission for this sale was paid outside the app; never create it again. */
   commissionSettledOutside?: boolean;
   commissionCreditedMonth?: string;
+  /** Month (YYYY-MM) the Director chose for this car's sourcing commission (trade-ins). Empty clears it. */
+  sourceCreditedMonth?: string;
   sellerThumbprintSaved?: boolean;
   dealProgress?: DealProgress;
   // Portion of purchasePrice that pays off an existing loan on the car

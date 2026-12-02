@@ -472,10 +472,10 @@ export default function History() {
       const targetMonth = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}`;
       // Counts the car in that month (Delivered tab, commission and payroll)
       // and keeps the real delivery date. Moving it back to the month it was
-      // really delivered clears the choice. A locked payroll month refuses.
+      // really delivered keeps it there. A locked payroll month refuses.
       const realMonth = realDeliveryDate(car, customers).slice(0, 7);
       const patch = targetMonth === realMonth
-        ? { commissionCreditedEarly: false, commissionCreditedMonth: undefined }
+        ? { commissionCreditedEarly: false, commissionCreditedMonth: realMonth }
         : { commissionCreditedEarly: true, commissionCreditedMonth: targetMonth };
       updateCar(car.id, patch).catch((err) => toast.error(err instanceof Error ? err.message : 'Not moved. Try again.'));
       return;

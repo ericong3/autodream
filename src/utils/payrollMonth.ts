@@ -1,6 +1,6 @@
 import type { Car, Customer, JournalEntry, Payment, Payslip, User } from '../types';
 import { salesCommission } from './salesCommission';
-import { collectMonthlyPayroll, effectiveMonthlyBasic, getCommissionMonth, getProrationFactor, PAYROLL_ELIGIBLE_ROLES } from './generatePayments';
+import { collectMonthlyPayroll, effectiveMonthlyBasic, getCommissionMonth, getProrationFactor, getSourcingMonth, isTradeInCar, PAYROLL_ELIGIBLE_ROLES } from './generatePayments';
 import { campaignBonusFor } from './campaignPayroll';
 import { buildPayableRecognizedEntry, LEDGER_ACCOUNTS } from './generateJournalEntries';
 import { computePayslipDraft, findExistingPayslip, generatePayslipNo } from './payslip';
@@ -31,6 +31,7 @@ export interface PayLine {
   billId?: string;
   late?: boolean;         // belongs to an earlier, locked month
   counted?: boolean;      // the Director chose the month ("count in month")
+  kept?: boolean;         // the Director chose to keep it in its delivery month
 }
 export interface PayrollPerson {
   userId: string;
@@ -57,6 +58,10 @@ export interface PayrollMonth {
   lockedBy: string;
   lockedAt: string;
 }
+// A trade-in's sourcing commission with no month chosen yet, taken in by the
+// end of this month, and not already counted in this month or an earlier one.
+export interface TradeInChoice { carId: string; userId: string; amount: number; plate?: string; label: string; takenOn: string; carInDate?: string; currentMonth?: string }
+
 export interface PayrollDraft {
   month: string;
   people: PayrollPerson[];
@@ -64,6 +69,7 @@ export interface PayrollDraft {
   commission: number;
   noSalesperson: PayLine[];
   early: PayLine[];
+  tradeIns: TradeInChoice[];  // trade-in sourcing waiting for the Director to pick its month
 }
 
 const cents = (n: number) => Math.round(n * 100);
@@ -106,11 +112,14 @@ export function carPayLines(car: Car, customers: Customer[], payments: Payment[]
   const base = { carId: car.id, label: `${car.year ?? ''} ${car.make ?? ''} ${car.model ?? ''}`.trim(), plate: car.carPlate || undefined };
   if (car.status === 'delivered' || car.commissionCreditedEarly) {
     const bill = billFor(payments, 'salesman_commission', car.id);
+    const month = getCommissionMonth(car, customers);
     lines.push({
-      ...base, key: `deal:${car.id}`, kind: 'deal', month: getCommissionMonth(car, customers),
+      ...base, key: `deal:${car.id}`, kind: 'deal', month,
       userId: bill?.recipientId || car.assignedSalesperson || dealCustomerOf(car, customers)?.assignedSalesId || '',
       amount: bill ? bill.amount : salesCommission(car, customers), billId: bill?.id,
       counted: !!car.commissionCreditedEarly && !!car.commissionCreditedMonth,
+      // "Keep in <month>": a choice only, saved with early off, so nothing else reads it.
+      kept: !car.commissionCreditedEarly && car.commissionCreditedMonth === month,
     });
   }
   if ((car.intakeCommission ?? 0) > 0 && car.assignedSalesperson && car.status !== 'coming_soon' && car.carInDate) {
@@ -118,10 +127,14 @@ export function carPayLines(car: Car, customers: Customer[], payments: Payment[]
     lines.push({ ...base, key: `intake:${car.id}`, kind: 'intake', month: car.carInDate.slice(0, 7),
       userId: bill?.recipientId || car.assignedSalesperson, amount: bill ? bill.amount : car.intakeCommission!, billId: bill?.id });
   }
-  if (car.sourceType === 'internal' && car.sourceSalesmanId && (car.sourceCommission ?? 0) > 0 && car.status !== 'coming_soon' && car.carInDate) {
+  const sourceMonth = getSourcingMonth(car);
+  if (car.sourceType === 'internal' && car.sourceSalesmanId && (car.sourceCommission ?? 0) > 0 && sourceMonth) {
     const bill = billFor(payments, 'source_commission', car.id);
-    lines.push({ ...base, key: `sourcing:${car.id}`, kind: 'sourcing', month: car.carInDate.slice(0, 7),
-      userId: bill?.recipientId || car.sourceSalesmanId, amount: bill ? bill.amount : car.sourceCommission!, billId: bill?.id });
+    const carInMonth = car.status !== 'coming_soon' ? car.carInDate?.slice(0, 7) : undefined;
+    lines.push({ ...base, key: `sourcing:${car.id}`, kind: 'sourcing', month: sourceMonth,
+      userId: bill?.recipientId || car.sourceSalesmanId, amount: bill ? bill.amount : car.sourceCommission!, billId: bill?.id,
+      counted: !!car.sourceCreditedMonth && car.sourceCreditedMonth !== carInMonth,
+      kept: !!car.sourceCreditedMonth && car.sourceCreditedMonth === carInMonth });
   }
   return lines.filter(l => l.amount > 0);
 }
@@ -174,11 +187,20 @@ export function draftPayroll(o: {
   const people = staff.map(u => personPay(u, o.month, lines, o.payments, o.payslips));
   const next = shiftMonth(o.month, 1);
   const early = lockedMonths.has(next) ? [] : all.filter(l => {
-    if (l.kind !== 'deal' || l.counted || saved.has(l.key) || l.month !== next) return false;
+    if (l.kind !== 'deal' || l.counted || l.kept || saved.has(l.key) || l.month !== next) return false;
     const car = o.cars.find(c => c.id === l.carId);
     if (!car || car.status !== 'delivered') return false;
     const day = Number(realDeliveryDate(car, o.customers).slice(8, 10));
     return day >= 1 && day <= EARLY_DAYS;
+  });
+  const tradeIns: TradeInChoice[] = o.cars.flatMap(c => {
+    if (!isTradeInCar(c) || c.sourceType !== 'internal' || !c.sourceSalesmanId || !((c.sourceCommission ?? 0) > 0)) return [];
+    if (c.sourceCreditedMonth || saved.has(`sourcing:${c.id}`) || !c.dateAdded || c.dateAdded.slice(0, 7) > o.month) return [];
+    const current = getSourcingMonth(c);
+    if (current && current <= o.month) return [];
+    const bill = billFor(o.payments, 'source_commission', c.id);
+    return [{ carId: c.id, userId: bill?.recipientId || c.sourceSalesmanId, amount: bill ? bill.amount : c.sourceCommission!, plate: c.carPlate || undefined,
+      label: `${c.make ?? ''} ${c.model ?? ''}`.replace(/\s+/g, ' ').trim(), takenOn: c.dateAdded, carInDate: current ? c.carInDate : undefined, currentMonth: current }];
   });
   return {
     month: o.month, people,
@@ -186,6 +208,7 @@ export function draftPayroll(o: {
     commission: sum(people.map(p => p.commission)),
     noSalesperson: lines.filter(l => l.kind === 'deal' && !l.userId),
     early,
+    tradeIns,
   };
 }
 

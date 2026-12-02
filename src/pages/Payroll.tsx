@@ -1,18 +1,18 @@
 import './payroll.css';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowRightLeft, CalendarDays, Check, ChevronLeft, ChevronRight, Contact, FileText, Lock, Undo2, X } from 'lucide-react';
+import { AlertCircle, ArrowRightLeft, CalendarDays, Car as CarIcon, Check, ChevronLeft, ChevronRight, Contact, FileText, Lock, Undo2, X } from 'lucide-react';
 import { useStore } from '../store';
 import Modal from '../components/Modal';
 import PayslipPreviewOverlay from '../components/PayslipPreviewOverlay';
 import PayrollTabs from '../components/PayrollTabs';
 import { formatRM, generateId } from '../utils/format';
-import { basicPayLabel } from '../utils/generatePayments';
+import { basicPayLabel, isTradeInCar } from '../utils/generatePayments';
 import { computePayslipDraft, computeYtdForPayslip, findExistingPayslip, generatePayslipNo } from '../utils/payslip';
 import {
   FULL_CONFIRM_FROM, carPayLines, collectConfirmBills, collectConfirmPayslips, collectPayrollJournal, draftPayroll,
   paidInMonth, payrollMonthLabel, payrollSnapshot, realDeliveryDate, savedLineMonths, shiftMonth,
-  type PayLine, type PayrollPerson,
+  type PayLine, type PayrollPerson, type TradeInChoice,
 } from '../utils/payrollMonth';
 import { toast } from '../utils/toast';
 import { User, Payslip, Car, Customer } from '../types';
@@ -172,6 +172,13 @@ export default function Payroll() {
   }, [saved, cars, customers, payments, payrollMonths, month]);
   const noSalesperson = saved ? lockedNoSalesperson : draft!.noSalesperson;
   const early = draft?.early ?? [];
+  // Trade-in sourcing waiting for a month. Choice B is the month it would count
+  // in now (its Car In month), or next month when it has not come in yet.
+  type TradeInOption = TradeInChoice & { bMonth: string; bLabel: string };
+  const tradeIns: TradeInOption[] = (draft?.tradeIns ?? []).map((t) => {
+    const bMonth = t.currentMonth ?? shiftMonth(month, 1);
+    return { ...t, bMonth, bLabel: `${t.currentMonth ? 'Keep' : 'Count'} in ${shortMonth(bMonth)}` };
+  });
 
   const canConfirm = !saved && month >= FULL_CONFIRM_FROM && month < thisMonth();
   const canLockAsIs = !saved && month < FULL_CONFIRM_FROM;
@@ -181,8 +188,18 @@ export default function Payroll() {
     try { await updateCar(carId, { commissionCreditedEarly: true, commissionCreditedMonth: target }); }
     catch (err) { toast.error(err instanceof Error ? err.message : 'Not saved. Try again.'); }
   };
-  const undoCount = async (carId: string) => {
-    try { await updateCar(carId, { commissionCreditedEarly: false, commissionCreditedMonth: undefined }); }
+  // Keep (or put back) a car in the month it was really delivered. The month
+  // is saved so the car is not offered again.
+  const keepReal = async (carId: string) => {
+    const car = carById.get(carId);
+    if (!car) return;
+    try { await updateCar(carId, { commissionCreditedEarly: false, commissionCreditedMonth: realDeliveryDate(car, customers).slice(0, 7) }); }
+    catch (err) { toast.error(err instanceof Error ? err.message : 'Not saved. Try again.'); }
+  };
+  // Trade-in sourcing month, picked by the Director. Saved on the car and
+  // locked with that month's payroll. Empty clears the choice.
+  const setSourcingMonth = async (carId: string, m: string) => {
+    try { await updateCar(carId, { sourceCreditedMonth: m }); }
     catch (err) { toast.error(err instanceof Error ? err.message : 'Not saved. Try again.'); }
   };
   const openPerson = (id: string) => { setSel(id); setSheetOpen(true); };
@@ -366,12 +383,16 @@ export default function Payroll() {
   };
 
   // ── Needs a look ───────────────────────────────────────────────────
-  type Need = { key: string; tone: 'gold' | 'orange' | 'red'; icon: 'car' | 'id' | 'alert'; title: string; sub: string; btn?: string; act?: () => void };
+  type Need = { key: string; tone: 'gold' | 'orange' | 'red'; icon: 'car' | 'trade' | 'id' | 'alert'; title: string; sub: string; btn?: string; act?: () => void; btn2?: string; act2?: () => void };
   const needs: Need[] = [];
   for (const l of early) {
     const car = carById.get(l.carId);
     const who = l.userId ? userById.get(l.userId)?.name : undefined;
-    needs.push({ key: `early-${l.key}`, tone: 'gold', icon: 'car', title: carTitle(l, car), sub: `Delivered ${dayMonth(car ? realDeliveryDate(car, customers) : '')}${who ? ` by ${who}` : ''}`, btn: isDirector ? `Count in ${short}` : undefined, act: () => countIn(l.carId, month) });
+    needs.push({ key: `early-${l.key}`, tone: 'gold', icon: 'car', title: carTitle(l, car), sub: `Delivered ${dayMonth(car ? realDeliveryDate(car, customers) : '')}${who ? ` by ${who}` : ''}`, btn: isDirector ? `Count in ${short}` : undefined, act: () => countIn(l.carId, month), btn2: isDirector ? `Keep in ${shortMonth(l.month)}` : undefined, act2: () => keepReal(l.carId) });
+  }
+  for (const t of tradeIns) {
+    const who = userById.get(t.userId)?.name;
+    needs.push({ key: `trade-${t.carId}`, tone: 'gold', icon: 'trade', title: `${t.plate ? `${t.plate} · ` : ''}${t.label}`, sub: `Trade-in ${formatRM(t.amount)}${who ? ` · ${who}` : ''} · ${t.carInDate ? `Car In ${dayMonth(t.carInDate)}` : 'no Car In yet'}`, btn: isDirector ? `Count in ${short}` : undefined, act: () => setSourcingMonth(t.carId, month), btn2: isDirector ? t.bLabel : undefined, act2: () => setSourcingMonth(t.carId, t.bMonth) });
   }
   for (const p of missingIds) needs.push({ key: `id-${p.userId}`, tone: 'orange', icon: 'id', title: p.name, sub: saved ? 'No staff ID · payslip waiting' : 'No staff ID · no payslip', btn: isDirector ? 'Add ID' : undefined, act: () => openEditFor(p.userId) });
   if (saved) for (const p of slipsDue) {
@@ -470,10 +491,15 @@ export default function Payroll() {
           {needs.map((n) => (
             <div key={n.key} className="pr-need">
               <span className={`pr-tone pr-tone-${n.tone}`}>
-                {n.icon === 'car' ? <CalendarDays size={18} aria-hidden="true" /> : n.icon === 'id' ? <Contact size={18} aria-hidden="true" /> : <AlertCircle size={18} aria-hidden="true" />}
+                {n.icon === 'car' ? <CalendarDays size={18} aria-hidden="true" /> : n.icon === 'trade' ? <CarIcon size={18} aria-hidden="true" /> : n.icon === 'id' ? <Contact size={18} aria-hidden="true" /> : <AlertCircle size={18} aria-hidden="true" />}
               </span>
               <div className="pr-need-text"><span className="pr-need-title">{n.title}</span><span className="pr-need-sub">{n.sub}</span></div>
-              {n.btn && n.act ? <button type="button" className="pr-btn-line" onClick={n.act}>{n.btn}</button> : <span />}
+              {n.btn && n.act ? (
+                <div className={`pr-need-btns ${n.btn2 ? 'is-two' : ''}`}>
+                  <button type="button" className="pr-btn-line" onClick={n.act}>{n.btn}</button>
+                  {n.btn2 && n.act2 && <button type="button" className="pr-btn-line" onClick={n.act2}>{n.btn2}</button>}
+                </div>
+              ) : <span />}
             </div>
           ))}
         </section>
@@ -527,6 +553,8 @@ export default function Payroll() {
             carById={carById}
             customers={customers}
             early={early.filter((l) => l.userId === current.userId)}
+            tradeIns={tradeIns.filter((t) => t.userId === current.userId)}
+            onSourcing={setSourcingMonth}
             payslip={payslipOf(current)}
             staffId={staffIdOf(current)}
             slipDraft={current.fullTime ? slipDraftFor(current) : null}
@@ -535,7 +563,8 @@ export default function Payroll() {
             basicLabel={basicPayLabel(current.role as User['role'])}
             onCountIn={(carId) => countIn(carId, month)}
             onCountNext={(carId) => countIn(carId, shiftMonth(month, 1))}
-            onUndo={undoCount}
+            onUndo={keepReal}
+            onKeep={keepReal}
             onPayslip={() => showPreview(current)}
             onMakePayslip={() => openMakePayslip(current)}
             onSettings={() => openEditFor(current.userId)}
@@ -763,8 +792,9 @@ export default function Payroll() {
 function PersonPanel(props: {
   p: PayrollPerson; open: boolean; onClose: () => void; month: string; short: string; nextOpenShort: string; locked: boolean;
   pill: [string, string]; isDirector: boolean; carById: Map<string, Car>; customers: Customer[]; early: PayLine[];
+  tradeIns: (TradeInChoice & { bMonth: string; bLabel: string })[]; onSourcing: (carId: string, month: string) => void;
   payslip?: Payslip; staffId?: string; slipDraft: ReturnType<typeof computePayslipDraft> | null; unpaid: number; roleLabel: string; basicLabel: string;
-  onCountIn: (carId: string) => void; onCountNext: (carId: string) => void; onUndo: (carId: string) => void;
+  onCountIn: (carId: string) => void; onCountNext: (carId: string) => void; onUndo: (carId: string) => void; onKeep: (carId: string) => void;
   onPayslip: () => void; onMakePayslip: () => void; onSettings: () => void; onPay: () => void;
 }) {
   const { p, locked, isDirector, carById, customers } = props;
@@ -804,12 +834,13 @@ function PersonPanel(props: {
         <div className="pr-line"><span>Bonus</span><b>{dash(p.bonus)}</b></div>
       </div>
 
-      {(p.lines.length > 0 || props.early.length > 0) && (
+      {(p.lines.length > 0 || props.early.length > 0 || props.tradeIns.length > 0) && (
         <div className="pr-section">
           <span className="pr-section-title">Cars · {p.lines.length}</span>
           {p.lines.map((l) => {
             const car = carById.get(l.carId);
             const movable = !locked && isDirector && l.kind === 'deal' && !l.late && !!car;
+            const sourcingChosen = !locked && isDirector && l.kind === 'sourcing' && !l.late && (l.counted || l.kept);
             return (
               <div key={l.key} className="pr-car">
                 <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
@@ -817,14 +848,15 @@ function PersonPanel(props: {
                     {l.plate ?? car?.carPlate ?? carName(car)}
                     {l.late && <span className="pr-tag">Late from {shortMonth(l.month)}</span>}
                     {l.counted && !l.late && <span className="pr-tag">Counted in {shortMonth(l.month)}</span>}
-                    {l.kind === 'intake' && <span className="pr-tag is-grey">Trade-in</span>}
-                    {l.kind === 'sourcing' && <span className="pr-tag is-grey">Sourcing</span>}
+                    {l.kind === 'intake' && <span className="pr-tag is-grey">Intake</span>}
+                    {l.kind === 'sourcing' && <span className="pr-tag is-grey">{car && isTradeInCar(car) ? 'Trade-in' : 'Sourcing'}</span>}
                   </span>
                   <span className="pr-car-sub">{carName(car)}{lineDate(l) ? ` · ${lineDate(l)}` : ''}</span>
                 </div>
                 <span className="pr-num" style={{ fontSize: 14 }}>{formatRM(l.amount)}</span>
                 {locked ? <span className="pr-lock" title="Locked"><Lock size={15} aria-hidden="true" /></span>
                   : movable && l.counted ? <button type="button" className="pr-icon" aria-label={`Undo, back to its delivery month`} title="Undo" onClick={() => props.onUndo(l.carId)}><Undo2 size={16} /></button>
+                  : sourcingChosen ? <button type="button" className="pr-icon" aria-label="Undo, choose the month again" title="Undo" onClick={() => props.onSourcing(l.carId, '')}><Undo2 size={16} /></button>
                   : movable ? <button type="button" className="pr-icon" aria-label={`Count in ${shortMonth(shiftMonth(props.month, 1))}`} title={`Count in ${shortMonth(shiftMonth(props.month, 1))}`} onClick={() => props.onCountNext(l.carId)}><ArrowRightLeft size={16} /></button>
                   : <span />}
               </div>
@@ -838,10 +870,29 @@ function PersonPanel(props: {
                   <span style={{ fontSize: 14, fontWeight: 600 }}>{l.plate ?? carName(car)} · {formatRM(l.amount)}</span>
                   <span className="pr-car-sub">{carName(car)} · delivered {car ? dayMonth(realDeliveryDate(car, customers)) : ''}</span>
                 </div>
-                {isDirector && <button type="button" className="pr-btn-line" onClick={() => props.onCountIn(l.carId)}>Count in {props.short}</button>}
+                {isDirector && (
+                  <div className="pr-need-btns is-two">
+                    <button type="button" className="pr-btn-line" onClick={() => props.onCountIn(l.carId)}>Count in {props.short}</button>
+                    <button type="button" className="pr-btn-line" onClick={() => props.onKeep(l.carId)}>Keep in {shortMonth(l.month)}</button>
+                  </div>
+                )}
               </div>
             );
           })}
+          {props.tradeIns.map((t) => (
+            <div key={`trade-${t.carId}`} className="pr-suggest">
+              <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                <span style={{ fontSize: 14, fontWeight: 600 }}>{t.plate ?? t.label} · {formatRM(t.amount)}</span>
+                <span className="pr-car-sub">Trade-in · {t.label} · {t.carInDate ? `Car In ${dayMonth(t.carInDate)}` : 'no Car In yet'}</span>
+              </div>
+              {isDirector && (
+                <div className="pr-need-btns is-two">
+                  <button type="button" className="pr-btn-line" onClick={() => props.onSourcing(t.carId, props.month)}>Count in {props.short}</button>
+                  <button type="button" className="pr-btn-line" onClick={() => props.onSourcing(t.carId, t.bMonth)}>{t.bLabel}</button>
+                </div>
+              )}
+            </div>
+          ))}
           {locked && <span className="pr-muted"><Lock size={14} aria-hidden="true" />Locked. Fixes go to {props.nextOpenShort}.</span>}
         </div>
       )}

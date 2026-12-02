@@ -44,6 +44,25 @@ export function getCommissionMonth(car: Car, customers: Customer[]): string {
   return getDeliveryDate(car, customers).slice(0, 7);
 }
 
+export const isTradeInCar = (car: Car) => car.comingSoonType === 'trade_in' || !!car.tradeInSourceCarId;
+
+// A Coming Soon car can be sold before anyone presses "Car In": the salesman
+// links the deal and it goes straight to pending delivery. That day becomes its
+// Car In date, so intake and sourcing commission still count. Returns the date
+// to save, or undefined when nothing should change.
+export function carInDateOnLeavingComingSoon(prev: Car | undefined, patch: Partial<Car>, today: string): string | undefined {
+  if (!prev || prev.status !== 'coming_soon' || prev.carInDate || patch.carInDate) return undefined;
+  return patch.status && patch.status !== 'coming_soon' ? today : undefined;
+}
+
+// The month a car's sourcing commission counts in: the month the Director
+// chose (trade-ins, on Payroll), otherwise the month the car came in.
+// No month yet means it is not counted anywhere.
+export function getSourcingMonth(car: Car): string | undefined {
+  if (car.sourceCreditedMonth) return car.sourceCreditedMonth;
+  return car.status !== 'coming_soon' && car.carInDate ? car.carInDate.slice(0, 7) : undefined;
+}
+
 // What the deal actually closed at — the work order's price (net of discount)
 // when there is one, falling back to the car's list price. Shared so every
 // caller that needs "the real deal price" (commission, consignment payout)

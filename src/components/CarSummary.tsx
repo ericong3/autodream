@@ -10,7 +10,7 @@ import { moneyRequest, type MoneyEntry } from '../lib/moneyReceived';
 import { loadCarCases, todoRequest, type CarCase, type DocTodoList } from '../lib/docTodo';
 import { RecordMoney, type LoanContext } from './MoneyReceivedPanel';
 import { PANEL_TBC } from '../utils/tradeIn';
-import { getCommissionMonth } from '../utils/generatePayments';
+import { getCommissionMonth, getSourcingMonth } from '../utils/generatePayments';
 import CompanyBankPaymentDialog from './CompanyBankPaymentDialog';
 import CompanyPaymentDocuments from './CompanyPaymentDocuments';
 import { moneyCheck as buildMoneyCheck, phoneLink, type Buyer, type DealerSale, type MoneyDeal, type MoneyPiece, type RepairDetail } from '../lib/soldCarPage';
@@ -116,7 +116,8 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   // Staff commissions are paid with that month's payroll (one transfer per person), not from the car.
   const payrollMonthOf = (p: Payment): string | null => {
     if (p.type === 'salesman_commission') return getCommissionMonth(car, customers);
-    if (p.type === 'intake_bonus' || (p.type === 'source_commission' && car.sourceType === 'internal')) return car.carInDate?.slice(0, 7) ?? '';
+    if (p.type === 'intake_bonus') return car.carInDate?.slice(0, 7) ?? '';
+    if (p.type === 'source_commission' && car.sourceType === 'internal') return getSourcingMonth(car) ?? '';
     return null;
   };
   const dealers = useStore((s) => s.dealers);

@@ -9,6 +9,7 @@ import { supabase } from '../lib/supabase';
 import { financeFrom } from '../lib/privateFinance';
 import { privateFinanceCacheJson } from '../utils/privateFinanceCache';
 import { payrollLockProblem, type PayrollMonth } from '../utils/payrollMonth';
+import { carInDateOnLeavingComingSoon } from '../utils/generatePayments';
 import { User, Car, RepairJob, Quotation, Instruction, Customer, TestDrive, PersonalReminder, Dealer, Workshop, Supplier, Merchant, ClaimCategory, LedgerAccount, JournalEntry, JournalLine, MiscCost, ExternalSalesman, Banker, LoanCase, LoanCaseDocument, LoanCaseActivity, Payment, AppNotification, InvestorTransaction, Shipment, CarMovement, KanbanColumn, Payslip, BankStatementUpload, BankTransaction } from '../types';
 import { sendPush } from '../utils/sendPush';
 import { bankHasBankerPortal } from '../lib/loanBankNotifications';
@@ -378,6 +379,7 @@ function rowToCar(r: any): Car {
     waiveCommission: r.waive_commission ?? false,
     commissionCreditedEarly: r.commission_credited_early ?? false,
     commissionCreditedMonth: r.commission_credited_month ?? undefined,
+    sourceCreditedMonth: r.source_credited_month ?? undefined,
     commissionSettledOutside: r.commission_settled_outside === true,
     miscCosts: parseJsonField<any[]>(r.misc_costs) ?? [],
     investorId: r.investor_id ?? undefined,
@@ -665,6 +667,8 @@ export function carToRow(c: Partial<Car>) {
   if ('waiveCommission' in c) row.waive_commission = c.waiveCommission ?? false;
   if ('commissionCreditedEarly' in c) row.commission_credited_early = c.commissionCreditedEarly ?? false;
   if ('commissionCreditedMonth' in c) row.commission_credited_month = c.commissionCreditedMonth ?? null;
+  // Sent only when set (empty string clears), so other car saves never need the column.
+  if (c.sourceCreditedMonth !== undefined) row.source_credited_month = c.sourceCreditedMonth || null;
   if (c.miscCosts !== undefined) row.misc_costs = c.miscCosts;
   if (c.investorId !== undefined) row.investor_id = c.investorId;
   if (c.investorSplit !== undefined) row.investor_split = c.investorSplit;
@@ -2084,6 +2088,9 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     if (prev?.status === 'delivered' && car.status) {
       delete (car as any).status;
     }
+    // Sold straight from Coming Soon: record that day as the Car In date.
+    const autoCarIn = carInDateOnLeavingComingSoon(prev, car, new Date().toISOString().slice(0, 10));
+    if (autoCarIn) car.carInDate = autoCarIn;
     // Pay saved in a locked payroll month never moves or changes.
     const lockProblem = prev && payrollLockProblem({ locked: get().payrollMonths ?? [], carBefore: prev, carAfter: { ...prev, ...car }, customersBefore: get().customers, customersAfter: get().customers });
     if (lockProblem) throw new Error(lockProblem);
