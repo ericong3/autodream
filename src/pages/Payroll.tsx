@@ -6,6 +6,8 @@ import { useStore } from '../store';
 import Modal from '../components/Modal';
 import PayslipPreviewOverlay from '../components/PayslipPreviewOverlay';
 import PayrollTabs from '../components/PayrollTabs';
+import CompanyBankPaymentDialog from '../components/CompanyBankPaymentDialog';
+import { companyBankPaymentsEnabled } from '../lib/companyBankPayments';
 import { formatRM, generateId } from '../utils/format';
 import { basicPayLabel, isTradeInCar } from '../utils/generatePayments';
 import { computePayslipDraft, computeYtdForPayslip, findExistingPayslip, generatePayslipNo } from '../utils/payslip';
@@ -15,7 +17,7 @@ import {
   type PayLine, type PayrollPerson, type TradeInChoice,
 } from '../utils/payrollMonth';
 import { toast } from '../utils/toast';
-import { User, Payslip, Car, Customer } from '../types';
+import { User, Payslip, Car, Customer, Payment } from '../types';
 
 function inputCls(error?: string) {
   return `w-full bg-obsidian-700/60 border ${error ? 'border-red-500/50' : 'border-obsidian-400/60'} text-white placeholder-gray-600 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-gold-500 transition-colors`;
@@ -207,7 +209,16 @@ export default function Payroll() {
     const car = carById.get(carId);
     navigate(car?.status === 'delivered' ? `/history/${carId}` : `/inventory/${carId}`);
   };
-  const goPay = () => navigate('/payments?kind=staff_pay');
+  // One payment, one slip: a person's whole month (salary, commission,
+  // sourcing), or everyone's at once for a bank bulk payment.
+  const [payBills, setPayBills] = useState<{ bills: Payment[]; title: string } | null>(null);
+  const unpaidBillsOf = (p: PayrollPerson) => p.paymentIds.map((id) => paymentById.get(id)).filter((b): b is Payment => !!b && b.status !== 'transferred');
+  const openPay = (list: PayrollPerson[], title: string) => {
+    const bills = list.flatMap(unpaidBillsOf);
+    if (!bills.length) return;
+    if (!companyBankPaymentsEnabled || !currentUser || bills.length > 50) { navigate('/payments?kind=staff_pay'); return; }
+    setPayBills({ bills, title });
+  };
 
   const confirmPreview = useMemo(() => {
     if (!draft || dialog !== 'confirm' || !currentUser) return null;
@@ -432,7 +443,9 @@ export default function Payroll() {
             <button type="button" className="pr-btn-glass" onClick={() => setDialog('unlock')} disabled={paidBills.length > 0} title={paidBills.length ? 'Someone is paid, so it stays locked.' : undefined}>Unlock</button>
           )}
           {saved && (toPay.length > 0
-            ? <button type="button" className="pr-btn-gold" onClick={goPay}>Pay {toPay.length} {toPay.length === 1 ? 'person' : 'people'} · {formatRM(toPayTotal)}</button>
+            ? (isDirector
+              ? <button type="button" className="pr-btn-gold" onClick={() => openPay(toPay, `Pay ${label}`)}>Pay {toPay.length} {toPay.length === 1 ? 'person' : 'people'} · {formatRM(toPayTotal)}</button>
+              : <span className="pr-chip pr-chip-grey">{formatRM(toPayTotal)} to pay</span>)
             : people.length > 0 && <span className="pr-btn-green"><Check size={16} />All paid</span>)}
         </div>
       </div>
@@ -568,7 +581,7 @@ export default function Payroll() {
             onPayslip={() => showPreview(current)}
             onMakePayslip={() => openMakePayslip(current)}
             onSettings={() => openEditFor(current.userId)}
-            onPay={goPay}
+            onPay={() => openPay([current], `${current.name} · ${short} pay`)}
           />
         )}
       </div>
@@ -777,6 +790,10 @@ export default function Payroll() {
         )}
       </Modal>
 
+      {payBills && currentUser && (
+        <CompanyBankPaymentDialog key={currentUser.id + ':' + payBills.bills.map((b) => b.id).sort().join(',')} payments={payBills.bills} actorId={currentUser.id} title={payBills.title} onClose={() => setPayBills(null)} />
+      )}
+
       {previewPayslip && (() => {
         const employee = userById.get(previewPayslip.slip.userId);
         if (!employee) return null;
@@ -921,7 +938,7 @@ function PersonPanel(props: {
             : <button type="button" className="pr-btn-glass" onClick={props.onPayslip}><FileText size={16} />{props.payslip ? 'Payslip' : 'Preview'}</button>
         )}
         <button type="button" className="pr-btn-glass" onClick={props.onSettings}>Pay settings</button>
-        {locked && props.unpaid > 0 && <button type="button" className="pr-btn-gold pr-wide" onClick={props.onPay}>Pay {formatRM(props.unpaid)}</button>}
+        {locked && isDirector && props.unpaid > 0 && <button type="button" className="pr-btn-gold pr-wide" onClick={props.onPay}>Pay {formatRM(props.unpaid)}</button>}
       </div>
     </aside>
   );

@@ -9,7 +9,15 @@ import Modal from './Modal';
 import CompanyPanelApproval from './CompanyPanelApproval';
 
 type Intent = { requestId: string; bankAccountId: string; bankReference: string; paidOn: string; notes: string; allocations: { paymentId: string; amountCents: number; documentId: string }[]; beforeOpening?: boolean };
-export default function CompanyBankPaymentDialog({ payments, actorId, onClose }: { payments: Payment[]; actorId: string; onClose: () => void }) {
+// Salary can share one bank payment with staff members' own car pay
+// (commission, intake bonus, sourcing), so a whole month is paid on one slip.
+const SALARY_TYPES = ['salary', 'allowance', 'campaign_bonus'];
+const STAFF_PAY_TYPES = ['salesman_commission', 'intake_bonus', 'source_commission'];
+export const mixesSalaryWithOtherBills = (payments: Payment[]) =>
+  payments.some((p) => SALARY_TYPES.includes(p.type))
+  && payments.some((p) => !SALARY_TYPES.includes(p.type) && !(STAFF_PAY_TYPES.includes(p.type) && p.recipientType === 'user'));
+
+export default function CompanyBankPaymentDialog({ payments, actorId, onClose, title = 'Record bank payment' }: { payments: Payment[]; actorId: string; onClose: () => void; title?: string }) {
   const key = `autodream-company-bank-payment:${actorId}`;
   const read = (): Intent | null => { try { const v = JSON.parse(sessionStorage.getItem(key) || 'null'); return v?.requestId && Array.isArray(v.allocations) ? v : null; } catch { return null; } };
   const [pending, setPending] = useState<Intent | null>(read), [payment, setPayment] = useState(emptyBankPayment), [notes, setNotes] = useState('');
@@ -19,7 +27,7 @@ export default function CompanyBankPaymentDialog({ payments, actorId, onClose }:
   const panelReady=payments.filter(p=>p.type==='panel_charge').every(p=>approvedPanels[p.id]);
   const total = payments.reduce((sum, p) => sum + paymentBalanceCents(p), 0);
   const cents = amount ? parseRinggit(amount) : total;
-  const mixedPayroll = payments.some((p) => ['salary', 'allowance', 'campaign_bonus'].includes(p.type)) && payments.some((p) => !['salary', 'allowance', 'campaign_bonus'].includes(p.type));
+  const mixedPayroll = mixesSalaryWithOtherBills(payments);
   const bank = banks.data?.banks.find((b) => b.id === payment.bankAccountId);
   const beforeOpening = !!bank && /^\d{4}-\d{2}-\d{2}$/.test(payment.paidOn) && payment.paidOn < bank.openingDate;
   const openingLabel = bank ? new Date(bank.openingDate + 'T00:00:00').toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -52,13 +60,13 @@ export default function CompanyBankPaymentDialog({ payments, actorId, onClose }:
       setError(e instanceof Error ? e.message : 'Could not record payment.');
     } finally { setBusy(false); }
   };
-  return <Modal isOpen title="Record bank payment" onClose={onClose}>
+  return <Modal isOpen title={title} onClose={onClose}>
     <div className="space-y-4">
       <p className="text-sm text-white">{formatCents(total)} unpaid · {payments.length} {payments.length === 1 ? 'bill' : 'bills'}</p>
       {payments.length > 1 && <ul aria-label="Bills in this payment" className="max-h-36 overflow-y-auto rounded-lg border border-white/[0.06] divide-y divide-white/[0.04] text-xs">{payments.map((p) => <li key={p.id} className="flex justify-between gap-3 px-3 py-1.5"><span className="truncate text-gray-300">{p.recipientName}{p.description ? ` · ${p.description}` : ''}</span><span className="shrink-0 text-gray-400 tabular-nums">{formatCents(paymentBalanceCents(p))}</span></li>)}</ul>}
       {payments.filter(p=>p.type==='panel_charge').map(p=><CompanyPanelApproval key={actorId+':'+p.id} paymentId={p.id} actorId={actorId} onApproved={()=>setApprovedPanels(old=>old[p.id]?old:{...old,[p.id]:true})}/>)}
       {(error || banks.error) && <p role="alert" className="text-xs text-red-400">{error || banks.error?.message}</p>}
-      {mixedPayroll && <p role="alert" className="text-xs text-amber-300">Record salary and bonuses separately from ordinary bills to keep payroll private.</p>}
+      {mixedPayroll && <p role="alert" className="text-xs text-amber-300">Salary can share a payment with staff commission only. Pay other bills separately.</p>}
       {pending ? <div className="space-y-3"><p className="text-xs text-amber-300">An earlier payment save is waiting. Retry it before recording another payment.</p><p className="text-xs text-gray-400">{formatCents(pending.allocations.reduce((s, a) => s + a.amountCents, 0))} · {pending.paidOn} · {pending.bankReference}</p><button type="button" className="btn-gold px-4 py-2 rounded-lg text-xs" disabled={busy} onClick={() => void save()}>{busy ? 'Checking…' : 'Retry original payment'}</button></div> : <>
         <BankPaymentFields banks={banks.data?.banks ?? []} value={payment} onChange={setPayment} />
         {bank && /^\d{4}-\d{2}-\d{2}$/.test(payment.paidOn) && !beforeOpening && <p className="text-xs text-emerald-300">On your {bank.name} statement · paid out of {bank.name} on {new Date(payment.paidOn + 'T00:00:00').toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' })}</p>}

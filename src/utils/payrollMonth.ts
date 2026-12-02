@@ -221,8 +221,14 @@ export function payrollSnapshot(draft: PayrollDraft, mode: PayrollMonth['mode'],
   };
 }
 
-// Bills Confirm makes: salary and allowance for full-time staff, plus
-// commission for each car in this month's pay that has no bill yet.
+// Bills Confirm makes: salary and allowance for full-time staff, plus a bill
+// for each car line in this month's pay that has none yet (commission, intake
+// bonus, sourcing), so a person's whole month can be paid at once.
+const LINE_BILL: Record<PayLine['kind'], { type: Payment['type']; word: string }> = {
+  deal: { type: 'salesman_commission', word: 'Commission' },
+  intake: { type: 'intake_bonus', word: 'Intake bonus' },
+  sourcing: { type: 'source_commission', word: 'Source comm.' },
+};
 export function collectConfirmBills(o: { month: string; draft: PayrollDraft; users: User[]; cars: Car[]; customers: Customer[]; payments: Payment[] }): Payment[] {
   const users = new Map(o.users.map(u => [u.id, u]));
   const out = collectMonthlyPayroll({ month: o.month, users: o.users, payments: o.payments, cars: o.cars, customers: o.customers })
@@ -235,18 +241,20 @@ export function collectConfirmBills(o: { month: string; draft: PayrollDraft; use
     .filter(p => p.amount > 0);
   const now = new Date().toISOString();
   for (const person of o.draft.people) for (const l of person.lines) {
-    if (l.kind !== 'deal' || l.billId) continue;
+    if (l.billId) continue;
+    const { type, word } = LINE_BILL[l.kind];
     const car = o.cars.find(c => c.id === l.carId);
     const sp = users.get(person.userId);
     if (!car || !sp) continue;
-    // Investor and consignment cars get their commission bill through their own approval.
-    if (car.investorFunded || car.consignmentFinanceOpen || car.outgoingConsignment || car.isStaffSale || car.waiveCommission || car.commissionSettledOutside) continue;
-    if ([...o.payments, ...out].some(p => p.type === 'salesman_commission' && p.carId === car.id)) continue;
+    // Investor and consignment cars get their bills through their own approval.
+    if (car.investorFunded || car.investorId || car.consignmentFinanceOpen || car.outgoingConsignment || car.commissionSettledOutside) continue;
+    if (l.kind === 'deal' && (car.isStaffSale || car.waiveCommission)) continue;
+    if ([...o.payments, ...out].some(p => p.type === type && p.carId === car.id)) continue;
     out.push({
-      id: generateId(), type: 'salesman_commission', carId: car.id,
+      id: generateId(), type, carId: car.id,
       recipientType: 'user', recipientId: sp.id, recipientName: sp.name,
       bankName: sp.bankName, accountNumber: sp.bankAccountNumber, accountHolder: sp.bankAccountHolder,
-      amount: l.amount, description: `Commission — ${car.year} ${car.make} ${car.model}${car.carPlate ? ` (${car.carPlate})` : ''}`,
+      amount: l.amount, description: `${word} — ${car.year} ${car.make} ${car.model}${car.carPlate ? ` (${car.carPlate})` : ''}`,
       status: 'pending', createdAt: now,
     });
   }
@@ -278,7 +286,7 @@ export function collectPayrollJournal(o: { month: string; bills: Payment[]; user
     }
     const kind = carKinds[p.type];
     const car = p.carId ? o.cars.find(c => c.id === p.carId) : undefined;
-    if (!kind || !car || car.investorFunded || car.consignmentFinanceOpen) continue;
+    if (!kind || !car || car.investorFunded || car.investorId || car.consignmentFinanceOpen) continue;
     if (!has(p.type, car.id)) out.push(buildPayableRecognizedEntry({ expenseAccountId: kind[0], amount: p.amount, description: `${kind[1]} recognized — ${p.recipientName}`, car, sourceType: p.type, sourceId: car.id, createdBy: o.createdBy, date }));
   }
   return out;

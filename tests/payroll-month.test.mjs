@@ -243,3 +243,38 @@ test('a Coming Soon car sold before Car In gets that day as its Car In date',()=
  const sold={...soon,status:'deal_pending',carInDate:'2026-12-02',sourceType:'internal',sourceSalesmanId:'sp2',sourceCommission:500};
  assert.equal(G.getSourcingMonth(sold),'2026-12');
 });
+
+test('Confirm bills every car line once, including intake and trade-in sourcing',()=>{
+ const cars=[car('a'),car('t',{status:'deal_pending',comingSoonType:'trade_in',sourceType:'internal',sourceSalesmanId:'sp2',sourceCommission:500,sourceCreditedMonth:'2026-11'}),
+  car('i',{status:'available',assignedSalesperson:'sp1',intakeCommission:300,carInDate:'2026-11-10',dateAdded:'2026-11-10'}),
+  car('v',{status:'available',investorId:'inv',sourceType:'internal',sourceSalesmanId:'sp2',sourceCommission:500,carInDate:'2026-11-12'})];
+ const customers=[buyer('a','2026-11-04T02:00:00Z')];
+ const d=draft({month:'2026-11',cars,customers});
+ const bills=P.collectConfirmBills({month:'2026-11',draft:d,users,cars,customers,payments:[]});
+ const car_=bills.filter(b=>b.carId).map(b=>[b.type,b.carId,b.recipientId,b.amount]).sort();
+ assert.deepEqual(plain(car_),[['intake_bonus','i','sp1',300],['salesman_commission','a','sp1',1500],['source_commission','t','sp2',500]],'investor cars get their bills through their own approval');
+ // Pressing Confirm again makes nothing new.
+ const again=P.collectConfirmBills({month:'2026-11',draft:P.draftPayroll({users,cars,customers,payments:bills,payslips:[],locked:[],month:'2026-11'}),users,cars,customers,payments:bills});
+ assert.equal(again.length,0);
+});
+
+test('the one-payment setup SQL only adds a condition where the salary rule stops a payment',()=>{
+ const sql=readFileSync(new URL('../supabase/migrations/20261202020000_payroll_one_payment.sql',import.meta.url),'utf8');
+ const q=name=>{const head=name+' constant text := $q$';const at=sql.indexOf(head);assert.ok(at>=0,name);const from=at+head.length;return sql.slice(from,sql.indexOf('$q$',from));};
+ const bank=readFileSync(new URL('../supabase/migrations/20261105030000_company_bank_payments.sql',import.meta.url),'utf8');
+ // Same pattern the script uses (Postgres and JS read it the same way here).
+ const pattern=String.raw`raise\s+exception\s+'SEPARATE_SALARY_PAYMENTS'\s*;`;
+ assert.ok(sql.includes(pattern),'script uses this pattern');
+ const stop=new RegExp(pattern,'i');
+ assert.equal(bank.match(new RegExp(pattern,'gi')).length,1);
+ assert.match(bank,/\bids\s+text\[\]/);
+ const line=bank.split(/\r?\n/).find(l=>stop.test(l));
+ const patched=line.replace(stop,q('only_others'));
+ assert.ok(patched.startsWith(line.slice(0,line.search(/raise\s+exception/))),'the old check stays as it was');
+ assert.ok(patched.includes(q('done_mark')),'a second run sees it is done');
+ const ends=(patched.match(/end if/g)||[]).length;
+ assert.equal((patched.match(/\bif\b/g)||[]).length-ends,ends,'every if has its end if');
+ assert.match(q('only_others'),/recipient_type='user'/);
+ assert.match(sql,/uc_company_evidence_allows_before_one_payment\(p_tier,p_actor,p_type,p_recipient,p_kind\)\s+and not \(p_tier='admin'/,'admin only loses access, nobody gains');
+ assert.match(sql,/acct-exp-source-comm/);
+});

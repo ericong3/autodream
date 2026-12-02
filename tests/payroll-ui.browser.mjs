@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 const shots=process.env.PAYROLL_SHOTS;
 const shot=(page,name)=>shots?page.screenshot({path:join(shots,name),fullPage:true}):null;
-const server=await createServer({root:fileURLToPath(new URL('../',import.meta.url)),server:{host:'127.0.0.1',port:0},define:{'import.meta.env.VITE_USED_CAR_PRIVATE_FINANCE':JSON.stringify('1')},logLevel:'error'});
+const server=await createServer({root:fileURLToPath(new URL('../',import.meta.url)),server:{host:'127.0.0.1',port:0},define:{'import.meta.env.VITE_USED_CAR_PRIVATE_FINANCE':JSON.stringify('1'),'import.meta.env.VITE_USED_CAR_BANK_PAYMENTS':JSON.stringify('1')},logLevel:'error'});
 let browser;
 async function open(width,height,role='director'){
  const page=await browser.newPage({viewport:{width,height}});
@@ -18,6 +18,7 @@ async function open(width,height,role='director'){
  await page.route('**/rest/v1/cars**',route=>{calls.push({table:'cars',method:route.request().method(),data:route.request().postDataJSON()});return route.fulfill({status:204,body:''});});
  await page.route('**/api/garage/sales',route=>{
   const b=route.request().postDataJSON();calls.push(b);
+  if(b.scope==='company_bank_payments'&&b.action==='banks')return route.fulfill({json:{banks:[{id:'bank-1',name:'Sample Bank',openingDate:'2026-11-01',openingCents:0,balanceCents:0}],company:{}}});
   const rows=b.operation==='delete'?[{id:b.filters[0].value}]:Array.isArray(b.data)?b.data:b.data?[b.data]:[];
   return route.fulfill({json:{data:rows}});
  });
@@ -70,13 +71,26 @@ try{
  const bills=saves.find(c=>c.table==='payments'&&c.operation==='insert').data;
  assert.equal(bills.filter(b=>b.type==='salary').length,4,'four full-time staff');
  assert.equal(bills.filter(b=>b.type==='salesman_commission').length,7,'every car with a salesperson, including the counted one');
- assert.ok(saves.find(c=>c.table==='journal_entries'&&c.operation==='insert').data.every(j=>['salary','allowance','salesman_commission'].includes(j.source_type)),'pay entries only');
+ assert.deepEqual(bills.filter(b=>b.type==='source_commission').map(b=>[b.car_id,b.recipient_id]),[['c10','aiman']],'the trade-in counted in Nov gets its bill; the one kept in Dec does not');
+ assert.ok(saves.find(c=>c.table==='journal_entries'&&c.operation==='insert').data.every(j=>['salary','allowance','salesman_commission','source_commission'].includes(j.source_type)),'pay entries only');
  assert.equal(saves.filter(c=>c.table==='payslips').length,3,'Mei has no staff ID yet');
  const month=saves.find(c=>c.table==='payroll_months').data;
  assert.equal(month.id,'2026-11');assert.equal(month.mode,'confirmed');
  assert.ok(month.people.find(p=>p.userId==='jason').lines.some(l=>l.carId==='c7'));
  assert.ok(saves.findIndex(c=>c.table==='payroll_months')>saves.findIndex(c=>c.table==='payslips'),'the month locks last');
- await page.getByRole('button',{name:/^Pay 5 people · RM/}).waitFor();
+ // Everything in the month is billed, so Pay covers the whole total.
+ const totalPay=(await page.locator('.pr-stat').first().locator('.pr-stat-value').innerText()).trim();
+ await page.getByRole('button',{name:`Pay 5 people · ${totalPay}`,exact:true}).waitFor();
+ // One person's whole month on one slip: salary, allowance and car commission together.
+ await page.getByRole('button',{name:/Jason Lim/}).click();
+ await page.locator('.pr-detail').getByRole('button',{name:/^Pay RM/}).click();
+ const head=page.getByRole('heading',{name:'Jason Lim · Nov pay',exact:true});
+ await head.waitFor();
+ await page.getByText(/RM 6,200.00 unpaid · 5 bills/).waitFor();
+ assert.equal(await page.getByText(/Pay other bills separately/).count(),0,'salary and commission may share one slip');
+ await shot(page,'6-pc-pay-person.png');
+ await head.locator('xpath=following-sibling::button').click();
+ await head.waitFor({state:'detached'});
  await page.getByText('No salesperson · goes to Dec when set',{exact:true}).waitFor();
  await shot(page,'3-pc-locked.png');
  await page.getByRole('button',{name:'Unlock',exact:true}).first().click();
