@@ -1,6 +1,6 @@
 import './payroll.css';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowRightLeft, CalendarDays, Car as CarIcon, Check, ChevronLeft, ChevronRight, Contact, FileText, Lock, Undo2, X } from 'lucide-react';
 import { useStore } from '../store';
 import Modal from '../components/Modal';
@@ -12,7 +12,7 @@ import { formatRM, generateId } from '../utils/format';
 import { basicPayLabel, isTradeInCar } from '../utils/generatePayments';
 import { computePayslipDraft, computeYtdForPayslip, findExistingPayslip, generatePayslipNo } from '../utils/payslip';
 import {
-  FULL_CONFIRM_FROM, carPayLines, collectConfirmBills, collectConfirmPayslips, collectPayrollJournal, draftPayroll,
+  FULL_CONFIRM_FROM, carPayLines, defaultPayrollMonth, collectConfirmBills, collectConfirmPayslips, collectPayrollJournal, draftPayroll,
   paidInMonth, payrollMonthLabel, payrollSnapshot, realDeliveryDate, savedLineMonths, shiftMonth,
   type PayLine, type PayrollPerson, type TradeInChoice,
 } from '../utils/payrollMonth';
@@ -35,19 +35,6 @@ function FormField({ label, children, error, className }: { label: string; child
 
 const ROLE_LABEL: Record<string, string> = { director: 'Director', salesperson: 'Salesperson', mechanic: 'Mechanic', admin: 'Admin' };
 
-const emptyRateForm = {
-  employeeId: '',
-  position: '',
-  department: '',
-  joiningDate: '',
-  employmentType: 'commission_only' as NonNullable<User['employmentType']>,
-  basicSalary: 0,
-  allowance: 0,
-  salaryIncrement: 0,
-  temporaryBoost: 0,
-  temporaryBoostUntil: '',
-};
-
 const emptyPayslipForm = {
   payDate: new Date().toISOString().slice(0, 10),
   paymentMethod: 'Bank Transfer',
@@ -67,8 +54,6 @@ const emptyPayslipForm = {
 };
 
 const thisMonth = () => new Date().toISOString().slice(0, 7);
-// Early in a month, last month's payroll is the one to do.
-const startMonth = () => (new Date().getDate() <= 15 ? shiftMonth(thisMonth(), -1) : thisMonth());
 const shortMonth = (m: string) => new Date(`${m}-01T00:00:00`).toLocaleDateString('en-MY', { month: 'short' });
 const dayMonth = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-MY', { day: 'numeric', month: 'short' }) : '');
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
@@ -87,7 +72,6 @@ export default function Payroll() {
   const navigate = useNavigate();
   const currentUser = useStore((s) => s.currentUser);
   const users = useStore((s) => s.users);
-  const updateUser = useStore((s) => s.updateUser);
   const updateCar = useStore((s) => s.updateCar);
   const cars = useStore((s) => s.cars);
   const customers = useStore((s) => s.customers);
@@ -103,15 +87,14 @@ export default function Payroll() {
   const phase2Loaded = useStore((s) => s.phase2Loaded);
 
   const isDirector = currentUser?.role === 'director';
-  const [month, setMonth] = useState(startMonth);
-  const [sel, setSel] = useState<string | null>(null);
+  const [params] = useSearchParams();
+  // Team's "Open in Payroll" sends the month and the person.
+  const [month, setMonth] = useState(() => (/^20d{2}-(0[1-9]|1[0-2])$/.test(params.get('month') ?? '') ? params.get('month')! : defaultPayrollMonth()));
+  const [sel, setSel] = useState<string | null>(() => params.get('person'));
   const [sheetOpen, setSheetOpen] = useState(false);
   const [dialog, setDialog] = useState<'confirm' | 'as_is' | 'unlock' | null>(null);
   const [busy, setBusy] = useState(false);
   const [dialogError, setDialogError] = useState('');
-  const [editTarget, setEditTarget] = useState<User | null>(null);
-  const [form, setForm] = useState(emptyRateForm);
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const [payslipTarget, setPayslipTarget] = useState<User | null>(null);
   const [payslipForm, setPayslipForm] = useState(emptyPayslipForm);
   const [payslipError, setPayslipError] = useState('');
@@ -279,45 +262,6 @@ export default function Payroll() {
     }
   };
 
-  // ── Pay settings (rate) ────────────────────────────────────────────
-  const openEdit = (u: User) => {
-    setEditTarget(u);
-    setForm({
-      employeeId: u.employeeId ?? '',
-      position: u.position ?? '',
-      department: u.department ?? '',
-      joiningDate: u.joiningDate ?? '',
-      employmentType: u.employmentType ?? 'commission_only',
-      basicSalary: u.basicSalary ?? 0,
-      allowance: u.allowance ?? 0,
-      salaryIncrement: u.salaryIncrement ?? 0,
-      temporaryBoost: u.temporaryBoost ?? 0,
-      temporaryBoostUntil: u.temporaryBoostUntil ?? '',
-    });
-    setErrors({});
-  };
-  const saveRates = () => {
-    if (!editTarget) return;
-    const e: Record<string, string> = {};
-    if (form.temporaryBoost > 0 && !form.temporaryBoostUntil) e.temporaryBoostUntil = 'Set an end month or the boost won\'t apply';
-    setErrors(e);
-    if (Object.keys(e).length) return;
-    updateUser(editTarget.id, {
-      employeeId: form.employeeId || undefined,
-      position: form.position || undefined,
-      department: form.department || undefined,
-      joiningDate: form.joiningDate || undefined,
-      employmentType: form.employmentType,
-      basicSalary: form.employmentType === 'full_time' ? form.basicSalary : 0,
-      allowance: form.employmentType === 'full_time' ? form.allowance : 0,
-      salaryIncrement: form.employmentType === 'full_time' ? form.salaryIncrement : 0,
-      temporaryBoost: form.employmentType === 'full_time' ? form.temporaryBoost : 0,
-      temporaryBoostUntil: form.employmentType === 'full_time' ? (form.temporaryBoostUntil || undefined) : undefined,
-    });
-    setEditTarget(null);
-  };
-  const openEditFor = (userId: string) => { const u = userById.get(userId); if (u) openEdit(u); };
-
   // ── Payslips ───────────────────────────────────────────────────────
   const slipDraftFor = (p: PayrollPerson) => {
     const u = userById.get(p.userId);
@@ -356,7 +300,7 @@ export default function Payroll() {
   };
   const handleGeneratePayslip = async () => {
     if (!payslipTarget || !currentUser) return;
-    if (!payslipTarget.employeeId) { setPayslipError('Add a staff ID first (Pay settings).'); return; }
+    if (!payslipTarget.employeeId) { setPayslipError('Add a staff ID first (Team page).'); return; }
     const existing = findExistingPayslip(payslips, payslipTarget.id, month);
     if (existing) { setPayslipTarget(null); setPreviewPayslip({ slip: existing, draft: false }); return; }
     const [year, mm] = month.split('-');
@@ -405,7 +349,7 @@ export default function Payroll() {
     const who = userById.get(t.userId)?.name;
     needs.push({ key: `trade-${t.carId}`, tone: 'gold', icon: 'trade', title: `${t.plate ? `${t.plate} · ` : ''}${t.label}`, sub: `Trade-in ${formatRM(t.amount)}${who ? ` · ${who}` : ''} · ${t.carInDate ? `Car In ${dayMonth(t.carInDate)}` : 'no Car In yet'}`, btn: isDirector ? `Count in ${short}` : undefined, act: () => setSourcingMonth(t.carId, month), btn2: isDirector ? t.bLabel : undefined, act2: () => setSourcingMonth(t.carId, t.bMonth) });
   }
-  for (const p of missingIds) needs.push({ key: `id-${p.userId}`, tone: 'orange', icon: 'id', title: p.name, sub: saved ? 'No staff ID · payslip waiting' : 'No staff ID · no payslip', btn: isDirector ? 'Add ID' : undefined, act: () => openEditFor(p.userId) });
+  for (const p of missingIds) needs.push({ key: `id-${p.userId}`, tone: 'orange', icon: 'id', title: p.name, sub: saved ? 'No staff ID · payslip waiting' : 'No staff ID · no payslip', btn: isDirector ? 'Add ID' : undefined, act: () => navigate(`/team?person=${p.userId}&tab=profile&edit=work`) });
   if (saved) for (const p of slipsDue) {
     if (!payslipOf(p) && staffIdOf(p)) needs.push({ key: `slip-${p.userId}`, tone: 'orange', icon: 'id', title: p.name, sub: 'Payslip not made', btn: isDirector ? 'Make' : undefined, act: () => openMakePayslip(p) });
   }
@@ -580,7 +524,7 @@ export default function Payroll() {
             onKeep={keepReal}
             onPayslip={() => showPreview(current)}
             onMakePayslip={() => openMakePayslip(current)}
-            onSettings={() => openEditFor(current.userId)}
+            onSettings={() => navigate(`/team?person=${current.userId}&tab=pay&edit=pay`)}
             onPay={() => openPay([current], `${current.name} · ${short} pay`)}
           />
         )}
@@ -633,86 +577,6 @@ export default function Payroll() {
         </div>
       </Modal>
 
-      {/* Pay settings */}
-      <Modal
-        isOpen={!!editTarget}
-        onClose={() => setEditTarget(null)}
-        title={editTarget ? `${editTarget.name} — Pay settings` : ''}
-        footer={
-          <div className="flex gap-3">
-            <button onClick={() => setEditTarget(null)} className="flex-1 px-4 py-2.5 btn-ghost rounded-lg text-sm">Cancel</button>
-            {isDirector && <button onClick={saveRates} className="flex-1 px-4 py-2.5 btn-gold rounded-lg text-sm font-medium">Save</button>}
-          </div>
-        }
-      >
-        {editTarget && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3">
-              <FormField label="Staff ID">
-                <input type="text" className={inputCls()} value={form.employeeId} placeholder="ADU-0007"
-                  onChange={(e) => setForm({ ...form, employeeId: e.target.value })} />
-              </FormField>
-              <FormField label="Position">
-                <input type="text" className={inputCls()} value={form.position} placeholder="Sales Advisor"
-                  onChange={(e) => setForm({ ...form, position: e.target.value })} />
-              </FormField>
-              <FormField label="Department">
-                <input type="text" className={inputCls()} value={form.department} placeholder="Sales"
-                  onChange={(e) => setForm({ ...form, department: e.target.value })} />
-              </FormField>
-              <FormField label="Joined">
-                <input type="date" className={inputCls()} value={form.joiningDate}
-                  onChange={(e) => setForm({ ...form, joiningDate: e.target.value })} />
-              </FormField>
-            </div>
-            <FormField label="Type">
-              <div className="flex gap-2">
-                {(['commission_only', 'full_time'] as const).map((et) => (
-                  <button
-                    key={et}
-                    type="button"
-                    onClick={() => setForm({ ...form, employmentType: et })}
-                    className={`flex-1 py-2 rounded-lg text-sm font-medium border transition-colors ${
-                      form.employmentType === et
-                        ? 'bg-gold-500/20 border-gold-500/50 text-gold-300'
-                        : 'bg-obsidian-700/60 border-obsidian-400/60 text-gray-400 hover:text-gray-200'
-                    }`}
-                  >
-                    {et === 'full_time' ? 'Full-time' : editTarget.role === 'salesperson' ? 'Commission only' : 'No fixed pay'}
-                  </button>
-                ))}
-              </div>
-            </FormField>
-            {form.employmentType === 'full_time' && (
-              <div className="grid grid-cols-2 gap-3">
-                <FormField label={`${basicPayLabel(editTarget.role)} (RM/mo)`}>
-                  <input type="number" className={inputCls()} value={form.basicSalary} min={0}
-                    onChange={(e) => setForm({ ...form, basicSalary: Number(e.target.value) })} />
-                </FormField>
-                <FormField label="Allowance (RM/mo)">
-                  <input type="number" className={inputCls()} value={form.allowance} min={0}
-                    onChange={(e) => setForm({ ...form, allowance: Number(e.target.value) })} />
-                </FormField>
-                <FormField label="Increment (RM/mo)">
-                  <input type="number" className={inputCls()} value={form.salaryIncrement} min={0}
-                    onChange={(e) => setForm({ ...form, salaryIncrement: Number(e.target.value) })} />
-                </FormField>
-                <FormField label="Temporary boost (RM/mo)">
-                  <input type="number" className={inputCls()} value={form.temporaryBoost} min={0}
-                    onChange={(e) => setForm({ ...form, temporaryBoost: Number(e.target.value) })} />
-                </FormField>
-                {form.temporaryBoost > 0 && (
-                  <FormField label="Boost until" error={errors.temporaryBoostUntil} className="col-span-2">
-                    <input type="month" className={inputCls(errors.temporaryBoostUntil)} value={form.temporaryBoostUntil}
-                      onChange={(e) => setForm({ ...form, temporaryBoostUntil: e.target.value })} />
-                  </FormField>
-                )}
-              </div>
-            )}
-            <p className="text-gray-500 text-xs">Locked months keep their saved pay.</p>
-          </div>
-        )}
-      </Modal>
 
       {/* Make a payslip for a locked month (from the saved numbers) */}
       <Modal

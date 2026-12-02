@@ -30,7 +30,7 @@ import Quotations from './pages/Quotations';
 import Workshop from './pages/Workshop';
 const Finance = lazy(() => import('./pages/Finance'));
 import Payroll from './pages/Payroll';
-import TeamMembers from './pages/TeamMembers';
+import Team from './pages/Team';
 import Reminders from './pages/Reminders';
 import History from './pages/History';
 import AIAssistant from './pages/AIAssistant';
@@ -336,7 +336,7 @@ export default function App() {
           <Route path="/payroll" element={<RequireDirector><Payroll /></RequireDirector>} />
           <Route path="/bank-check" element={<RequireDirector><Suspense fallback={<p className="p-8 text-white/60">Loading bank check…</p>}><BankCheck /></Suspense></RequireDirector>} />
           <Route path="/payroll/bonus-campaigns" element={<RequireDirector><BonusCampaigns /></RequireDirector>} />
-          <Route path="/team" element={<RequireDirector><TeamMembers /></RequireDirector>} />
+          <Route path="/team" element={<RequireDirector><Team /></RequireDirector>} />
           <Route path="/data" element={<RequireDataAccess><Data /></RequireDataAccess>} />
           <Route path="/investor-finance" element={<RequireDataAccess><Suspense fallback={<p className="p-8 text-white/60">Loading investor accounts...</p>}><InvestorFinanceConsole /></Suspense></RequireDataAccess>} />
           <Route path="/investor-preview/:potId" element={<InvestorPreview />} />

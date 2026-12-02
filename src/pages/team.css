@@ -1,0 +1,77 @@
+/* Team: one list of people, one page per person (Profile / Pay / Login).
+   Uses the Payroll page's black glass and gold (payroll.css) for the shared parts. */
+
+.tm-layout { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
+.tm-list { flex: 1 1 280px; max-width: 340px; padding: 8px; display: flex; flex-direction: column; }
+.tm-person { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+
+.tm-search { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 4px 4px 2px; padding: 0 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.10); color: var(--pr-faint); }
+.tm-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--pr-text); font-size: 14.5px; outline: none; }
+.tm-group { padding: 14px 12px 6px; font-size: 12.5px; font-weight: 600; color: var(--pr-faint); }
+.tm-member { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 8px 10px; border-radius: 14px; border: 1px solid transparent; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.tm-member:hover { background: rgba(255, 255, 255, 0.04); }
+.tm-member.is-sel { background: linear-gradient(100deg, rgba(234, 184, 32, 0.16), rgba(234, 184, 32, 0.03)); border-color: rgba(234, 184, 32, 0.38); }
+.tm-dot { width: 9px; height: 9px; margin-left: auto; flex: none; border-radius: 999px; background: var(--pr-orange); }
+.tm-empty { padding: 18px 12px; font-size: 13.5px; color: var(--pr-sub); }
+
+.tm-head { padding: 20px 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 18px; }
+.tm-head .pr-ava { width: 60px; height: 60px; font-size: 19px; }
+.tm-head-text { display: flex; flex-direction: column; gap: 6px; margin-right: auto; min-width: 0; }
+.tm-name { margin: 0; font-size: 24px; font-weight: 600; line-height: 1.15; }
+.tm-role { font-size: 14px; color: var(--pr-sub); }
+.tm-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.tm-chip-orange { color: var(--pr-orange); background: rgba(251, 146, 60, 0.10); border: 1px solid rgba(251, 146, 60, 0.45); }
+
+.tm-seg { flex: 0 1 360px; min-width: 260px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 4px; border-radius: 18px; background: var(--pr-glass); border: 1px solid var(--pr-edge); }
+.tm-seg button { min-height: 44px; border-radius: 14px; border: 1px solid transparent; background: transparent; color: var(--pr-sub); font-size: 15px; cursor: pointer; }
+.tm-seg button[aria-selected="true"] { color: #16120A; font-weight: 600; background: linear-gradient(180deg, #F7D24A, #D9A10C); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 10px 24px -12px rgba(234, 184, 32, 0.75); }
+
+.tm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.tm-wide { grid-column: 1 / -1; }
+.tm-card { padding: 16px 20px; display: flex; flex-direction: column; }
+.tm-card-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
+.tm-card-h h3 { margin: 0; font-size: 15.5px; font-weight: 600; }
+.tm-kv { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 42px; font-size: 14px; color: var(--pr-sub); border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.tm-kv b { color: var(--pr-text); font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tm-kv b.is-gold { color: var(--pr-gold); font-weight: 700; }
+.tm-kv.is-total { border-top-color: rgba(255, 255, 255, 0.14); color: var(--pr-text); }
+.tm-kv.is-total b { font-weight: 700; }
+.tm-kv-right { display: flex; align-items: center; gap: 8px; }
+.tm-edit { min-height: 40px; padding: 0 14px; border-radius: 12px; color: var(--pr-gold-hi); font-size: 13.5px; font-weight: 600; background: rgba(234, 184, 32, 0.10); border: 1px solid rgba(234, 184, 32, 0.55); cursor: pointer; }
+.tm-edit:hover { background: rgba(234, 184, 32, 0.18); }
+.tm-icon-btn { width: 40px; height: 40px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 12px; border: 0; background: transparent; color: var(--pr-gold); cursor: pointer; }
+.tm-icon-btn:hover { background: rgba(234, 184, 32, 0.10); }
+
+.tm-hero { padding: 18px 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; background: linear-gradient(145deg, rgba(234, 184, 32, 0.14), rgba(255, 255, 255, 0.03) 55%); border-color: rgba(234, 184, 32, 0.28); }
+.tm-hero-text { display: flex; flex-direction: column; gap: 2px; margin-right: auto; }
+.tm-hero-label { font-size: 13px; color: var(--pr-sub); }
+.tm-big { font-size: 30px; font-weight: 700; color: var(--pr-gold); font-variant-numeric: tabular-nums; line-height: 1.15; }
+.tm-nosalary { padding: 22px; display: flex; align-items: center; gap: 16px; }
+.tm-nosalary-icon { width: 44px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 12px; color: #C4C4C4; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.14); }
+.tm-strong { font-size: 16px; font-weight: 600; }
+.tm-sub { font-size: 13.5px; color: var(--pr-sub); }
+.tm-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.tm-btn-red { min-height: 44px; padding: 0 14px; border-radius: 14px; color: var(--pr-red); font-size: 14px; font-weight: 600; background: rgba(248, 113, 113, 0.08); border: 1px solid rgba(248, 113, 113, 0.45); cursor: pointer; }
+.tm-form { display: flex; flex-direction: column; gap: 12px; }
+.tm-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--pr-sub); }
+.tm-form select, .tm-form input { min-height: 46px; padding: 0 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.14); color: var(--pr-text); font-size: 15px; }
+.tm-form select option { background: #111; color: #F5F5F4; }
+.tm-link { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 12px; border-radius: 14px; background: rgba(234, 184, 32, 0.08); border: 1px solid rgba(234, 184, 32, 0.3); font-size: 13px; color: var(--pr-gold-hi); }
+.tm-link input { min-height: 42px; padding: 0 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.14); color: var(--pr-text); font-size: 13px; }
+.tm-back { display: none; align-self: flex-start; align-items: center; gap: 4px; min-height: 44px; padding: 0 10px 0 4px; border: 0; background: transparent; color: var(--pr-gold); font-size: 15px; font-weight: 600; cursor: pointer; }
+
+@media (max-width: 767px) {
+  .tm-layout.has-person .tm-list { display: none; }
+  .tm-layout:not(.has-person) .tm-person { display: none; }
+  .tm-list { max-width: none; }
+  .tm-back { display: inline-flex; }
+  /* On phone nobody is picked until tapped, so the PC default is not shown. */
+  .tm-member.is-default { background: transparent; border-color: transparent; }
+  .tm-head { padding: 16px; }
+  .tm-head .pr-ava { width: 54px; height: 54px; font-size: 17px; }
+  .tm-name { font-size: 21px; }
+  .tm-seg { flex: 1 1 100%; min-width: 0; }
+  .tm-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .tm-card { padding: 14px 16px; }
+  .tm-big { font-size: 27px; }
+}

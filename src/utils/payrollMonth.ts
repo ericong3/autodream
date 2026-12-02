@@ -81,6 +81,11 @@ export function shiftMonth(month: string, by: number): string {
   const d = new Date(Date.UTC(y, m - 1 + by, 1));
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
+// Early in a month, last month's payroll is the one to do.
+export function defaultPayrollMonth(now = new Date()): string {
+  const month = now.toISOString().slice(0, 7);
+  return now.getDate() <= 15 ? shiftMonth(month, -1) : month;
+}
 // Same wording the salary bills use, so bills are found by their month.
 export function payrollMonthLabel(month: string): string {
   return new Date(`${month}-01T00:00:00`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
