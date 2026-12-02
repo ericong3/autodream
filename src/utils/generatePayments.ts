@@ -32,10 +32,9 @@ function companyCashReceivable(car: Car, customer: Customer | undefined, payment
 // with a gap between the two. dateAdded (inventory intake) is the last
 // resort for cars with neither. commissionCreditedEarly +
 // commissionCreditedMonth is the one carve-out — an explicit director choice
-// for a not-yet-delivered car — and takes priority when set. History.tsx's
-// drag-to-reassign feature updates deliveredAt directly (see updateCar/
-// updateCustomer calls there) so a manual correction is honored everywhere
-// this function is used, not just in the Delivered tab's own display.
+// ("count in month") — and takes priority when set. The Delivered page's Move
+// and Payroll's "Count in" set it, so the real delivery date is kept while
+// the car counts in the chosen month everywhere this function is used.
 export function getDeliveryDate(car: Car, customers: Customer[]): string {
   if (car.commissionCreditedEarly && car.commissionCreditedMonth) return `${car.commissionCreditedMonth}-01`;
   const dealCustomer = customers.find(c => c.interestedCarId === car.id && (c.cashWorkOrder || c.loanWorkOrder));

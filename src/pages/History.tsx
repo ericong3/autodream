@@ -54,6 +54,7 @@ import { formatRM as _formatRM } from '../utils/format';
 import Modal from '../components/Modal';
 import { useStore } from '../store';
 import { getDeliveryDate, calcConsignmentPayoutAmount, calcConsignmentSettlement } from '../utils/generatePayments';
+import { realDeliveryDate } from '../utils/payrollMonth';
 import { deliveredDealPrice } from '../utils/deliveredDealPrice';
 import { recordDisbursement } from '../utils/recordDisbursement';
 import { getCaseCompletion } from '../utils/caseCompletion';
@@ -139,7 +140,6 @@ export default function History() {
   const repairs = useStore((s) => s.repairs);
   const currentUser = useStore((s) => s.currentUser);
   const updateCar = useStore((s) => s.updateCar);
-  const updateCustomer = useStore((s) => s.updateCustomer);
   const payments = useStore((s) => s.payments);
   const addPayment = useStore((s) => s.addPayment);
   const dealers = useStore((s) => s.dealers);
@@ -469,20 +469,15 @@ export default function History() {
       const dir = over.id === 'next-month' ? 1 : -1;
       const [y, m] = monthFilter.split('-').map(Number);
       const target = new Date(y, m - 1 + dir, 1);
-      const iso = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-01T00:00:00.000Z`;
-      // Updates the actual deliveredAt on the deal customer — the real
-      // source of truth getDeliveryDate() reads everywhere (Commission,
-      // Payroll, dashboards) — not finalDeal.submittedAt/dateAdded, which
-      // are earlier milestones that can predate actual delivery and used to
-      // make dragging here silently not affect commission attribution.
-      const dealCustomer = customers.find(cu => cu.interestedCarId === car.id && (cu.cashWorkOrder || cu.loanWorkOrder));
-      if (dealCustomer) {
-        updateCustomer(dealCustomer.id, { deliveredAt: iso });
-      } else if (car.finalDeal) {
-        updateCar(car.id, { finalDeal: { ...car.finalDeal, submittedAt: iso } });
-      } else {
-        updateCar(car.id, { dateAdded: iso.split('T')[0] });
-      }
+      const targetMonth = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}`;
+      // Counts the car in that month (Delivered tab, commission and payroll)
+      // and keeps the real delivery date. Moving it back to the month it was
+      // really delivered clears the choice. A locked payroll month refuses.
+      const realMonth = realDeliveryDate(car, customers).slice(0, 7);
+      const patch = targetMonth === realMonth
+        ? { commissionCreditedEarly: false, commissionCreditedMonth: undefined }
+        : { commissionCreditedEarly: true, commissionCreditedMonth: targetMonth };
+      updateCar(car.id, patch).catch((err) => toast.error(err instanceof Error ? err.message : 'Not moved. Try again.'));
       return;
     }
 

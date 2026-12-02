@@ -1,16 +1,21 @@
-import { campaignBonusFor } from '../utils/campaignPayroll';
-import { salesCommission } from '../utils/salesCommission';
-import PayrollTabs from '../components/PayrollTabs';
-import { useState } from 'react';
-import { Wallet, Edit2, ChevronLeft, ChevronRight, ChevronDown, Shield, UserCheck, Wrench, Settings, CheckCircle2, Clock, FileText } from 'lucide-react';
+import './payroll.css';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { AlertCircle, ArrowRightLeft, CalendarDays, Check, ChevronLeft, ChevronRight, Contact, FileText, Lock, Undo2, X } from 'lucide-react';
 import { useStore } from '../store';
 import Modal from '../components/Modal';
 import PayslipPreviewOverlay from '../components/PayslipPreviewOverlay';
+import PayrollTabs from '../components/PayrollTabs';
 import { formatRM, generateId } from '../utils/format';
-import { collectMonthlyPayroll, effectiveMonthlyBasic, basicPayLabel, PAYROLL_ELIGIBLE_ROLES, getCommissionMonth, getProrationFactor } from '../utils/generatePayments';
-import { collectMissingJournalEntries } from '../utils/generateJournalEntries';
-import { generatePayslipNo, findExistingPayslip, computePayslipDraft, computeYtdForPayslip } from '../utils/payslip';
-import { User, Payslip } from '../types';
+import { basicPayLabel } from '../utils/generatePayments';
+import { computePayslipDraft, computeYtdForPayslip, findExistingPayslip, generatePayslipNo } from '../utils/payslip';
+import {
+  FULL_CONFIRM_FROM, carPayLines, collectConfirmBills, collectConfirmPayslips, collectPayrollJournal, draftPayroll,
+  paidInMonth, payrollMonthLabel, payrollSnapshot, realDeliveryDate, savedLineMonths, shiftMonth,
+  type PayLine, type PayrollPerson,
+} from '../utils/payrollMonth';
+import { toast } from '../utils/toast';
+import { User, Payslip, Car, Customer } from '../types';
 
 function inputCls(error?: string) {
   return `w-full bg-obsidian-700/60 border ${error ? 'border-red-500/50' : 'border-obsidian-400/60'} text-white placeholder-gray-600 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-gold-500 transition-colors`;
@@ -26,12 +31,7 @@ function FormField({ label, children, error, className }: { label: string; child
   );
 }
 
-const ROLE_ICON: Record<string, React.ElementType> = {
-  director: Shield, salesperson: UserCheck, mechanic: Wrench, admin: Settings,
-};
-const ROLE_LABEL: Record<string, string> = {
-  director: 'Director', salesperson: 'Salesperson', mechanic: 'Mechanic', admin: 'Admin',
-};
+const ROLE_LABEL: Record<string, string> = { director: 'Director', salesperson: 'Salesperson', mechanic: 'Mechanic', admin: 'Admin' };
 
 const emptyRateForm = {
   employeeId: '',
@@ -64,124 +64,194 @@ const emptyPayslipForm = {
   onProbation: false,
 };
 
+const thisMonth = () => new Date().toISOString().slice(0, 7);
+// Early in a month, last month's payroll is the one to do.
+const startMonth = () => (new Date().getDate() <= 15 ? shiftMonth(thisMonth(), -1) : thisMonth());
+const shortMonth = (m: string) => new Date(`${m}-01T00:00:00`).toLocaleDateString('en-MY', { month: 'short' });
+const dayMonth = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-MY', { day: 'numeric', month: 'short' }) : '');
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
+const dash = (n: number) => (n ? formatRM(n) : '–');
+const carName = (c?: Car) => (c ? `${c.make} ${c.model}`.trim() : 'Car');
+const carTitle = (l: PayLine, c?: Car) => `${l.plate ?? c?.carPlate ?? ''}${l.plate || c?.carPlate ? ' · ' : ''}${carName(c)}`;
+
+type PayState = 'draft' | 'paid' | 'topay' | 'part' | 'none';
+const PILL: Record<PayState, [string, string]> = {
+  draft: ['is-draft', 'Draft'], paid: ['is-paid', 'Paid'], topay: ['is-topay', 'To pay'], part: ['is-topay', 'Part paid'], none: ['is-none', '–'],
+};
+
+const LockIcon = ({ size = 16 }: { size?: number }) => <Lock size={size} aria-hidden="true" />;
+
 export default function Payroll() {
+  const navigate = useNavigate();
   const currentUser = useStore((s) => s.currentUser);
   const users = useStore((s) => s.users);
   const updateUser = useStore((s) => s.updateUser);
+  const updateCar = useStore((s) => s.updateCar);
   const cars = useStore((s) => s.cars);
   const customers = useStore((s) => s.customers);
-  const repairs = useStore((s) => s.repairs);
   const payments = useStore((s) => s.payments);
   const batchAddPayments = useStore((s) => s.batchAddPayments);
   const journalEntries = useStore((s) => s.journalEntries);
   const batchAddJournalEntries = useStore((s) => s.batchAddJournalEntries);
   const payslips = useStore((s) => s.payslips);
   const addPayslip = useStore((s) => s.addPayslip);
+  const payrollMonths = useStore((s) => s.payrollMonths);
+  const payrollMonthsReady = useStore((s) => s.payrollMonthsReady);
+  const loadPayrollMonths = useStore((s) => s.loadPayrollMonths);
+  const phase2Loaded = useStore((s) => s.phase2Loaded);
 
-  const [monthFilter, setMonthFilter] = useState(new Date().toISOString().slice(0, 7));
-  const [runningPayroll, setRunningPayroll] = useState(false);
-  const [payrollResult, setPayrollResult] = useState<number | null>(null);
-  const [payrollSkipped, setPayrollSkipped] = useState<string[]>([]);
+  const isDirector = currentUser?.role === 'director';
+  const [month, setMonth] = useState(startMonth);
+  const [sel, setSel] = useState<string | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [dialog, setDialog] = useState<'confirm' | 'as_is' | 'unlock' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [dialogError, setDialogError] = useState('');
   const [editTarget, setEditTarget] = useState<User | null>(null);
   const [form, setForm] = useState(emptyRateForm);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [payslipTarget, setPayslipTarget] = useState<User | null>(null);
   const [payslipForm, setPayslipForm] = useState(emptyPayslipForm);
   const [payslipError, setPayslipError] = useState('');
-  const [previewPayslip, setPreviewPayslip] = useState<Payslip | null>(null);
-  const [collapsedRoles, setCollapsedRoles] = useState<Set<string>>(new Set());
-  const toggleRole = (role: string) => setCollapsedRoles((prev) => {
-    const next = new Set(prev);
-    next.has(role) ? next.delete(role) : next.add(role);
-    return next;
-  });
-  const [expandedCommission, setExpandedCommission] = useState<Set<string>>(new Set());
-  const toggleCommission = (userId: string) => setExpandedCommission((prev) => {
-    const next = new Set(prev);
-    next.has(userId) ? next.delete(userId) : next.add(userId);
-    return next;
-  });
-  const [expandedPayments, setExpandedPayments] = useState<Set<string>>(new Set());
-  const togglePayments = (userId: string) => setExpandedPayments((prev) => {
-    const next = new Set(prev);
-    next.has(userId) ? next.delete(userId) : next.add(userId);
-    return next;
-  });
+  const [previewPayslip, setPreviewPayslip] = useState<{ slip: Payslip; draft: boolean } | null>(null);
 
-  const staff = users
-    .filter((u) => PAYROLL_ELIGIBLE_ROLES.includes(u.role))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const fullTimeStaff = staff.filter((u) => u.employmentType === 'full_time');
+  useEffect(() => { void loadPayrollMonths(); }, [loadPayrollMonths]);
 
-  // Deal commission — same calc as the Commission page, just scoped per
-  // person here so it can sit alongside their payroll rate as one combined
-  // pay picture instead of a separate page.
-  const getDealSalespersonId = (car: typeof cars[0]): string | undefined => {
-    const dealCustomer = customers.find(c => c.interestedCarId === car.id && (c.cashWorkOrder || c.loanWorkOrder));
-    return car.assignedSalesperson || dealCustomer?.assignedSalesId;
+  const label = payrollMonthLabel(month);
+  const short = shortMonth(month);
+  const saved = payrollMonths.find((m) => m.month === month);
+  const lockedMonths = useMemo(() => new Set(payrollMonths.map((m) => m.month)), [payrollMonths]);
+  const nextOpen = useMemo(() => {
+    let m = shiftMonth(month, 1);
+    for (let i = 0; i < 240 && lockedMonths.has(m); i++) m = shiftMonth(m, 1);
+    return m;
+  }, [month, lockedMonths]);
+  const draft = useMemo(
+    () => (saved ? null : draftPayroll({ month, users, cars, customers, payments, payslips, locked: payrollMonths })),
+    [saved, month, users, cars, customers, payments, payslips, payrollMonths],
+  );
+  // People paid this month first; anyone with nothing this month goes last.
+  const people: PayrollPerson[] = useMemo(() => {
+    const list = saved ? saved.people : draft!.people;
+    return [...list.filter((p) => p.total > 0), ...list.filter((p) => !(p.total > 0))];
+  }, [saved, draft]);
+  const carById = useMemo(() => new Map(cars.map((c) => [c.id, c])), [cars]);
+  const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+  const paymentById = useMemo(() => new Map(payments.map((p) => [p.id, p])), [payments]);
+
+  const payStateOf = (p: PayrollPerson): PayState => {
+    if (!saved) return 'draft';
+    const bills = p.paymentIds.map((id) => paymentById.get(id)).filter(Boolean);
+    if (!bills.length) return 'none';
+    const paid = bills.filter((b) => b!.status === 'transferred').length;
+    return paid === bills.length ? 'paid' : paid === 0 ? 'topay' : 'part';
   };
-  const calcCommission = (car: typeof cars[0]): number => salesCommission(car, customers);
-  const monthSoldCars = cars.filter(c => (c.status === 'delivered' || c.commissionCreditedEarly) && getCommissionMonth(c, customers) === monthFilter);
-  const monthSoldCarsFor = (userId: string) => monthSoldCars.filter(c => getDealSalespersonId(c) === userId);
+  const unpaidOf = (p: PayrollPerson) => p.paymentIds.reduce((s, id) => {
+    const b = paymentById.get(id);
+    return b && b.status !== 'transferred' ? s + Math.round(b.amount * 100) : s;
+  }, 0) / 100;
+  const paidPeople = saved ? people.filter((p) => payStateOf(p) === 'paid').length : 0;
+  const toPay = saved ? people.filter((p) => unpaidOf(p) > 0) : [];
+  const toPayTotal = toPay.reduce((s, p) => s + Math.round(unpaidOf(p) * 100), 0) / 100;
+  const paidBills = saved ? paidInMonth(saved, payments) : [];
 
-  // Trade-in intake commission — same criteria as the Commission page, keyed
-  // off carInDate rather than delivery, since intake happens before any sale.
-  const monthIntakeCarsFor = (userId: string) => cars.filter(c =>
-    (c.intakeCommission ?? 0) > 0 && c.assignedSalesperson === userId &&
-    c.status !== 'coming_soon' && c.carInDate && c.carInDate.startsWith(monthFilter)
-  );
+  const total = saved ? saved.total : draft!.total;
+  const commission = people.reduce((s, p) => s + Math.round(p.commission * 100), 0) / 100;
+  const carCount = people.reduce((s, p) => s + p.lines.length, 0);
+  const payslipOf = (p: PayrollPerson) => findExistingPayslip(payslips, p.userId, month);
+  const staffIdOf = (p: PayrollPerson) => userById.get(p.userId)?.employeeId || p.staffId;
+  const slipsDue = people.filter((p) => p.fullTime && p.total > 0);
+  const slipsMade = slipsDue.filter((p) => payslipOf(p));
+  const missingIds = slipsDue.filter((p) => !payslipOf(p) && !staffIdOf(p));
 
-  // Internal sourcing commission — same criteria as the Commission page's
-  // sourcing table, also keyed off carInDate. Only counts cars that actually
-  // have an amount keyed in (sourceCommission is set manually on the
-  // Commission page — a listed car with no amount yet contributes nothing).
-  const monthSourcingCarsFor = (userId: string) => cars.filter(c =>
-    c.sourceType === 'internal' && c.sourceSalesmanId === userId &&
-    (c.sourceCommission ?? 0) > 0 &&
-    c.status !== 'coming_soon' && c.carInDate && c.carInDate.startsWith(monthFilter)
-  );
+  // Cars in a locked month that still have no salesperson: paid late once set.
+  const lockedNoSalesperson = useMemo(() => {
+    if (!saved) return [];
+    const savedKeys = savedLineMonths(payrollMonths);
+    return cars.flatMap((c) => carPayLines(c, customers, payments)).filter((l) => l.kind === 'deal' && !l.userId && l.month === month && !savedKeys.has(l.key));
+  }, [saved, cars, customers, payments, payrollMonths, month]);
+  const noSalesperson = saved ? lockedNoSalesperson : draft!.noSalesperson;
+  const early = draft?.early ?? [];
 
-  // Total commission = deal + trade-in intake + internal sourcing commission,
-  // folded together so it flows into the payslip's Sales Commission line
-  // without a separate field for each.
-  const monthCommission = (userId: string) =>
-    monthSoldCarsFor(userId).reduce((s, c) => s + calcCommission(c), 0) +
-    monthIntakeCarsFor(userId).reduce((s, c) => s + (c.intakeCommission ?? 0), 0) +
-    monthSourcingCarsFor(userId).reduce((s, c) => s + (c.sourceCommission ?? 0), 0);
-  const monthTotalCommission = staff
-    .filter(u => u.role === 'salesperson')
-    .reduce((s, u) => s + monthCommission(u.id), 0);
+  const canConfirm = !saved && month >= FULL_CONFIRM_FROM && month < thisMonth();
+  const canLockAsIs = !saved && month < FULL_CONFIRM_FROM;
 
-  const monthLabel = new Date(monthFilter + '-01').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-  const monthPayrollPayments = payments.filter(
-    (p) => p.type === 'campaign_bonus' ? p.bonusMonth === monthFilter : (p.type === 'salary' || p.type === 'allowance') && !!p.description?.endsWith(monthLabel)
-  );
-  // Once Run Payroll has actually created a payment for this person+month,
-  // that's the frozen source of truth for that month from then on — editing
-  // their rate afterward (even same-month) must not change what already ran.
-  // Only a month with no recorded payment yet falls back to a live preview
-  // from their current rate (useful for planning ahead before running it).
-  const payrollAmountsFor = (u: User): { basic: number; allowance: number } => {
-    const basicPayment = monthPayrollPayments.find((p) => p.recipientId === u.id && p.type === 'salary');
-    const allowancePayment = monthPayrollPayments.find((p) => p.recipientId === u.id && p.type === 'allowance');
-    if (basicPayment || allowancePayment) {
-      return { basic: basicPayment?.amount ?? 0, allowance: allowancePayment?.amount ?? 0 };
+  // ── Actions ────────────────────────────────────────────────────────
+  const countIn = async (carId: string, target: string) => {
+    try { await updateCar(carId, { commissionCreditedEarly: true, commissionCreditedMonth: target }); }
+    catch (err) { toast.error(err instanceof Error ? err.message : 'Not saved. Try again.'); }
+  };
+  const undoCount = async (carId: string) => {
+    try { await updateCar(carId, { commissionCreditedEarly: false, commissionCreditedMonth: undefined }); }
+    catch (err) { toast.error(err instanceof Error ? err.message : 'Not saved. Try again.'); }
+  };
+  const openPerson = (id: string) => { setSel(id); setSheetOpen(true); };
+  const openCar = (carId: string) => {
+    const car = carById.get(carId);
+    navigate(car?.status === 'delivered' ? `/history/${carId}` : `/inventory/${carId}`);
+  };
+  const goPay = () => navigate('/payments?kind=staff_pay');
+
+  const confirmPreview = useMemo(() => {
+    if (!draft || dialog !== 'confirm' || !currentUser) return null;
+    const bills = collectConfirmBills({ month, draft, users, cars, customers, payments });
+    const slips = collectConfirmPayslips({ month, draft, users, payslips, createdBy: currentUser.id });
+    return { bills: bills.length, slips: slips.length };
+  }, [draft, dialog, currentUser, month, users, cars, customers, payments, payslips]);
+
+  const closeDialog = () => { if (!busy) { setDialog(null); setDialogError(''); } };
+
+  // Confirm: bills, then pay books entries, then payslips, then save and lock.
+  // Each part skips what already exists, so pressing again after a failure is safe.
+  const runConfirm = async () => {
+    if (!currentUser || !draft) return;
+    setBusy(true); setDialogError('');
+    try {
+      const bills = collectConfirmBills({ month, draft, users, cars, customers, payments });
+      if (bills.length) await batchAddPayments(bills);
+      const allPayments = [...bills, ...payments];
+      const withBills = draftPayroll({ month, users, cars, customers, payments: allPayments, payslips, locked: payrollMonths });
+      const ids = new Set(withBills.people.flatMap((p) => p.paymentIds));
+      const entries = collectPayrollJournal({ month, bills: allPayments.filter((p) => ids.has(p.id)), users, cars, journalEntries, createdBy: currentUser.id });
+      if (entries.length) await batchAddJournalEntries(entries);
+      const slips = collectConfirmPayslips({ month, draft: withBills, users, payslips, createdBy: currentUser.id });
+      for (const slip of slips) await addPayslip(slip);
+      const final = draftPayroll({ month, users, cars, customers, payments: allPayments, payslips: [...slips, ...payslips], locked: payrollMonths });
+      await useStore.getState().lockPayrollMonth(payrollSnapshot(final, 'confirmed', currentUser.id));
+      setDialog(null);
+      toast.success(`${label} locked`);
+    } catch (err) {
+      setDialogError(err instanceof Error ? err.message : 'Not saved. Try again.');
+    } finally {
+      setBusy(false);
     }
-    if (u.employmentType !== 'full_time') return { basic: 0, allowance: 0 };
-    return { basic: effectiveMonthlyBasic(u, monthFilter), allowance: Math.round((u.allowance ?? 0) * getProrationFactor(u, monthFilter) * 100) / 100 };
   };
-  const monthTotalPayroll = staff.reduce((s, u) => {
-    const { basic, allowance } = payrollAmountsFor(u);
-    return s + basic + allowance + campaignBonusFor(payments,u.id,monthFilter);
-  }, 0);
+  const runLockAsIs = async () => {
+    if (!currentUser || !draft) return;
+    setBusy(true); setDialogError('');
+    try {
+      await useStore.getState().lockPayrollMonth(payrollSnapshot(draft, 'as_is', currentUser.id));
+      setDialog(null);
+      toast.success(`${label} locked`);
+    } catch (err) {
+      setDialogError(err instanceof Error ? err.message : 'Not saved. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const runUnlock = async () => {
+    setBusy(true); setDialogError('');
+    try {
+      await useStore.getState().unlockPayrollMonth(month);
+      setDialog(null);
+    } catch (err) {
+      setDialogError(err instanceof Error ? err.message : 'Not unlocked. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
-  const prevMonth = () => setMonthFilter((m) => {
-    const d = new Date(m + '-01'); d.setMonth(d.getMonth() - 1); return d.toISOString().slice(0, 7);
-  });
-  const nextMonth = () => setMonthFilter((m) => {
-    const d = new Date(m + '-01'); d.setMonth(d.getMonth() + 1); return d.toISOString().slice(0, 7);
-  });
-
+  // ── Pay settings (rate) ────────────────────────────────────────────
   const openEdit = (u: User) => {
     setEditTarget(u);
     setForm({
@@ -198,16 +268,12 @@ export default function Payroll() {
     });
     setErrors({});
   };
-
-  const validate = () => {
+  const saveRates = () => {
+    if (!editTarget) return;
     const e: Record<string, string> = {};
     if (form.temporaryBoost > 0 && !form.temporaryBoostUntil) e.temporaryBoostUntil = 'Set an end month or the boost won\'t apply';
     setErrors(e);
-    return Object.keys(e).length === 0;
-  };
-
-  const saveRates = () => {
-    if (!editTarget || !validate()) return;
+    if (Object.keys(e).length) return;
     updateUser(editTarget.id, {
       employeeId: form.employeeId || undefined,
       position: form.position || undefined,
@@ -222,60 +288,31 @@ export default function Payroll() {
     });
     setEditTarget(null);
   };
+  const openEditFor = (userId: string) => { const u = userById.get(userId); if (u) openEdit(u); };
 
-  const handleRunPayroll = async () => {
-    if (!currentUser) return;
-    setRunningPayroll(true);
-    try {
-      const missing = collectMonthlyPayroll({ month: monthFilter, users, payments, cars, customers });
-      if (missing.length > 0) await batchAddPayments(missing);
-      const newEntries = collectMissingJournalEntries({
-        cars, customers, repairs, payments: [...payments, ...missing], journalEntries, users, createdBy: currentUser.id,
-      });
-      if (newEntries.length > 0) await batchAddJournalEntries(newEntries);
-
-      // Payslips too — one for every full-time staff member who doesn't
-      // already have one for this month, auto-calculated the same way
-      // self-service generation works (no manual editing, since this runs
-      // unattended). Anyone missing an Employee ID gets skipped, not
-      // silently failed — their name comes back so it's obvious who still
-      // needs one set before their payslip can be generated.
-      const skipped: string[] = [];
-      for (const u of staff) {
-        if (u.employmentType !== 'full_time') continue;
-        if (findExistingPayslip(payslips, u.id, monthFilter)) continue;
-        if (!u.employeeId) { skipped.push(u.name); continue; }
-        const [year, monthNum] = monthFilter.split('-');
-        const salesCommission = u.role === 'salesperson' ? monthCommission(u.id) : 0;
-        const draft = computePayslipDraft({ user: u, month: monthFilter, salesCommission, campaignBonus: campaignBonusFor(payments,u.id,monthFilter) });
-        const payslip: Payslip = {
-          ...draft,
-          id: generateId(),
-          payslipNo: generatePayslipNo(u.employeeId, year, monthNum),
-          payDate: new Date().toISOString().slice(0, 10),
-          paymentMethod: 'Bank Transfer',
-          onProbation: false,
-          createdAt: new Date().toISOString(),
-          createdBy: currentUser.id,
-        };
-        await addPayslip(payslip);
-      }
-      setPayrollSkipped(skipped);
-      setPayrollResult(missing.length);
-    } finally {
-      setRunningPayroll(false);
-      setTimeout(() => { setPayrollResult(null); setPayrollSkipped([]); }, 6000);
-    }
+  // ── Payslips ───────────────────────────────────────────────────────
+  const slipDraftFor = (p: PayrollPerson) => {
+    const u = userById.get(p.userId);
+    return u ? computePayslipDraft({ user: u, month, salesCommission: p.commission, campaignBonus: p.bonus }) : null;
   };
-
-  const openPayslip = (u: User) => {
+  // A locked month's missing payslip is made from the saved numbers.
+  const openMakePayslip = (p: PayrollPerson) => {
+    const u = userById.get(p.userId);
+    const d = slipDraftFor(p);
+    if (!u || !d) return;
     setPayslipTarget(u);
     setPayslipError('');
-    const salesCommission = u.role === 'salesperson' ? monthCommission(u.id) : 0;
-    const draft = computePayslipDraft({ user: u, month: monthFilter, salesCommission, campaignBonus: campaignBonusFor(payments,u.id,monthFilter) });
-    setPayslipForm({ ...emptyPayslipForm, ...draft });
+    setPayslipForm({ ...emptyPayslipForm, ...d });
   };
-
+  const showPreview = (p: PayrollPerson) => {
+    const existing = payslipOf(p);
+    if (existing) { setPreviewPayslip({ slip: existing, draft: false }); return; }
+    const d = slipDraftFor(p);
+    if (!d) return;
+    const [y, mm] = month.split('-');
+    const id = staffIdOf(p);
+    setPreviewPayslip({ draft: true, slip: { ...d, id: 'preview', payslipNo: id ? generatePayslipNo(id, y, mm) : 'Preview', payDate: new Date().toISOString().slice(0, 10), paymentMethod: 'Bank Transfer', onProbation: false, createdAt: new Date().toISOString(), createdBy: currentUser?.id ?? '' } });
+  };
   const toggleProbation = (onProbation: boolean) => {
     setPayslipForm((f) => ({
       ...f,
@@ -286,32 +323,21 @@ export default function Payroll() {
       epfEmployer: onProbation ? 0 : f.epfEmployer,
       socsoEmployer: onProbation ? 0 : f.socsoEmployer,
       eisEmployer: onProbation ? 0 : f.eisEmployer,
-      // PCB follows EPF's declared/not-declared state too, per how this
-      // business actually runs probation payroll — not withheld independently.
       pcbTax: onProbation ? 0 : f.pcbTax,
     }));
   };
-
   const handleGeneratePayslip = async () => {
     if (!payslipTarget || !currentUser) return;
-    if (!payslipTarget.employeeId) { setPayslipError('Set an Employee ID for this person first (Edit Rate).'); return; }
-    // Idempotent — one payslip per person per month. If one already exists
-    // (whether generated here or self-service from their own dashboard),
-    // show that instead of creating another.
-    const existing = findExistingPayslip(payslips, payslipTarget.id, monthFilter);
-    if (existing) {
-      setPayslipTarget(null);
-      setPreviewPayslip(existing);
-      return;
-    }
-    const [year, month] = monthFilter.split('-');
-    const payPeriodStart = `${monthFilter}-01`;
-    const payPeriodEnd = new Date(Number(year), Number(month), 0).toISOString().slice(0, 10);
+    if (!payslipTarget.employeeId) { setPayslipError('Add a staff ID first (Pay settings).'); return; }
+    const existing = findExistingPayslip(payslips, payslipTarget.id, month);
+    if (existing) { setPayslipTarget(null); setPreviewPayslip({ slip: existing, draft: false }); return; }
+    const [year, mm] = month.split('-');
     const payslip: Payslip = {
       id: generateId(),
       userId: payslipTarget.id,
-      payslipNo: generatePayslipNo(payslipTarget.employeeId, year, month),
-      payPeriodStart, payPeriodEnd,
+      payslipNo: generatePayslipNo(payslipTarget.employeeId, year, mm),
+      payPeriodStart: `${month}-01`,
+      payPeriodEnd: new Date(Number(year), Number(mm), 0).toISOString().slice(0, 10),
       payDate: payslipForm.payDate,
       paymentMethod: payslipForm.paymentMethod,
       basicSalary: payslipForm.basicSalary,
@@ -330,284 +356,261 @@ export default function Payroll() {
       createdAt: new Date().toISOString(),
       createdBy: currentUser.id,
     };
-    await addPayslip(payslip);
-    setPayslipTarget(null);
-    setPreviewPayslip(payslip);
+    try {
+      await addPayslip(payslip);
+      setPayslipTarget(null);
+      setPreviewPayslip({ slip: payslip, draft: false });
+    } catch (err) {
+      setPayslipError(err instanceof Error ? err.message : 'Not saved. Try again.');
+    }
   };
 
+  // ── Needs a look ───────────────────────────────────────────────────
+  type Need = { key: string; tone: 'gold' | 'orange' | 'red'; icon: 'car' | 'id' | 'alert'; title: string; sub: string; btn?: string; act?: () => void };
+  const needs: Need[] = [];
+  for (const l of early) {
+    const car = carById.get(l.carId);
+    const who = l.userId ? userById.get(l.userId)?.name : undefined;
+    needs.push({ key: `early-${l.key}`, tone: 'gold', icon: 'car', title: carTitle(l, car), sub: `Delivered ${dayMonth(car ? realDeliveryDate(car, customers) : '')}${who ? ` by ${who}` : ''}`, btn: isDirector ? `Count in ${short}` : undefined, act: () => countIn(l.carId, month) });
+  }
+  for (const p of missingIds) needs.push({ key: `id-${p.userId}`, tone: 'orange', icon: 'id', title: p.name, sub: saved ? 'No staff ID · payslip waiting' : 'No staff ID · no payslip', btn: isDirector ? 'Add ID' : undefined, act: () => openEditFor(p.userId) });
+  if (saved) for (const p of slipsDue) {
+    if (!payslipOf(p) && staffIdOf(p)) needs.push({ key: `slip-${p.userId}`, tone: 'orange', icon: 'id', title: p.name, sub: 'Payslip not made', btn: isDirector ? 'Make' : undefined, act: () => openMakePayslip(p) });
+  }
+  for (const l of noSalesperson) {
+    const car = carById.get(l.carId);
+    const when = car ? dayMonth(realDeliveryDate(car, customers)) : '';
+    needs.push({ key: `sp-${l.key}`, tone: 'red', icon: 'alert', title: carTitle(l, car), sub: saved ? `No salesperson · goes to ${shortMonth(nextOpen)} when set` : `${l.late ? `Late from ${shortMonth(l.month)} · ` : `Delivered ${when} · `}no salesperson`, btn: 'Set', act: () => openCar(l.carId) });
+  }
+
+  const current = (sel && people.find((p) => p.userId === sel)) || people.find((p) => p.total > 0) || people[0];
+
+  const stepCheck = saved ? 'Done' : needs.length ? `${needs.length} to look at` : 'All clear';
+  const stepConfirm = saved
+    ? `Locked ${new Date(saved.lockedAt).toLocaleDateString('en-MY', { day: 'numeric', month: 'short' })}`
+    : month >= thisMonth() ? `From 1 ${shortMonth(shiftMonth(month, 1))}` : month < FULL_CONFIRM_FROM ? 'Save as it is' : 'Saves and locks';
+
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-white text-xl font-bold flex items-center gap-2"><Wallet size={20} className="text-gold-400" />Payroll</h1>
-        <p className="text-gray-500 text-sm mt-0.5">Full-time staff rates and monthly payroll runs</p>
-      </div>
-
-      <PayrollTabs/>
-
-      {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="bg-card-gradient border border-obsidian-400/70 rounded-xl shadow-card p-4">
-          <p className="text-2xl font-bold text-gold-400">{fullTimeStaff.length}</p>
-          <p className="text-gray-400 text-xs mt-1">Full-Time Staff</p>
+    <div className="pr-page">
+      <div className="pr-top">
+        <h1 className="pr-title">Payroll</h1>
+        <div className="pr-monthnav">
+          <button type="button" aria-label="Previous month" onClick={() => { setMonth((m) => shiftMonth(m, -1)); setSel(null); setSheetOpen(false); }}><ChevronLeft size={18} /></button>
+          <span aria-live="polite">{label}</span>
+          <button type="button" aria-label="Next month" onClick={() => { setMonth((m) => shiftMonth(m, 1)); setSel(null); setSheetOpen(false); }}><ChevronRight size={18} /></button>
         </div>
-        <div className="bg-card-gradient border border-obsidian-400/70 rounded-xl shadow-card p-4">
-          <p className="text-2xl font-bold text-sky-400">{formatRM(monthTotalPayroll)}</p>
-          <p className="text-gray-400 text-xs mt-1">Payroll Cost — {monthLabel}</p>
-        </div>
-        <div className="bg-card-gradient border border-obsidian-400/70 rounded-xl shadow-card p-4">
-          <p className="text-2xl font-bold text-purple-400">{formatRM(monthTotalCommission)}</p>
-          <p className="text-gray-400 text-xs mt-1">Commission — {monthLabel}</p>
-        </div>
-        <div className="bg-card-gradient border border-obsidian-400/70 rounded-xl shadow-card p-4">
-          <p className="text-2xl font-bold text-emerald-400">{monthPayrollPayments.filter(p => p.status === 'transferred').length} / {monthPayrollPayments.length}</p>
-          <p className="text-gray-400 text-xs mt-1">Payroll Paid Out — {monthLabel}</p>
+        {saved ? <span className="pr-chip pr-chip-gold"><LockIcon size={14} />{saved.mode === 'as_is' ? 'Locked as is' : 'Locked'}</span> : <span className="pr-chip pr-chip-grey">Draft</span>}
+        <div className="pr-actions">
+          {isDirector && payrollMonthsReady && canConfirm && (
+            <button type="button" className="pr-btn-gold" onClick={() => setDialog('confirm')} disabled={!phase2Loaded}><LockIcon />Confirm payroll</button>
+          )}
+          {isDirector && payrollMonthsReady && canLockAsIs && (
+            <button type="button" className="pr-btn-glass" onClick={() => setDialog('as_is')} disabled={!phase2Loaded}><LockIcon />Lock as is</button>
+          )}
+          {saved && isDirector && (
+            <button type="button" className="pr-btn-glass" onClick={() => setDialog('unlock')} disabled={paidBills.length > 0} title={paidBills.length ? 'Someone is paid, so it stays locked.' : undefined}>Unlock</button>
+          )}
+          {saved && (toPay.length > 0
+            ? <button type="button" className="pr-btn-gold" onClick={goPay}>Pay {toPay.length} {toPay.length === 1 ? 'person' : 'people'} · {formatRM(toPayTotal)}</button>
+            : people.length > 0 && <span className="pr-btn-green"><Check size={16} />All paid</span>)}
         </div>
       </div>
 
-      {/* Month nav + run payroll */}
-      <div className="flex items-center gap-3 flex-wrap">
-        <div className="flex items-center gap-1 bg-obsidian-600/60 border border-obsidian-400/40 rounded-xl px-1 py-1">
-          <button onClick={prevMonth} className="p-1.5 text-gray-500 hover:text-white hover:bg-obsidian-500/60 rounded-lg transition-colors"><ChevronLeft size={14} /></button>
-          <span className="text-white text-sm font-medium px-2 min-w-[130px] text-center">{monthLabel}</span>
-          <button onClick={nextMonth} className="p-1.5 text-gray-500 hover:text-white hover:bg-obsidian-500/60 rounded-lg transition-colors"><ChevronRight size={14} /></button>
+      <PayrollTabs />
+
+      {isDirector && !payrollMonthsReady && (
+        <div className="pr-note pr-note-orange">
+          <AlertCircle size={16} aria-hidden="true" />
+          <span style={{ marginRight: 'auto' }}>Locking payroll needs a one-time setup.</span>
+          <button type="button" className="pr-link" onClick={() => void loadPayrollMonths()}>Try again</button>
         </div>
-        <button
-          onClick={handleRunPayroll}
-          disabled={runningPayroll}
-          title="Creates this month's Basic/Allowance for every full-time staff member plus any missing commission (delivered or credited-early cars), and posts them straight to the ledger — one action for everything owed this month"
-          className="text-sm px-4 py-2 rounded-lg bg-sky-500/15 border border-sky-500/40 text-sky-300 hover:bg-sky-500/25 transition-colors disabled:opacity-50 font-medium"
-        >
-          {runningPayroll ? 'Running...' : payrollResult !== null ? (payrollResult > 0 ? `Created ${payrollResult} payment${payrollResult !== 1 ? 's' : ''}` : 'Already up to date') : `Run Payroll — ${monthLabel}`}
-        </button>
-        {payrollSkipped.length > 0 && (
-          <p className="text-amber-400 text-xs w-full">
-            Payslip skipped (no Employee ID set) for: {payrollSkipped.join(', ')}
-          </p>
+      )}
+
+      <ol className="pr-steps" aria-label="Payroll steps">
+        <li className={`pr-step ${saved ? 'is-done' : 'is-now'}`}>
+          <span className="pr-step-n">{saved ? <Check size={15} /> : '1'}</span>
+          <span className="pr-step-text"><b>Check</b><span>{stepCheck}</span></span>
+        </li>
+        <li className={`pr-step ${saved ? 'is-done' : ''}`}>
+          <span className="pr-step-n">{saved ? <Check size={15} /> : '2'}</span>
+          <span className="pr-step-text"><b>Confirm</b><span>{stepConfirm}</span></span>
+        </li>
+        <li className={`pr-step ${saved ? (toPay.length ? 'is-now' : 'is-done') : ''}`}>
+          <span className="pr-step-n">{saved && !toPay.length && people.length ? <Check size={15} /> : '3'}</span>
+          <span className="pr-step-text"><b>Pay</b><span>{saved ? `${paidPeople} of ${people.length} paid` : 'After confirm'}</span></span>
+        </li>
+      </ol>
+
+      <div className="pr-stats">
+        <div className="pr-stat">
+          <span className="pr-stat-label">Total pay</span>
+          <b className="pr-stat-value">{formatRM(total)}</b>
+          <span className="pr-stat-sub">{saved ? 'Saved' : 'Draft'}</span>
+        </div>
+        <div className="pr-stat">
+          <span className="pr-stat-label">Commission</span>
+          <b className="pr-stat-value">{formatRM(commission)}</b>
+          <span className="pr-stat-sub">{carCount} {carCount === 1 ? 'car' : 'cars'}</span>
+        </div>
+        <div className="pr-stat">
+          <span className="pr-stat-label">Payslips</span>
+          <b className="pr-stat-value">{saved ? `${slipsMade.length} of ${slipsDue.length}` : `${slipsDue.length} due`}</b>
+          <span className={`pr-stat-sub ${missingIds.length ? 'is-orange' : ''}`}>{missingIds.length ? `${missingIds.length} need staff ID` : saved ? 'All made' : 'Made on confirm'}</span>
+        </div>
+        <div className="pr-stat">
+          <span className="pr-stat-label">Paid</span>
+          <b className="pr-stat-value">{saved ? `${paidPeople} of ${people.length}` : '–'}</b>
+          <span className={`pr-stat-sub ${saved && !toPay.length && people.length ? 'is-green' : ''}`}>{saved ? (toPay.length ? `${formatRM(toPayTotal)} to pay` : 'All paid') : 'After confirm'}</span>
+        </div>
+      </div>
+
+      {needs.length > 0 && (
+        <section className="pr-card pr-needs" aria-labelledby="pr-look">
+          <div className="pr-needs-head"><h2 id="pr-look">Needs a look</h2><span className="pr-count">{needs.length}</span></div>
+          {needs.map((n) => (
+            <div key={n.key} className="pr-need">
+              <span className={`pr-tone pr-tone-${n.tone}`}>
+                {n.icon === 'car' ? <CalendarDays size={18} aria-hidden="true" /> : n.icon === 'id' ? <Contact size={18} aria-hidden="true" /> : <AlertCircle size={18} aria-hidden="true" />}
+              </span>
+              <div className="pr-need-text"><span className="pr-need-title">{n.title}</span><span className="pr-need-sub">{n.sub}</span></div>
+              {n.btn && n.act ? <button type="button" className="pr-btn-line" onClick={n.act}>{n.btn}</button> : <span />}
+            </div>
+          ))}
+        </section>
+      )}
+
+      <div className="pr-main">
+        <section className="pr-card pr-list" aria-label="Staff pay">
+          <div className="pr-row pr-head-row" aria-hidden="true">
+            <span>Staff</span><span className="pr-right">Salary</span><span className="pr-right">Commission</span><span className="pr-right">Bonus</span><span className="pr-right">Total</span><span className="pr-right">Status</span>
+          </div>
+          {people.length === 0 && <p className="pr-muted" style={{ padding: 14 }}>No one is paid in {label}.</p>}
+          {people.map((p) => {
+            const [pillCls, pillTxt] = PILL[payStateOf(p)];
+            const cars = p.lines.length;
+            return (
+              <button key={p.userId} type="button" className={`pr-row ${current?.userId === p.userId ? 'is-sel' : ''} ${p.total ? '' : 'is-zero'}`} onClick={() => openPerson(p.userId)}>
+                <span className="pr-who pr-col-who">
+                  <span className="pr-ava">{initials(p.name)}</span>
+                  <span className="pr-who-text">
+                    <span className="pr-who-name">{p.name}</span>
+                    <span className="pr-who-sub">{ROLE_LABEL[p.role] ?? p.role}{cars ? ` · ${cars} ${cars === 1 ? 'car' : 'cars'}` : ''}</span>
+                  </span>
+                </span>
+                <span className="pr-right pr-col-salary">{dash(p.basic + p.allowance)}</span>
+                <span className="pr-right pr-col-comm">{dash(p.commission)}</span>
+                <span className="pr-right pr-col-bonus">{dash(p.bonus)}</span>
+                <span className="pr-right pr-col-total" style={{ fontWeight: 700 }}>{formatRM(p.total)}</span>
+                <span className="pr-right pr-col-status"><span className={`pr-pill ${pillCls}`}>{pillTxt}</span></span>
+              </button>
+            );
+          })}
+          {people.length > 0 && (
+            <div className="pr-row pr-total-row" aria-hidden="true">
+              <span style={{ fontWeight: 600 }}>Total</span><span /><span className="pr-right">{formatRM(commission)}</span><span /><span className="pr-right" style={{ fontWeight: 700, color: 'var(--pr-gold)' }}>{formatRM(total)}</span><span />
+            </div>
+          )}
+        </section>
+
+        <div className={`pr-sheet-back ${sheetOpen ? 'is-open' : ''}`} onClick={() => setSheetOpen(false)} />
+        {current && (
+          <PersonPanel
+            p={current}
+            open={sheetOpen}
+            onClose={() => setSheetOpen(false)}
+            month={month}
+            short={short}
+            nextOpenShort={shortMonth(nextOpen)}
+            locked={!!saved}
+            pill={PILL[payStateOf(current)]}
+            isDirector={isDirector}
+            carById={carById}
+            customers={customers}
+            early={early.filter((l) => l.userId === current.userId)}
+            payslip={payslipOf(current)}
+            staffId={staffIdOf(current)}
+            slipDraft={current.fullTime ? slipDraftFor(current) : null}
+            unpaid={unpaidOf(current)}
+            roleLabel={ROLE_LABEL[current.role] ?? current.role}
+            basicLabel={basicPayLabel(current.role as User['role'])}
+            onCountIn={(carId) => countIn(carId, month)}
+            onCountNext={(carId) => countIn(carId, shiftMonth(month, 1))}
+            onUndo={undoCount}
+            onPayslip={() => showPreview(current)}
+            onMakePayslip={() => openMakePayslip(current)}
+            onSettings={() => openEditFor(current.userId)}
+            onPay={goPay}
+          />
         )}
       </div>
 
-      {/* Staff rates — grouped into its own section per role, rather than one
-          flat list, so all salespeople sit together, all admins together, etc. */}
-      <div className="space-y-6">
-        {PAYROLL_ELIGIBLE_ROLES.map((role) => {
-          const roleStaff = staff.filter((u) => u.role === role);
-          if (roleStaff.length === 0) return null;
-          const RoleIcon = ROLE_ICON[role] ?? Settings;
-          const isCollapsed = collapsedRoles.has(role);
-          const roleTotal = roleStaff.reduce((s, u) => {
-            const { basic, allowance } = payrollAmountsFor(u);
-            const comm = u.role === 'salesperson' ? monthCommission(u.id) : 0;
-            return s + basic + allowance + comm;
-          }, 0);
-          return (
-            <div key={role} className="space-y-2.5">
-              <button
-                onClick={() => toggleRole(role)}
-                className="w-full flex items-center gap-1.5 text-gray-400 text-xs font-semibold uppercase tracking-wide hover:text-gray-200 transition-colors"
-              >
-                <ChevronDown size={13} className={`transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
-                <RoleIcon size={13} />{ROLE_LABEL[role]}s <span className="text-gray-600">({roleStaff.length})</span>
-                {isCollapsed && roleTotal > 0 && <span className="text-gray-500 normal-case font-normal ml-1">— {formatRM(roleTotal)} this month</span>}
-              </button>
-              {!isCollapsed && roleStaff.map((u) => {
-                const isFullTime = u.employmentType === 'full_time';
-                const wasRun = monthPayrollPayments.some((p) => p.recipientId === u.id && p.type !== 'campaign_bonus');
-                const { basic: effectiveBasic, allowance: allowanceAmount } = payrollAmountsFor(u);
-                const boostActive = !wasRun && isFullTime && !!u.temporaryBoost && !!u.temporaryBoostUntil && monthFilter <= u.temporaryBoostUntil;
-                const commissionCars = u.role === 'salesperson' ? monthSoldCarsFor(u.id) : [];
-                const intakeCars = u.role === 'salesperson' ? monthIntakeCarsFor(u.id) : [];
-                const sourcingCars = u.role === 'salesperson' ? monthSourcingCarsFor(u.id) : [];
-                const commission = commissionCars.reduce((s, c) => s + calcCommission(c), 0) +
-                  intakeCars.reduce((s, c) => s + (c.intakeCommission ?? 0), 0) +
-                  sourcingCars.reduce((s, c) => s + (c.sourceCommission ?? 0), 0);
-                const campaignBonus = campaignBonusFor(payments,u.id,monthFilter);
-                const totalPay = effectiveBasic + allowanceAmount + commission + campaignBonus;
-                const isCommissionExpanded = expandedCommission.has(u.id);
-                return (
-                  <div key={u.id} className="bg-card-gradient border border-obsidian-400/70 rounded-xl shadow-card p-4">
-                  <div className="flex items-center gap-4 flex-wrap">
-                    <div className="w-10 h-10 rounded-full bg-obsidian-600/60 border border-obsidian-400/40 flex items-center justify-center shrink-0">
-                      <RoleIcon size={16} className="text-gray-400" />
-                    </div>
-                    <div className="min-w-[140px]">
-                      <p className="text-white font-semibold text-sm">{u.name}</p>
-                      <p className="text-gray-500 text-xs">{ROLE_LABEL[u.role]}</p>
-                    </div>
-                    <div className="flex-1 min-w-[200px] space-y-1">
-                      <div className="flex items-center gap-4 flex-wrap text-xs">
-                        {effectiveBasic > 0 || allowanceAmount > 0 ? (
-                          <>
-                            {effectiveBasic > 0 && <span className="text-gray-400">{basicPayLabel(u.role)}: <span className="text-white font-medium">{formatRM(effectiveBasic)}</span></span>}
-                            {allowanceAmount > 0 && <span className="text-gray-400">Allowance: <span className="text-white font-medium">{formatRM(allowanceAmount)}</span></span>}
-                            {!wasRun && (u.salaryIncrement ?? 0) > 0 && <span className="text-purple-400">+{formatRM(u.salaryIncrement!)} increment</span>}
-                            {boostActive && <span className="text-amber-400">+{formatRM(u.temporaryBoost!)} boost (until {u.temporaryBoostUntil})</span>}
-                          </>
-                        ) : (
-                          <span className="text-gray-600">{isFullTime ? 'Not run for this month' : 'No fixed pay configured'}</span>
-                        )}
-                        {campaignBonus > 0 && <span className="text-amber-300">Campaign bonus: <span className="font-medium">{formatRM(campaignBonus)}</span></span>}
-                        {u.role === 'salesperson' && (
-                          commissionCars.length > 0 || intakeCars.length > 0 || sourcingCars.length > 0 ? (
-                            <button
-                              type="button"
-                              onClick={() => toggleCommission(u.id)}
-                              className="text-teal-400 hover:text-teal-300 flex items-center gap-1"
-                            >
-                              Commission: <span className="font-medium">{formatRM(commission)}</span>
-                              <ChevronDown size={11} className={`transition-transform ${isCommissionExpanded ? 'rotate-180' : ''}`} />
-                            </button>
-                          ) : (
-                            <span className="text-teal-400">Commission: <span className="font-medium">{formatRM(commission)}</span></span>
-                          )
-                        )}
-                      </div>
-                      {(effectiveBasic > 0 || allowanceAmount > 0 || commission > 0 || campaignBonus > 0) && (
-                        <p className="text-gray-500 text-[11px]">Total this month: <span className="text-white font-semibold">{formatRM(totalPay)}</span></p>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      <button
-                        onClick={() => openPayslip(u)}
-                        className="text-xs text-sky-400 hover:text-sky-300 font-medium flex items-center gap-1"
-                      >
-                        <FileText size={12} />Payslip
-                      </button>
-                      <button
-                        onClick={() => openEdit(u)}
-                        className="text-xs text-gold-400 hover:text-gold-300 font-medium flex items-center gap-1"
-                      >
-                        <Edit2 size={12} />Edit Rate
-                      </button>
-                    </div>
-                  </div>
-                  {isCommissionExpanded && (commissionCars.length > 0 || intakeCars.length > 0 || sourcingCars.length > 0) && (
-                    <div className="mt-3 pt-3 border-t border-obsidian-400/30 space-y-1.5">
-                      {commissionCars.map((c) => (
-                        <div key={c.id} className="flex items-center justify-between text-xs px-1">
-                          <span className="text-gray-400">
-                            {c.year} {c.make} {c.model}{c.carPlate ? ` (${c.carPlate})` : ''}
-                            {c.commissionCreditedEarly && <span className="text-emerald-400 ml-1.5">· credited early</span>}
-                          </span>
-                          <span className="text-teal-400 font-medium">{formatRM(calcCommission(c))}</span>
-                        </div>
-                      ))}
-                      {intakeCars.map((c) => (
-                        <div key={`intake-${c.id}`} className="flex items-center justify-between text-xs px-1">
-                          <span className="text-gray-400">
-                            {c.year} {c.make} {c.model}{c.carPlate ? ` (${c.carPlate})` : ''}
-                            <span className="text-blue-400 ml-1.5">· trade-in intake</span>
-                          </span>
-                          <span className="text-teal-400 font-medium">{formatRM(c.intakeCommission ?? 0)}</span>
-                        </div>
-                      ))}
-                      {sourcingCars.map((c) => (
-                        <div key={`source-${c.id}`} className="flex items-center justify-between text-xs px-1">
-                          <span className="text-gray-400">
-                            {c.year} {c.make} {c.model}{c.carPlate ? ` (${c.carPlate})` : ''}
-                            <span className="text-indigo-400 ml-1.5">· sourcing</span>
-                          </span>
-                          <span className="text-teal-400 font-medium">{formatRM(c.sourceCommission ?? 0)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* This month's payments, grouped per person — basic/allowance/commission
-          are separate Payment records under the hood (different ledger
-          expense accounts, different trigger points), but what actually goes
-          out is one bank transfer per person, so that's what's shown up
-          front — click to see which payments make it up. */}
-      {(() => {
-        const monthCommissionPayments = payments.filter(
-          (p) => p.type === 'salesman_commission' && monthSoldCars.some((c) => c.id === p.carId)
-        );
-        const recipientIds = [...new Set([
-          ...monthPayrollPayments.map((p) => p.recipientId),
-          ...monthCommissionPayments.map((p) => p.recipientId),
-        ])];
-        if (recipientIds.length === 0) return null;
-        return (
-          <div className="space-y-2">
-            <p className="text-gray-400 text-xs font-semibold uppercase tracking-wide">Payments — {monthLabel}</p>
-            <div className="bg-card-gradient border border-obsidian-400/70 rounded-xl shadow-card divide-y divide-obsidian-400/30">
-              {recipientIds.map((uid) => {
-                const recipientPayments = [...monthPayrollPayments, ...monthCommissionPayments].filter((p) => p.recipientId === uid);
-                if (recipientPayments.length === 0) return null;
-                const total = recipientPayments.reduce((s, p) => s + p.amount, 0);
-                const paidCount = recipientPayments.filter((p) => p.status === 'transferred').length;
-                const payStatus = paidCount === recipientPayments.length ? 'paid' : paidCount === 0 ? 'pending' : 'partial';
-                const isExpanded = expandedPayments.has(uid);
-                return (
-                  <div key={uid} className="px-4 py-3">
-                    <button type="button" onClick={() => togglePayments(uid)} className="w-full flex items-center justify-between text-sm text-left">
-                      <div className="flex items-center gap-1.5">
-                        <ChevronDown size={13} className={`text-gray-500 transition-transform ${isExpanded ? '' : '-rotate-90'}`} />
-                        <div>
-                          <p className="text-white font-medium">{recipientPayments[0].recipientName}</p>
-                          <p className="text-gray-500 text-xs">Total Transfer</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span className="text-white font-semibold">{formatRM(total)}</span>
-                        {payStatus === 'paid' && <span className="flex items-center gap-1 text-emerald-400 text-xs"><CheckCircle2 size={13} />Paid</span>}
-                        {payStatus === 'pending' && <span className="flex items-center gap-1 text-amber-400 text-xs"><Clock size={13} />Pending</span>}
-                        {payStatus === 'partial' && <span className="flex items-center gap-1 text-amber-400 text-xs"><Clock size={13} />{paidCount}/{recipientPayments.length} Paid</span>}
-                      </div>
-                    </button>
-                    {isExpanded && (
-                      <div className="mt-2.5 pt-2.5 border-t border-obsidian-400/30 space-y-1.5 pl-[19px]">
-                        {recipientPayments.map((p) => (
-                          <div key={p.id} className="flex items-center justify-between text-xs">
-                            <span className="text-gray-400">{p.description}</span>
-                            <div className="flex items-center gap-2">
-                              <span className="text-gray-300 font-medium">{formatRM(p.amount)}</span>
-                              {p.status === 'transferred' ? (
-                                <span className="text-emerald-400">Paid</span>
-                              ) : (
-                                <span className="text-amber-400">Pending</span>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+      {/* Confirm and lock */}
+      <Modal isOpen={dialog === 'confirm'} onClose={closeDialog} title={`Confirm ${label} payroll?`}
+        footer={<div className="flex gap-3">
+          <button type="button" onClick={closeDialog} disabled={busy} className="flex-1 px-4 py-2.5 btn-ghost rounded-lg text-sm">Cancel</button>
+          <button type="button" onClick={runConfirm} disabled={busy} className="flex-[1.4] px-4 py-2.5 btn-gold rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-2"><LockIcon size={15} />{busy ? 'Saving…' : 'Confirm and lock'}</button>
+        </div>}>
+        <div className="pr-dialog">
+          <div className="pr-sum">
+            <div className="pr-sum-row"><span>People</span><b>{people.filter((p) => p.total > 0).length}</b></div>
+            <div className="pr-sum-row"><span>Total pay</span><b className="is-gold">{formatRM(total)}</b></div>
+            <div className="pr-sum-row"><span>Payslips</span><b>{confirmPreview?.slips ?? 0} now{missingIds.length ? ` · ${missingIds.length} after staff ID` : ''}</b></div>
+            <div className="pr-sum-row"><span>New bills</span><b>{confirmPreview?.bills ?? 0}</b></div>
           </div>
-        );
-      })()}
+          <p className="pr-note pr-note-gold" style={{ margin: 0 }}><LockIcon />{short} locks. Later fixes go to {shortMonth(nextOpen)}.</p>
+          <p className="pr-muted" style={{ margin: 0 }}>You can unlock until the first payment.</p>
+          {dialogError && <p className="pr-note pr-note-red" style={{ margin: 0 }}>{dialogError}</p>}
+        </div>
+      </Modal>
 
+      {/* Old month: save it as it is */}
+      <Modal isOpen={dialog === 'as_is'} onClose={closeDialog} title={`Lock ${label} as it is?`}
+        footer={<div className="flex gap-3">
+          <button type="button" onClick={closeDialog} disabled={busy} className="flex-1 px-4 py-2.5 btn-ghost rounded-lg text-sm">Cancel</button>
+          <button type="button" onClick={runLockAsIs} disabled={busy} className="flex-1 px-4 py-2.5 btn-gold rounded-lg text-sm font-semibold">{busy ? 'Saving…' : 'Lock'}</button>
+        </div>}>
+        <div className="pr-dialog">
+          <div className="pr-sum">
+            <div className="pr-sum-row"><span>People</span><b>{people.filter((p) => p.total > 0).length}</b></div>
+            <div className="pr-sum-row"><span>Total pay</span><b className="is-gold">{formatRM(total)}</b></div>
+            <div className="pr-sum-row"><span>New bills or payslips</span><b>None</b></div>
+          </div>
+          {dialogError && <p className="pr-note pr-note-red" style={{ margin: 0 }}>{dialogError}</p>}
+        </div>
+      </Modal>
 
-      {/* Edit rate modal */}
+      {/* Unlock */}
+      <Modal isOpen={dialog === 'unlock'} onClose={closeDialog} title={`Unlock ${label}?`}
+        footer={<div className="flex gap-3">
+          <button type="button" onClick={closeDialog} disabled={busy} className="flex-1 px-4 py-2.5 btn-ghost rounded-lg text-sm">Cancel</button>
+          <button type="button" onClick={runUnlock} disabled={busy} className="flex-1 px-4 py-2.5 btn-gold rounded-lg text-sm font-semibold">{busy ? 'Unlocking…' : 'Unlock'}</button>
+        </div>}>
+        <div className="pr-dialog">
+          <p className="pr-muted" style={{ margin: 0 }}>Numbers can change until you confirm again. Bills and payslips already made stay.</p>
+          {dialogError && <p className="pr-note pr-note-red" style={{ margin: 0 }}>{dialogError}</p>}
+        </div>
+      </Modal>
+
+      {/* Pay settings */}
       <Modal
         isOpen={!!editTarget}
         onClose={() => setEditTarget(null)}
-        title={editTarget ? `${editTarget.name} — Payroll Rate` : ''}
+        title={editTarget ? `${editTarget.name} — Pay settings` : ''}
         footer={
           <div className="flex gap-3">
             <button onClick={() => setEditTarget(null)} className="flex-1 px-4 py-2.5 btn-ghost rounded-lg text-sm">Cancel</button>
-            <button onClick={saveRates} className="flex-1 px-4 py-2.5 btn-gold rounded-lg text-sm font-medium">Save</button>
+            {isDirector && <button onClick={saveRates} className="flex-1 px-4 py-2.5 btn-gold rounded-lg text-sm font-medium">Save</button>}
           </div>
         }
       >
         {editTarget && (
           <div className="space-y-4">
-            <p className="text-gray-400 text-xs font-semibold uppercase tracking-wide">Payslip Info</p>
             <div className="grid grid-cols-2 gap-3">
-              <FormField label="Employee ID">
+              <FormField label="Staff ID">
                 <input type="text" className={inputCls()} value={form.employeeId} placeholder="ADU-0007"
                   onChange={(e) => setForm({ ...form, employeeId: e.target.value })} />
               </FormField>
-              <FormField label="Designation">
+              <FormField label="Position">
                 <input type="text" className={inputCls()} value={form.position} placeholder="Sales Advisor"
                   onChange={(e) => setForm({ ...form, position: e.target.value })} />
               </FormField>
@@ -615,12 +618,12 @@ export default function Payroll() {
                 <input type="text" className={inputCls()} value={form.department} placeholder="Sales"
                   onChange={(e) => setForm({ ...form, department: e.target.value })} />
               </FormField>
-              <FormField label="Joining Date">
+              <FormField label="Joined">
                 <input type="date" className={inputCls()} value={form.joiningDate}
                   onChange={(e) => setForm({ ...form, joiningDate: e.target.value })} />
               </FormField>
             </div>
-            <FormField label="Employment Type">
+            <FormField label="Type">
               <div className="flex gap-2">
                 {(['commission_only', 'full_time'] as const).map((et) => (
                   <button
@@ -633,7 +636,7 @@ export default function Payroll() {
                         : 'bg-obsidian-700/60 border-obsidian-400/60 text-gray-400 hover:text-gray-200'
                     }`}
                   >
-                    {et === 'full_time' ? 'Full-Time' : editTarget.role === 'salesperson' ? 'Commission Only' : 'No Fixed Pay'}
+                    {et === 'full_time' ? 'Full-time' : editTarget.role === 'salesperson' ? 'Commission only' : 'No fixed pay'}
                   </button>
                 ))}
               </div>
@@ -648,64 +651,61 @@ export default function Payroll() {
                   <input type="number" className={inputCls()} value={form.allowance} min={0}
                     onChange={(e) => setForm({ ...form, allowance: Number(e.target.value) })} />
                 </FormField>
-                <FormField label="Increment (RM/mo, permanent)">
+                <FormField label="Increment (RM/mo)">
                   <input type="number" className={inputCls()} value={form.salaryIncrement} min={0}
                     onChange={(e) => setForm({ ...form, salaryIncrement: Number(e.target.value) })} />
                 </FormField>
-                <FormField label="Temporary Boost (RM/mo)">
+                <FormField label="Temporary boost (RM/mo)">
                   <input type="number" className={inputCls()} value={form.temporaryBoost} min={0}
                     onChange={(e) => setForm({ ...form, temporaryBoost: Number(e.target.value) })} />
                 </FormField>
                 {form.temporaryBoost > 0 && (
-                  <FormField label="Boost Active Until" error={errors.temporaryBoostUntil} className="col-span-2">
+                  <FormField label="Boost until" error={errors.temporaryBoostUntil} className="col-span-2">
                     <input type="month" className={inputCls(errors.temporaryBoostUntil)} value={form.temporaryBoostUntil}
                       onChange={(e) => setForm({ ...form, temporaryBoostUntil: e.target.value })} />
-                    <p className="text-gray-500 text-[11px] mt-1">Boost applies to payroll through this month, then stops on its own.</p>
                   </FormField>
                 )}
               </div>
             )}
+            <p className="text-gray-500 text-xs">Locked months keep their saved pay.</p>
           </div>
         )}
       </Modal>
 
-      {/* Generate payslip */}
+      {/* Make a payslip for a locked month (from the saved numbers) */}
       <Modal
         isOpen={!!payslipTarget}
         onClose={() => setPayslipTarget(null)}
-        title={payslipTarget ? `Generate Payslip — ${payslipTarget.name}` : ''}
+        title={payslipTarget ? `Payslip — ${payslipTarget.name}` : ''}
         maxWidth="max-w-xl"
         footer={
           <div className="space-y-2">
             {payslipError && <p className="text-red-400 text-xs">{payslipError}</p>}
             <div className="flex gap-3">
               <button onClick={() => setPayslipTarget(null)} className="flex-1 px-4 py-2.5 btn-ghost rounded-lg text-sm">Cancel</button>
-              <button onClick={handleGeneratePayslip} className="flex-1 px-4 py-2.5 btn-gold rounded-lg text-sm font-medium">Generate & Preview</button>
+              <button onClick={handleGeneratePayslip} className="flex-1 px-4 py-2.5 btn-gold rounded-lg text-sm font-medium">Make payslip</button>
             </div>
           </div>
         }
       >
         {payslipTarget && (
           <div className="space-y-4">
-            <p className="text-gray-500 text-xs">Pay period: {monthFilter} — EPF/SOCSO/EIS/PCB are pre-filled estimates (percentage/bracket-based, single/no-dependents assumed for PCB), review before generating.</p>
             <div className="grid grid-cols-2 gap-3">
-              <FormField label="Pay Date">
+              <FormField label="Pay date">
                 <input type="date" className={inputCls()} value={payslipForm.payDate}
                   onChange={(e) => setPayslipForm({ ...payslipForm, payDate: e.target.value })} />
               </FormField>
-              <FormField label="Payment Method">
+              <FormField label="Paid by">
                 <input type="text" className={inputCls()} value={payslipForm.paymentMethod}
                   onChange={(e) => setPayslipForm({ ...payslipForm, paymentMethod: e.target.value })} />
               </FormField>
             </div>
-
-            <p className="text-gray-400 text-xs font-semibold uppercase tracking-wide">Earnings (RM)</p>
             <div className="grid grid-cols-2 gap-3">
               <FormField label={basicPayLabel(payslipTarget.role)}>
                 <input type="number" className={inputCls()} value={payslipForm.basicSalary} min={0}
                   onChange={(e) => setPayslipForm({ ...payslipForm, basicSalary: Number(e.target.value) })} />
               </FormField>
-              <FormField label="Sales Commission">
+              <FormField label="Commission">
                 <input type="number" className={inputCls()} value={payslipForm.salesCommission} min={0}
                   onChange={(e) => setPayslipForm({ ...payslipForm, salesCommission: Number(e.target.value) })} />
               </FormField>
@@ -718,16 +718,12 @@ export default function Payroll() {
                   onChange={(e) => setPayslipForm({ ...payslipForm, allowance: Number(e.target.value) })} />
               </FormField>
             </div>
-
-            <div className="flex items-center justify-between">
-              <p className="text-gray-400 text-xs font-semibold uppercase tracking-wide">Deductions (RM)</p>
-              <label className="flex items-center gap-1.5 text-xs text-amber-400 cursor-pointer">
-                <input type="checkbox" checked={payslipForm.onProbation} onChange={(e) => toggleProbation(e.target.checked)} />
-                On probation — don't declare EPF/SOCSO/EIS yet
-              </label>
-            </div>
+            <label className="flex items-center gap-2 text-sm text-amber-300 cursor-pointer">
+              <input type="checkbox" checked={payslipForm.onProbation} onChange={(e) => toggleProbation(e.target.checked)} />
+              On probation (no EPF, SOCSO, EIS)
+            </label>
             <div className="grid grid-cols-2 gap-3">
-              <FormField label="EPF (Employee)">
+              <FormField label="EPF">
                 <input type="number" className={inputCls()} value={payslipForm.epfEmployee} min={0} disabled={payslipForm.onProbation}
                   onChange={(e) => setPayslipForm({ ...payslipForm, epfEmployee: Number(e.target.value) })} />
               </FormField>
@@ -739,53 +735,143 @@ export default function Payroll() {
                 <input type="number" className={inputCls()} value={payslipForm.eisEmployee} min={0} disabled={payslipForm.onProbation}
                   onChange={(e) => setPayslipForm({ ...payslipForm, eisEmployee: Number(e.target.value) })} />
               </FormField>
-              <FormField label="PCB / Tax">
+              <FormField label="PCB">
                 <input type="number" className={inputCls()} value={payslipForm.pcbTax} min={0}
                   onChange={(e) => setPayslipForm({ ...payslipForm, pcbTax: Number(e.target.value) })} />
               </FormField>
-              <FormField label="Other Deduction" className="col-span-2">
+              <FormField label="Other deduction" className="col-span-2">
                 <input type="number" className={inputCls()} value={payslipForm.otherDeduction} min={0}
                   onChange={(e) => setPayslipForm({ ...payslipForm, otherDeduction: Number(e.target.value) })} />
               </FormField>
             </div>
-
-            {!payslipForm.onProbation && (
-              <>
-                <p className="text-gray-400 text-xs font-semibold uppercase tracking-wide">Employer Contribution (RM)</p>
-                <div className="grid grid-cols-3 gap-3">
-                  <FormField label="EPF">
-                    <input type="number" className={inputCls()} value={payslipForm.epfEmployer} min={0}
-                      onChange={(e) => setPayslipForm({ ...payslipForm, epfEmployer: Number(e.target.value) })} />
-                  </FormField>
-                  <FormField label="SOCSO">
-                    <input type="number" className={inputCls()} value={payslipForm.socsoEmployer} min={0}
-                      onChange={(e) => setPayslipForm({ ...payslipForm, socsoEmployer: Number(e.target.value) })} />
-                  </FormField>
-                  <FormField label="EIS">
-                    <input type="number" className={inputCls()} value={payslipForm.eisEmployer} min={0}
-                      onChange={(e) => setPayslipForm({ ...payslipForm, eisEmployer: Number(e.target.value) })} />
-                  </FormField>
-                </div>
-              </>
-            )}
           </div>
         )}
       </Modal>
 
-      {/* Payslip print preview */}
       {previewPayslip && (() => {
-        const employee = users.find((u) => u.id === previewPayslip.userId);
+        const employee = userById.get(previewPayslip.slip.userId);
         if (!employee) return null;
-        const ytd = computeYtdForPayslip(payslips, employee.id, previewPayslip.payPeriodStart);
-        return (
-          <PayslipPreviewOverlay
-            payslip={previewPayslip}
-            employee={employee}
-            ytd={ytd}
-            onClose={() => setPreviewPayslip(null)}
-          />
-        );
+        const list = previewPayslip.draft ? [previewPayslip.slip, ...payslips] : payslips;
+        const ytd = computeYtdForPayslip(list, employee.id, previewPayslip.slip.payPeriodStart);
+        return <PayslipPreviewOverlay payslip={previewPayslip.slip} employee={employee} ytd={ytd} onClose={() => setPreviewPayslip(null)} />;
       })()}
     </div>
+  );
+}
+
+// ── One person's pay ─────────────────────────────────────────────────
+function PersonPanel(props: {
+  p: PayrollPerson; open: boolean; onClose: () => void; month: string; short: string; nextOpenShort: string; locked: boolean;
+  pill: [string, string]; isDirector: boolean; carById: Map<string, Car>; customers: Customer[]; early: PayLine[];
+  payslip?: Payslip; staffId?: string; slipDraft: ReturnType<typeof computePayslipDraft> | null; unpaid: number; roleLabel: string; basicLabel: string;
+  onCountIn: (carId: string) => void; onCountNext: (carId: string) => void; onUndo: (carId: string) => void;
+  onPayslip: () => void; onMakePayslip: () => void; onSettings: () => void; onPay: () => void;
+}) {
+  const { p, locked, isDirector, carById, customers } = props;
+  const slip = props.payslip ?? props.slipDraft;
+  const deductions = slip ? [
+    ['EPF', slip.epfEmployee], ['SOCSO', slip.socsoEmployee], ['EIS', slip.eisEmployee], ['PCB', slip.pcbTax], ['Other', slip.otherDeduction],
+  ].filter(([, v]) => (v as number) > 0) as [string, number][] : [];
+  const gross = slip ? slip.basicSalary + slip.allowance + slip.salesCommission + slip.performanceBonus : 0;
+  const takeHome = slip ? gross - deductions.reduce((s, [, v]) => s + v, 0) : 0;
+  const lineDate = (l: PayLine) => {
+    const car = carById.get(l.carId);
+    if (!car) return '';
+    return l.kind === 'deal' ? dayMonth(realDeliveryDate(car, customers)) : dayMonth(car.carInDate);
+  };
+  return (
+    <aside className={`pr-card pr-detail ${props.open ? 'is-open' : ''}`} aria-label={`${p.name} pay`}>
+      <span className="pr-sheet-grip" aria-hidden="true" />
+      <div className="pr-detail-head">
+        <span className="pr-ava">{initials(p.name)}</span>
+        <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, marginRight: 'auto' }}>
+          <span className="pr-detail-name">{p.name}</span>
+          <span className="pr-who-sub">{props.roleLabel} · {props.staffId || 'no staff ID'}</span>
+        </div>
+        <span className={`pr-pill ${props.pill[0]}`}>{props.pill[1]}</span>
+        <button type="button" className="pr-icon pr-sheet-close" aria-label="Close" onClick={props.onClose}><X size={18} /></button>
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <span className="pr-who-sub">{payrollMonthLabel(props.month).split(' ')[0]} pay</span>
+        <b className="pr-big">{formatRM(p.total)}</b>
+      </div>
+
+      <div className="pr-lines">
+        <div className="pr-line"><span>{props.basicLabel}</span><b>{dash(p.basic)}</b></div>
+        <div className="pr-line"><span>Allowance</span><b>{dash(p.allowance)}</b></div>
+        <div className="pr-line"><span>Commission</span><b>{dash(p.commission)}</b></div>
+        <div className="pr-line"><span>Bonus</span><b>{dash(p.bonus)}</b></div>
+      </div>
+
+      {(p.lines.length > 0 || props.early.length > 0) && (
+        <div className="pr-section">
+          <span className="pr-section-title">Cars · {p.lines.length}</span>
+          {p.lines.map((l) => {
+            const car = carById.get(l.carId);
+            const movable = !locked && isDirector && l.kind === 'deal' && !l.late && !!car;
+            return (
+              <div key={l.key} className="pr-car">
+                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                  <span className="pr-car-plate">
+                    {l.plate ?? car?.carPlate ?? carName(car)}
+                    {l.late && <span className="pr-tag">Late from {shortMonth(l.month)}</span>}
+                    {l.counted && !l.late && <span className="pr-tag">Counted in {shortMonth(l.month)}</span>}
+                    {l.kind === 'intake' && <span className="pr-tag is-grey">Trade-in</span>}
+                    {l.kind === 'sourcing' && <span className="pr-tag is-grey">Sourcing</span>}
+                  </span>
+                  <span className="pr-car-sub">{carName(car)}{lineDate(l) ? ` · ${lineDate(l)}` : ''}</span>
+                </div>
+                <span className="pr-num" style={{ fontSize: 14 }}>{formatRM(l.amount)}</span>
+                {locked ? <span className="pr-lock" title="Locked"><Lock size={15} aria-hidden="true" /></span>
+                  : movable && l.counted ? <button type="button" className="pr-icon" aria-label={`Undo, back to its delivery month`} title="Undo" onClick={() => props.onUndo(l.carId)}><Undo2 size={16} /></button>
+                  : movable ? <button type="button" className="pr-icon" aria-label={`Count in ${shortMonth(shiftMonth(props.month, 1))}`} title={`Count in ${shortMonth(shiftMonth(props.month, 1))}`} onClick={() => props.onCountNext(l.carId)}><ArrowRightLeft size={16} /></button>
+                  : <span />}
+              </div>
+            );
+          })}
+          {props.early.map((l) => {
+            const car = carById.get(l.carId);
+            return (
+              <div key={`early-${l.key}`} className="pr-suggest">
+                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                  <span style={{ fontSize: 14, fontWeight: 600 }}>{l.plate ?? carName(car)} · {formatRM(l.amount)}</span>
+                  <span className="pr-car-sub">{carName(car)} · delivered {car ? dayMonth(realDeliveryDate(car, customers)) : ''}</span>
+                </div>
+                {isDirector && <button type="button" className="pr-btn-line" onClick={() => props.onCountIn(l.carId)}>Count in {props.short}</button>}
+              </div>
+            );
+          })}
+          {locked && <span className="pr-muted"><Lock size={14} aria-hidden="true" />Locked. Fixes go to {props.nextOpenShort}.</span>}
+        </div>
+      )}
+
+      <div className="pr-section">
+        <span className="pr-section-title">{props.payslip ? 'Payslip' : locked ? 'Payslip' : 'Payslip preview'}</span>
+        {!p.fullTime ? (
+          <span className="pr-muted">Commission only · no payslip</span>
+        ) : !props.payslip && !props.staffId ? (
+          <div className="pr-note pr-note-orange">
+            <span style={{ marginRight: 'auto' }}>Needs a staff ID</span>
+            {isDirector && <button type="button" className="pr-btn-line" onClick={props.onSettings}>Add ID</button>}
+          </div>
+        ) : slip ? (
+          <div className="pr-lines">
+            {deductions.map(([k, v]) => <div key={k} className="pr-line"><span>{k}</span><b>− {formatRM(v)}</b></div>)}
+            <div className="pr-line is-total"><span>Take home</span><b>{formatRM(takeHome)}</b></div>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="pr-buttons">
+        {p.fullTime && (props.payslip || props.staffId) && (
+          locked && !props.payslip && isDirector
+            ? <button type="button" className="pr-btn-glass" onClick={props.onMakePayslip}><FileText size={16} />Make payslip</button>
+            : <button type="button" className="pr-btn-glass" onClick={props.onPayslip}><FileText size={16} />{props.payslip ? 'Payslip' : 'Preview'}</button>
+        )}
+        <button type="button" className="pr-btn-glass" onClick={props.onSettings}>Pay settings</button>
+        {locked && props.unpaid > 0 && <button type="button" className="pr-btn-gold pr-wide" onClick={props.onPay}>Pay {formatRM(props.unpaid)}</button>}
+      </div>
+    </aside>
   );
 }

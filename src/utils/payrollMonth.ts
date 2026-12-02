@@ -1,0 +1,314 @@
+import type { Car, Customer, JournalEntry, Payment, Payslip, User } from '../types';
+import { salesCommission } from './salesCommission';
+import { collectMonthlyPayroll, effectiveMonthlyBasic, getCommissionMonth, getProrationFactor, PAYROLL_ELIGIBLE_ROLES } from './generatePayments';
+import { campaignBonusFor } from './campaignPayroll';
+import { buildPayableRecognizedEntry, LEDGER_ACCOUNTS } from './generateJournalEntries';
+import { computePayslipDraft, findExistingPayslip, generatePayslipNo } from './payslip';
+import { generateId } from './format';
+
+// A payroll month is a draft until the Director confirms it. Confirming makes
+// the bills, the pay books entries and the payslips, then saves every person's
+// numbers and locks the month. A locked month always shows what was saved and
+// is never worked out again. Anything that turns up later for a locked month
+// is paid in the next open month as "Late from <month>".
+
+// Full Confirm starts here. Older months can only be saved as they are,
+// so an old month never makes new bills.
+export const FULL_CONFIRM_FROM = '2026-11';
+// Cars delivered in the first days of the next month are offered for this month.
+export const EARLY_DAYS = 7;
+
+export type PayLineKind = 'deal' | 'intake' | 'sourcing';
+export interface PayLine {
+  key: string;            // `${kind}:${carId}` — one pay line per car and kind, ever
+  kind: PayLineKind;
+  carId: string;
+  userId: string;         // '' when the car has no salesperson yet
+  month: string;          // 'YYYY-MM' the line belongs to
+  amount: number;
+  label: string;
+  plate?: string;
+  billId?: string;
+  late?: boolean;         // belongs to an earlier, locked month
+  counted?: boolean;      // the Director chose the month ("count in month")
+}
+export interface PayrollPerson {
+  userId: string;
+  name: string;
+  role: string;
+  staffId?: string;
+  fullTime: boolean;
+  basic: number;
+  allowance: number;
+  bonus: number;
+  commission: number;
+  total: number;
+  lines: PayLine[];
+  paymentIds: string[];
+  payslipId?: string;
+}
+export interface PayrollMonth {
+  id: string;
+  month: string;
+  mode: 'confirmed' | 'as_is';
+  total: number;
+  people: PayrollPerson[];
+  paymentIds: string[];
+  lockedBy: string;
+  lockedAt: string;
+}
+export interface PayrollDraft {
+  month: string;
+  people: PayrollPerson[];
+  total: number;
+  commission: number;
+  noSalesperson: PayLine[];
+  early: PayLine[];
+}
+
+const cents = (n: number) => Math.round(n * 100);
+const sum = (ns: number[]) => ns.reduce((s, n) => s + cents(n), 0) / 100;
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+export function shiftMonth(month: string, by: number): string {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + by, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+// Same wording the salary bills use, so bills are found by their month.
+export function payrollMonthLabel(month: string): string {
+  return new Date(`${month}-01T00:00:00`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+}
+export function lockedMessage(month: string): string {
+  return `${payrollMonthLabel(month)} payroll is locked.`;
+}
+
+const dealCustomerOf = (car: Car, customers: Customer[]) =>
+  customers.find(c => c.interestedCarId === car.id && (c.cashWorkOrder || c.loanWorkOrder));
+
+// When the car really changed hands, ignoring any "count in month" choice.
+export function realDeliveryDate(car: Car, customers: Customer[]): string {
+  return dealCustomerOf(car, customers)?.deliveredAt ?? car.finalDeal?.submittedAt ?? car.dateAdded;
+}
+
+// The bill that is paid for this car and kind. A paid bill wins, then one
+// still owed; a replaced or duplicate bill is never the one counted.
+function billFor(payments: Payment[], type: string, carId: string): Payment | undefined {
+  const bills = payments.filter(p => p.type === type && p.carId === carId);
+  return bills.find(p => p.status === 'transferred') ?? bills.find(p => !p.obligationReplaced) ?? bills[0];
+}
+
+// Every pay line one car gives. With payments, an existing bill's amount and
+// person are used, since bills are never worked out again. Without payments,
+// the car's own fields are used (for the lock check).
+export function carPayLines(car: Car, customers: Customer[], payments: Payment[] = []): PayLine[] {
+  const lines: PayLine[] = [];
+  const base = { carId: car.id, label: `${car.year ?? ''} ${car.make ?? ''} ${car.model ?? ''}`.trim(), plate: car.carPlate || undefined };
+  if (car.status === 'delivered' || car.commissionCreditedEarly) {
+    const bill = billFor(payments, 'salesman_commission', car.id);
+    lines.push({
+      ...base, key: `deal:${car.id}`, kind: 'deal', month: getCommissionMonth(car, customers),
+      userId: bill?.recipientId || car.assignedSalesperson || dealCustomerOf(car, customers)?.assignedSalesId || '',
+      amount: bill ? bill.amount : salesCommission(car, customers), billId: bill?.id,
+      counted: !!car.commissionCreditedEarly && !!car.commissionCreditedMonth,
+    });
+  }
+  if ((car.intakeCommission ?? 0) > 0 && car.assignedSalesperson && car.status !== 'coming_soon' && car.carInDate) {
+    const bill = billFor(payments, 'intake_bonus', car.id);
+    lines.push({ ...base, key: `intake:${car.id}`, kind: 'intake', month: car.carInDate.slice(0, 7),
+      userId: bill?.recipientId || car.assignedSalesperson, amount: bill ? bill.amount : car.intakeCommission!, billId: bill?.id });
+  }
+  if (car.sourceType === 'internal' && car.sourceSalesmanId && (car.sourceCommission ?? 0) > 0 && car.status !== 'coming_soon' && car.carInDate) {
+    const bill = billFor(payments, 'source_commission', car.id);
+    lines.push({ ...base, key: `sourcing:${car.id}`, kind: 'sourcing', month: car.carInDate.slice(0, 7),
+      userId: bill?.recipientId || car.sourceSalesmanId, amount: bill ? bill.amount : car.sourceCommission!, billId: bill?.id });
+  }
+  return lines.filter(l => l.amount > 0);
+}
+
+export function savedLineMonths(locked: PayrollMonth[]): Map<string, string> {
+  const saved = new Map<string, string>();
+  for (const m of locked) for (const p of m.people) for (const l of p.lines) if (!saved.has(l.key)) saved.set(l.key, m.month);
+  return saved;
+}
+
+function firstOpenAfter(month: string, lockedMonths: Set<string>): string {
+  let next = shiftMonth(month, 1);
+  for (let i = 0; i < 240 && lockedMonths.has(next); i++) next = shiftMonth(next, 1);
+  return next;
+}
+
+function personPay(u: User, month: string, lines: PayLine[], payments: Payment[], payslips: Payslip[]): PayrollPerson {
+  const fullTime = u.employmentType === 'full_time';
+  const label = payrollMonthLabel(month);
+  const salaryBills = payments.filter(p => p.recipientId === u.id && (p.type === 'salary' || p.type === 'allowance') && !!p.description?.endsWith(label));
+  const bonusBills = payments.filter(p => p.type === 'campaign_bonus' && p.recipientId === u.id && p.bonusMonth === month);
+  const salary = salaryBills.find(p => p.type === 'salary');
+  const allowanceBill = salaryBills.find(p => p.type === 'allowance');
+  // Once a bill exists, the bill is the number. Before that, the current rate.
+  const basic = salary || allowanceBill ? salary?.amount ?? 0 : fullTime ? effectiveMonthlyBasic(u, month) : 0;
+  const allowance = salary || allowanceBill ? allowanceBill?.amount ?? 0 : fullTime ? round2((u.allowance ?? 0) * getProrationFactor(u, month)) : 0;
+  const mine = u.role === 'salesperson' ? lines.filter(l => l.userId === u.id) : [];
+  const commission = sum(mine.map(l => l.amount));
+  const bonus = campaignBonusFor(payments, u.id, month);
+  const paymentIds = [...new Set([...salaryBills, ...bonusBills].map(p => p.id).concat(mine.flatMap(l => (l.billId ? [l.billId] : []))))];
+  return {
+    userId: u.id, name: u.name, role: u.role, staffId: u.employeeId || undefined, fullTime,
+    basic, allowance, bonus, commission, total: sum([basic, allowance, commission, bonus]),
+    lines: mine, paymentIds, payslipId: findExistingPayslip(payslips, u.id, month)?.id,
+  };
+}
+
+// The live numbers for an open month.
+export function draftPayroll(o: {
+  month: string; users: User[]; cars: Car[]; customers: Customer[];
+  payments: Payment[]; payslips: Payslip[]; locked: PayrollMonth[];
+}): PayrollDraft {
+  const lockedMonths = new Set(o.locked.map(m => m.month));
+  const saved = savedLineMonths(o.locked);
+  const all = o.cars.flatMap(c => carPayLines(c, o.customers, o.payments));
+  const lines = all
+    .filter(l => !saved.has(l.key) && (l.month === o.month || (l.month < o.month && lockedMonths.has(l.month) && firstOpenAfter(l.month, lockedMonths) === o.month)))
+    .map(l => (l.month === o.month ? l : { ...l, late: true }));
+  const staff = o.users.filter(u => PAYROLL_ELIGIBLE_ROLES.includes(u.role)).sort((a, b) => a.name.localeCompare(b.name));
+  const people = staff.map(u => personPay(u, o.month, lines, o.payments, o.payslips));
+  const next = shiftMonth(o.month, 1);
+  const early = lockedMonths.has(next) ? [] : all.filter(l => {
+    if (l.kind !== 'deal' || l.counted || saved.has(l.key) || l.month !== next) return false;
+    const car = o.cars.find(c => c.id === l.carId);
+    if (!car || car.status !== 'delivered') return false;
+    const day = Number(realDeliveryDate(car, o.customers).slice(8, 10));
+    return day >= 1 && day <= EARLY_DAYS;
+  });
+  return {
+    month: o.month, people,
+    total: sum(people.map(p => p.total)),
+    commission: sum(people.map(p => p.commission)),
+    noSalesperson: lines.filter(l => l.kind === 'deal' && !l.userId),
+    early,
+  };
+}
+
+// What is saved when a month is locked: everyone who is paid something.
+export function payrollSnapshot(draft: PayrollDraft, mode: PayrollMonth['mode'], lockedBy: string, lockedAt = new Date().toISOString()): PayrollMonth {
+  const people = draft.people.filter(p => p.total > 0);
+  return {
+    id: draft.month, month: draft.month, mode, total: sum(people.map(p => p.total)), people,
+    paymentIds: [...new Set(people.flatMap(p => p.paymentIds))], lockedBy, lockedAt,
+  };
+}
+
+// Bills Confirm makes: salary and allowance for full-time staff, plus
+// commission for each car in this month's pay that has no bill yet.
+export function collectConfirmBills(o: { month: string; draft: PayrollDraft; users: User[]; cars: Car[]; customers: Customer[]; payments: Payment[] }): Payment[] {
+  const users = new Map(o.users.map(u => [u.id, u]));
+  const out = collectMonthlyPayroll({ month: o.month, users: o.users, payments: o.payments, cars: o.cars, customers: o.customers })
+    .filter(p => p.type === 'salary' || p.type === 'allowance')
+    .map(p => {
+      // The allowance follows the joining month like the payslip does.
+      const u = p.type === 'allowance' ? users.get(p.recipientId) : undefined;
+      return u ? { ...p, amount: round2((u.allowance ?? 0) * getProrationFactor(u, o.month)) } : p;
+    })
+    .filter(p => p.amount > 0);
+  const now = new Date().toISOString();
+  for (const person of o.draft.people) for (const l of person.lines) {
+    if (l.kind !== 'deal' || l.billId) continue;
+    const car = o.cars.find(c => c.id === l.carId);
+    const sp = users.get(person.userId);
+    if (!car || !sp) continue;
+    // Investor and consignment cars get their commission bill through their own approval.
+    if (car.investorFunded || car.consignmentFinanceOpen || car.outgoingConsignment || car.isStaffSale || car.waiveCommission || car.commissionSettledOutside) continue;
+    if ([...o.payments, ...out].some(p => p.type === 'salesman_commission' && p.carId === car.id)) continue;
+    out.push({
+      id: generateId(), type: 'salesman_commission', carId: car.id,
+      recipientType: 'user', recipientId: sp.id, recipientName: sp.name,
+      bankName: sp.bankName, accountNumber: sp.bankAccountNumber, accountHolder: sp.bankAccountHolder,
+      amount: l.amount, description: `Commission — ${car.year} ${car.make} ${car.model}${car.carPlate ? ` (${car.carPlate})` : ''}`,
+      status: 'pending', createdAt: now,
+    });
+  }
+  return out;
+}
+
+// Books entries for pay bills only, so each bill can be paid. Car sales,
+// purchases and repairs are never posted from Payroll.
+export function collectPayrollJournal(o: { month: string; bills: Payment[]; users: User[]; cars: Car[]; journalEntries: JournalEntry[]; createdBy: string; today?: string }): JournalEntry[] {
+  const out: JournalEntry[] = [];
+  const has = (type: string, id: string) =>
+    o.journalEntries.some(j => !j.voided && j.sourceType === type && j.sourceId === id) || out.some(j => j.sourceType === type && j.sourceId === id);
+  const [y, m] = o.month.split('-').map(Number);
+  const monthEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  const today = o.today ?? new Date().toISOString().slice(0, 10);
+  const date = monthEnd < today ? monthEnd : today;
+  const carKinds: Record<string, [string, string]> = {
+    salesman_commission: [LEDGER_ACCOUNTS.expSalesmanComm, 'Commission'],
+    intake_bonus: [LEDGER_ACCOUNTS.expIntakeBonus, 'Intake bonus'],
+    source_commission: [LEDGER_ACCOUNTS.expSourceComm, 'Source commission'],
+  };
+  for (const p of o.bills) {
+    if (p.id.startsWith('uc_commission_')) continue; // investor car bills post their own entries
+    if (p.type === 'salary' || p.type === 'allowance') {
+      const director = p.type === 'salary' && o.users.find(u => u.id === p.recipientId)?.role === 'director';
+      const account = p.type === 'allowance' ? LEDGER_ACCOUNTS.expAllowance : director ? LEDGER_ACCOUNTS.expDirectorFee : LEDGER_ACCOUNTS.expSalary;
+      if (!has(p.type, p.id)) out.push(buildPayableRecognizedEntry({ expenseAccountId: account, amount: p.amount, description: p.description || `Pay — ${p.recipientName}`, sourceType: p.type, sourceId: p.id, createdBy: o.createdBy, date }));
+      continue;
+    }
+    const kind = carKinds[p.type];
+    const car = p.carId ? o.cars.find(c => c.id === p.carId) : undefined;
+    if (!kind || !car || car.investorFunded || car.consignmentFinanceOpen) continue;
+    if (!has(p.type, car.id)) out.push(buildPayableRecognizedEntry({ expenseAccountId: kind[0], amount: p.amount, description: `${kind[1]} recognized — ${p.recipientName}`, car, sourceType: p.type, sourceId: car.id, createdBy: o.createdBy, date }));
+  }
+  return out;
+}
+
+// Payslips Confirm makes: full-time staff with a staff ID and no payslip yet.
+export function collectConfirmPayslips(o: { month: string; draft: PayrollDraft; users: User[]; payslips: Payslip[]; createdBy: string }): Payslip[] {
+  const [year, mm] = o.month.split('-');
+  const now = new Date().toISOString();
+  const out: Payslip[] = [];
+  for (const person of o.draft.people) {
+    const u = o.users.find(x => x.id === person.userId);
+    if (!person.fullTime || !u?.employeeId || findExistingPayslip(o.payslips, u.id, o.month)) continue;
+    out.push(payslipFor(u, person, o.month, o.createdBy, now, year, mm));
+  }
+  return out;
+}
+
+// One payslip from saved numbers, also used after a locked month gets a staff ID.
+export function payslipFor(u: User, person: PayrollPerson, month: string, createdBy: string, now = new Date().toISOString(), year = month.slice(0, 4), mm = month.slice(5, 7)): Payslip {
+  const draft = computePayslipDraft({ user: u, month, salesCommission: person.commission, campaignBonus: person.bonus });
+  return {
+    ...draft, id: generateId(), payslipNo: generatePayslipNo(u.employeeId!, year, mm),
+    payDate: now.slice(0, 10), paymentMethod: 'Bank Transfer', onProbation: false, createdAt: now, createdBy,
+  };
+}
+
+// Fields that change commission directly (not through the price).
+const COMMISSION_FIELDS: (keyof Car)[] = ['salesCommission', 'waiveCommission', 'isStaffSale', 'commissionSettledOutside', 'outgoingConsignment', 'intakeCommission', 'sourceCommission'];
+
+// A change that would move or change pay already saved in a locked month, or
+// move a car into a locked month. Price fixes are allowed: the saved pay stays.
+// A car first delivered into a locked month is allowed: it is paid late.
+export function payrollLockProblem(o: { locked: PayrollMonth[]; carBefore: Car; carAfter: Car; customersBefore: Customer[]; customersAfter: Customer[] }): string | null {
+  if (!o.locked.length) return null;
+  const lockedMonths = new Set(o.locked.map(m => m.month));
+  const saved = savedLineMonths(o.locked);
+  const before = carPayLines(o.carBefore, o.customersBefore);
+  const after = carPayLines(o.carAfter, o.customersAfter);
+  const commissionEdited = COMMISSION_FIELDS.some(k => o.carBefore[k] !== o.carAfter[k])
+    || dealCustomerOf(o.carBefore, o.customersBefore)?.commission !== dealCustomerOf(o.carAfter, o.customersAfter)?.commission;
+  for (const key of new Set([...before, ...after].map(l => l.key))) {
+    const b = before.find(l => l.key === key);
+    const a = after.find(l => l.key === key);
+    const savedMonth = saved.get(key);
+    if (savedMonth && b && (!a || a.month !== b.month || a.userId !== b.userId || (commissionEdited && cents(a.amount) !== cents(b.amount)))) return lockedMessage(savedMonth);
+    if (a && lockedMonths.has(a.month) && (b ? a.month !== b.month : a.counted)) return lockedMessage(a.month);
+  }
+  return null;
+}
+
+// A saved month can be unlocked only while nobody in it is paid.
+export function paidInMonth(month: PayrollMonth, payments: Payment[]): Payment[] {
+  const ids = new Set(month.paymentIds);
+  return payments.filter(p => ids.has(p.id) && p.status === 'transferred');
+}

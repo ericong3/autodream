@@ -463,7 +463,8 @@ export default function Payments({ embedded, start }: PaymentsProps) {
   const [collectingDisbursementId, setCollectingDisbursementId] = useState<string | null>(null);
   const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
   // Bills and money due: the kind chip, the month bar and the paid month picked.
-  const [kindPick, setKindPick] = useState<BillKind | null>(null);
+  // Payroll's Pay button opens on staff pay bills.
+  const [kindPick, setKindPick] = useState<BillKind | null>(() => (!embedded && new URLSearchParams(window.location.search).get('kind') === 'staff_pay' ? 'staff_pay' : null));
   const [monthPick, setMonthPick] = useState<string | null>(null);
   const [paidMonth, setPaidMonth] = useState(() => myMonth(new Date().toISOString()));
   const [bankLines, setBankLines] = useState<BankCheckLine[]>([]);

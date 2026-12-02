@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {ApiError,authenticate,canUseApp,respond,readJson,onlyKeys} from '../garageBuilding/core.mjs';
-export const PRIVATE_FINANCE_TABLES=['users','payments','payslips','journal_entries','bank_transactions','bank_statement_uploads','investor_transactions','ledger_accounts'];
+export const PRIVATE_FINANCE_TABLES=['users','payments','payslips','journal_entries','bank_transactions','bank_statement_uploads','investor_transactions','ledger_accounts','payroll_months'];
+const payrollMonth=v=>typeof v==='string'&&/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(v);
 const salaryTypes=new Set(['salary','allowance','director_fee','campaign_bonus','payroll','payslip','salary_paid','allowance_paid','director_fee_paid','campaign_bonus_paid']);
 const salaryFields=['basic_salary','allowance','salary_increment','temporary_boost','temporary_boost_until'];
 const profileFields=new Set(['name','phone','avatar','position','bio','email','whatsapp','instagram','facebook','website','bank_name','bank_account_number','bank_account_holder']);
@@ -27,7 +28,16 @@ export async function handlePrivateFinance(req,deps){return respond(req,deps,['P
   if(user.role==='shareholder'||user.role==='banker'||user.business_access==='garage')throw new ApiError(403,'FORBIDDEN','A Director must make this finance change.');
   if(b.table==='ledger_accounts'&&!director)throw new ApiError(403,'FORBIDDEN','A Director manages the account list.');
   if(b.table==='investor_transactions')throw new ApiError(409,'LEGACY','Use the new investor accounts.');
-  if(['bank_transactions','bank_statement_uploads','payslips'].includes(b.table)&&!director)throw new ApiError(403,'FORBIDDEN','Only a Director can change this record.');
+  if(['bank_transactions','bank_statement_uploads','payslips','payroll_months'].includes(b.table)&&!director)throw new ApiError(403,'FORBIDDEN','Only a Director can change this record.');
+  // A saved payroll month is never changed: it is saved once, or unlocked (deleted).
+  if(b.table==='payroll_months'){
+   if(b.operation==='update')throw new ApiError(403,'FORBIDDEN','A saved payroll month cannot be changed.');
+   if(b.operation==='insert'){
+    const r=Array.isArray(b.data)?b.data.length===1?b.data[0]:null:b.data;
+    if(!r||!payrollMonth(r.id)||r.month!==r.id||!['confirmed','as_is'].includes(r.mode)||!(typeof r.total==='number'&&Number.isFinite(r.total)&&r.total>=0)||!Array.isArray(r.people)||r.people.length>200||!Array.isArray(r.payment_ids)||r.payment_ids.length>2000||r.payment_ids.some(x=>!id(x)))throw new ApiError(400,'INVALID','Choose a valid payroll month.');
+    b.data={id:r.id,month:r.month,mode:r.mode,total:r.total,people:r.people,payment_ids:r.payment_ids,locked_by:user.id,locked_at:new Date().toISOString()};
+   }
+  }
   if(['update','delete'].includes(b.operation)&&!(filters.length===1&&filters[0].op==='eq'&&filters[0].column==='id'&&id(filters[0].value)))throw new ApiError(400,'INVALID','Choose one record to update.');
   if(b.table==='users'){
    if(b.operation!=='update'||!b.data||Array.isArray(b.data))throw new ApiError(403,'FORBIDDEN','Use Staff access to create or disable accounts.');
@@ -70,8 +80,9 @@ export async function handlePrivateFinance(req,deps){return respond(req,deps,['P
  }else out=await ctx.repo.privateFinance({table:b.table,operation:b.operation,data:b.data,filters,orders,range,policy});
  if(!out.error&&write&&['update','delete'].includes(b.operation)&&Array.isArray(out.data)&&!out.data.length)throw new ApiError(409,'CHANGED','This record is unavailable or has changed. Reload it first.');
  if(out.error){
-  const documentErrors={EVIDENCE_REVIEW_REQUIRED:'This payment has confirmed documents. Ask the Director to review a correction.',SUPPLIER_INVOICE_REQUIRED:'Upload the supplier invoice in Invoices & receipts first.',PAYMENT_RECEIPT_REQUIRED:'Upload proof of payment in Invoices & receipts first.',INVOICE_REQUIRED:'Upload the invoice in Invoices & receipts first.',PAYMENT_DOCUMENTS_REQUIRED:'Upload the bill and payment receipt before completing this payment.',PAYMENT_DETAILS_LOCKED:'This payment has uploaded documents. Ask the Director to review a correction.',BILL_ALREADY_EXISTS:'This already has a bill in To pay, so no second bill was made.',BOOKS_REVIEW_REQUIRED:'This bill changed after it was added to the books. Ask the Director to check it.',USE_INVESTOR_CAR_BILLS:'This is an investor car. Its costs are recorded in the investor car bills.'};
+  const documentErrors={PAYROLL_PAID:'Someone in this month is already paid, so it stays locked.',PAYROLL_SAVED_CANNOT_CHANGE:'A saved payroll month cannot be changed.',EVIDENCE_REVIEW_REQUIRED:'This payment has confirmed documents. Ask the Director to review a correction.',SUPPLIER_INVOICE_REQUIRED:'Upload the supplier invoice in Invoices & receipts first.',PAYMENT_RECEIPT_REQUIRED:'Upload proof of payment in Invoices & receipts first.',INVOICE_REQUIRED:'Upload the invoice in Invoices & receipts first.',PAYMENT_DOCUMENTS_REQUIRED:'Upload the bill and payment receipt before completing this payment.',PAYMENT_DETAILS_LOCKED:'This payment has uploaded documents. Ask the Director to review a correction.',BILL_ALREADY_EXISTS:'This already has a bill in To pay, so no second bill was made.',BOOKS_REVIEW_REQUIRED:'This bill changed after it was added to the books. Ask the Director to check it.',USE_INVESTOR_CAR_BILLS:'This is an investor car. Its costs are recorded in the investor car bills.'};
   for(const [code,message] of Object.entries(documentErrors))if(out.error.message?.includes(code))throw new ApiError(409,code,message);
+  if(b.table==='payroll_months'&&out.error.code==='23505')throw new ApiError(409,'ALREADY_LOCKED','This month is already locked.');
   throw new ApiError(out.error.code==='23503'?409:503,'UNAVAILABLE',out.error.code==='23503'?'Keep this record because it has linked history.':'Could not confirm this finance change. Refresh before trying again.');
  }
  let rows=out.data??[];
@@ -82,5 +93,6 @@ export async function handlePrivateFinance(req,deps){return respond(req,deps,['P
  if(b.table==='payslips'&&!manager)rows=!admin?rows.filter(r=>r.user_id===user.id):[];
  if(['bank_transactions','bank_statement_uploads'].includes(b.table)&&!director)rows=[];
  if(b.table==='investor_transactions'&&!director)rows=[];
+ if(b.table==='payroll_months'&&!manager)rows=[];
  return {status:200,body:{data:rows}};
 });}

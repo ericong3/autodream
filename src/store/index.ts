@@ -8,6 +8,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { supabase } from '../lib/supabase';
 import { financeFrom } from '../lib/privateFinance';
 import { privateFinanceCacheJson } from '../utils/privateFinanceCache';
+import { payrollLockProblem, type PayrollMonth } from '../utils/payrollMonth';
 import { User, Car, RepairJob, Quotation, Instruction, Customer, TestDrive, PersonalReminder, Dealer, Workshop, Supplier, Merchant, ClaimCategory, LedgerAccount, JournalEntry, JournalLine, MiscCost, ExternalSalesman, Banker, LoanCase, LoanCaseDocument, LoanCaseActivity, Payment, AppNotification, InvestorTransaction, Shipment, CarMovement, KanbanColumn, Payslip, BankStatementUpload, BankTransaction } from '../types';
 import { sendPush } from '../utils/sendPush';
 import { bankHasBankerPortal } from '../lib/loanBankNotifications';
@@ -281,6 +282,14 @@ interface StoreState {
   // Payslips — immutable once generated, no update/delete
   payslips: Payslip[];
   addPayslip: (p: Payslip) => Promise<void>;
+
+  // Payroll months saved by "Confirm payroll". A saved month is locked.
+  // Private, so never kept on the device; loaded fresh for Director and shareholders.
+  payrollMonths: PayrollMonth[];
+  payrollMonthsReady: boolean;
+  loadPayrollMonths: () => Promise<boolean>;
+  lockPayrollMonth: (m: PayrollMonth) => Promise<void>;
+  unlockPayrollMonth: (month: string) => Promise<void>;
 
   // Notifications
   markNotificationsReadByRef: (referenceId: string) => Promise<void>;
@@ -1287,6 +1296,14 @@ function rowToPayslip(r: any): Payslip {
   };
 }
 
+function rowToPayrollMonth(r: any): PayrollMonth {
+  return { id: r.id, month: r.month, mode: r.mode === 'as_is' ? 'as_is' : 'confirmed', total: Number(r.total ?? 0), people: Array.isArray(r.people) ? r.people : [],
+    paymentIds: Array.isArray(r.payment_ids) ? r.payment_ids : [], lockedBy: r.locked_by ?? '', lockedAt: r.locked_at ?? '' };
+}
+function payrollMonthToRow(m: PayrollMonth) {
+  return { id: m.month, month: m.month, mode: m.mode, total: m.total, people: m.people, payment_ids: m.paymentIds, locked_by: m.lockedBy, locked_at: m.lockedAt };
+}
+
 function payslipToRow(p: Payslip) {
   return {
     id: p.id,
@@ -1375,6 +1392,8 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
   bankTransactions: [],
   investorTransactions: [],
   payslips: [],
+  payrollMonths: [],
+  payrollMonthsReady: false,
   notifications: [],
   toastQueue: [],
   bankerOpenCaseId: null,
@@ -1638,6 +1657,10 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
       else setForLoad({ phase2Loaded: true }); // give up — stop any "still loading" UI from waiting forever
     });
     runPhase2();
+    // Saved payroll months guard car changes, so they load with the app. On their
+    // own: a missing table or a slow answer never holds up or repeats the rest.
+    const loader = get();
+    if (loader.currentUser && ['director', 'shareholder'].includes(loader.currentUser.role)) void loader.loadPayrollMonths?.();
 
     const phase1Ok = await phase1Promise;
     if (!phase1Ok || !loadCurrent()) return;
@@ -2022,7 +2045,7 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     externalSalesmen: [], bankers: [], shipments: [], carMovements: [], loanCases: [],
     loanCaseDocuments: [], loanCaseActivities: [], payments: [], investorTransactions: [],
     payslips: [], notifications: [], kanbanColumns: [],
-    bankStatementUploads: [], bankTransactions: [],
+    bankStatementUploads: [], bankTransactions: [], payrollMonths: [], payrollMonthsReady: false,
     loaded: false, phase2Loaded: false, financeLoaded: false, lastFetched: null,
   });
     const revoke = options?.revokeSession !== false && (secureGarageLoginEnabled() || import.meta.env.VITE_GARAGE_BUILDING_STORAGE === 'online')
@@ -2061,6 +2084,9 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     if (prev?.status === 'delivered' && car.status) {
       delete (car as any).status;
     }
+    // Pay saved in a locked payroll month never moves or changes.
+    const lockProblem = prev && payrollLockProblem({ locked: get().payrollMonths ?? [], carBefore: prev, carAfter: { ...prev, ...car }, customersBefore: get().customers, customersAfter: get().customers });
+    if (lockProblem) throw new Error(lockProblem);
     set((s) => ({ cars: s.cars.map((c) => (c.id === id ? { ...c, ...car } : c)) }));
     pendingCarWrites.add(id);
     let error;
@@ -2354,6 +2380,14 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
   updateCustomer: async (id, customer) => {
     const prev = get().customers.find(c => c.id === id);
     if (prev?.delivered && ((customer.delivered === false) || ('cashWorkOrder' in customer && !customer.cashWorkOrder && prev.cashWorkOrder) || ('loanWorkOrder' in customer && !customer.loanWorkOrder && prev.loanWorkOrder) || ('interestedCarId' in customer && customer.interestedCarId !== prev.interestedCarId))) throw new Error('This deal has been delivered and cannot be reverted.');
+    if (prev) {
+      const customersAfter = get().customers.map(c => (c.id === id ? { ...c, ...customer } : c));
+      for (const carId of new Set([prev.interestedCarId, customer.interestedCarId].filter(Boolean))) {
+        const car = get().cars.find(c => c.id === carId);
+        const lockProblem = car && payrollLockProblem({ locked: get().payrollMonths ?? [], carBefore: car, carAfter: car, customersBefore: get().customers, customersAfter });
+        if (lockProblem) throw new Error(lockProblem);
+      }
+    }
     set((s) => ({ customers: s.customers.map((c) => (c.id === id ? { ...c, ...customer } : c)) }));
     const { error } = await supabase.from('customers').update(customerToRow(customer)).eq('id', id);
     if (error) {
@@ -3141,6 +3175,34 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     set((s) => ({ payslips: [p, ...s.payslips] }));
 
     sendPush([p.userId], '🧾 Payslip issued', `${p.payslipNo} is ready to view`, '/payroll', p.id);
+  },
+
+  loadPayrollMonths: async () => {
+    const actor = get().currentUser?.id;
+    try {
+      const res = await financeFrom('payroll_months').select('*').order('id', { ascending: false }).range(0, 999);
+      if (res?.error) throw res.error;
+      if (get().currentUser?.id !== actor) return false;
+      set({ payrollMonths: (res?.data ?? []).map(rowToPayrollMonth), payrollMonthsReady: true });
+      return true;
+    } catch (err) {
+      console.error('Loading payroll months failed:', err);
+      if (get().currentUser?.id === actor) set({ payrollMonthsReady: false });
+      return false;
+    }
+  },
+  lockPayrollMonth: async (m) => {
+    const actor = get().currentUser?.id;
+    const res = await confirmFinanceWrite(financeFrom('payroll_months').insert(payrollMonthToRow(m)));
+    if (get().currentUser?.id !== actor) return;
+    const saved = res?.data?.[0] ? rowToPayrollMonth(res.data[0]) : m;
+    set((s) => ({ payrollMonths: [saved, ...s.payrollMonths.filter(x => x.month !== saved.month)] }));
+  },
+  unlockPayrollMonth: async (month) => {
+    const actor = get().currentUser?.id;
+    await confirmFinanceWrite(financeFrom('payroll_months').delete().eq('id', month));
+    if (get().currentUser?.id !== actor) return;
+    set((s) => ({ payrollMonths: s.payrollMonths.filter(x => x.month !== month) }));
   },
 
   // Returns false when the cost was not saved, so callers stop before making its bill.
