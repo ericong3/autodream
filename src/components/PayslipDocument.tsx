@@ -2,6 +2,7 @@ import { Phone, Globe, MapPin } from 'lucide-react';
 import { Payslip, User } from '../types';
 import { formatRM } from '../utils/format';
 import { COMPANY_INFO } from '../utils/payslip';
+import { isFreelanceIn } from '../utils/generatePayments';
 
 const fmtDate = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -32,6 +33,9 @@ export default function PayslipDocument({ payslip: p, employee, ytd }: {
   const totalDeductions = p.epfEmployee + p.socsoEmployee + p.eisEmployee + p.pcbTax + p.otherDeduction;
   const netPay = totalEarnings - totalDeductions;
   const totalEmployerContrib = p.epfEmployer + p.socsoEmployer + p.eisEmployer;
+  // A month before the joining date: freelance, commission only.
+  const freelance = isFreelanceIn(employee, p.payPeriodStart.slice(0, 7)) && totalDeductions === 0 && totalEmployerContrib === 0;
+  const noEmployer = p.onProbation || freelance;
   const gold = '#B8860B';
   const heading = { color: gold, fontFamily: "'Cinzel', serif" };
 
@@ -84,7 +88,9 @@ export default function PayslipDocument({ payslip: p, employee, ytd }: {
             <span className="text-xs font-bold tracking-wider" style={heading}>DEDUCTIONS</span>
             <span className="text-[10px] text-gray-500 uppercase">Amount (RM)</span>
           </div>
-          {p.onProbation ? (
+          {freelance ? (
+            <p className="text-xs text-gray-500 italic py-1.5">Freelance (before joining date) — no EPF / SOCSO / EIS / PCB.</p>
+          ) : p.onProbation ? (
             <p className="text-xs text-gray-500 italic py-1.5">On probation — EPF / SOCSO / EIS not yet declared.</p>
           ) : (
             <>
@@ -93,7 +99,7 @@ export default function PayslipDocument({ payslip: p, employee, ytd }: {
               <LineItem label="EIS" value={p.eisEmployee} />
             </>
           )}
-          <LineItem label="PCB / Tax" value={p.pcbTax} />
+          {!freelance && <LineItem label="PCB / Tax" value={p.pcbTax} />}
           <LineItem label="Other Deduction" value={p.otherDeduction > 0 ? p.otherDeduction : null} />
           <div className="flex items-center justify-between pt-1.5 mt-1.5 border-t" style={{ borderColor: '#e5d9c0' }}>
             <span className="text-xs font-bold tracking-wide" style={heading}>TOTAL DEDUCTIONS</span>
@@ -118,12 +124,12 @@ export default function PayslipDocument({ payslip: p, employee, ytd }: {
         </div>
         <div>
           <p className="text-xs font-bold tracking-wider mb-1" style={heading}>EMPLOYER CONTRIBUTION</p>
-          <LineItem label="EPF (Employer)" value={p.onProbation ? null : p.epfEmployer} />
-          <LineItem label="SOCSO (Employer)" value={p.onProbation ? null : p.socsoEmployer} />
-          <LineItem label="EIS (Employer)" value={p.onProbation ? null : p.eisEmployer} />
+          <LineItem label="EPF (Employer)" value={noEmployer ? null : p.epfEmployer} />
+          <LineItem label="SOCSO (Employer)" value={noEmployer ? null : p.socsoEmployer} />
+          <LineItem label="EIS (Employer)" value={noEmployer ? null : p.eisEmployer} />
           <div className="flex items-center justify-between pt-1.5 mt-1.5 border-t" style={{ borderColor: '#e5d9c0' }}>
             <span className="text-xs font-bold tracking-wide" style={heading}>TOTAL</span>
-            <span className="font-bold text-gray-900">RM {(p.onProbation ? 0 : totalEmployerContrib).toLocaleString('en-MY', { minimumFractionDigits: 2 })}</span>
+            <span className="font-bold text-gray-900">RM {(noEmployer ? 0 : totalEmployerContrib).toLocaleString('en-MY', { minimumFractionDigits: 2 })}</span>
           </div>
         </div>
       </div>

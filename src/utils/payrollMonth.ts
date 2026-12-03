@@ -1,6 +1,6 @@
 import type { Car, Customer, JournalEntry, Payment, Payslip, User } from '../types';
 import { salesCommission } from './salesCommission';
-import { collectMonthlyPayroll, effectiveMonthlyBasic, getCommissionMonth, getProrationFactor, getSourcingMonth, isTradeInCar, PAYROLL_ELIGIBLE_ROLES } from './generatePayments';
+import { collectMonthlyPayroll, effectiveMonthlyBasic, getCommissionMonth, getProrationFactor, getSourcingMonth, getsPayslip, isFullTimeIn, isTradeInCar, PAYROLL_ELIGIBLE_ROLES } from './generatePayments';
 import { campaignBonusFor } from './campaignPayroll';
 import { buildPayableRecognizedEntry, LEDGER_ACCOUNTS } from './generateJournalEntries';
 import { computePayslipDraft, findExistingPayslip, generatePayslipNo } from './payslip';
@@ -157,7 +157,7 @@ function firstOpenAfter(month: string, lockedMonths: Set<string>): string {
 }
 
 function personPay(u: User, month: string, lines: PayLine[], payments: Payment[], payslips: Payslip[]): PayrollPerson {
-  const fullTime = u.employmentType === 'full_time';
+  const fullTime = isFullTimeIn(u, month);
   const label = payrollMonthLabel(month);
   const salaryBills = payments.filter(p => p.recipientId === u.id && (p.type === 'salary' || p.type === 'allowance') && !!p.description?.endsWith(label));
   const bonusBills = payments.filter(p => p.type === 'campaign_bonus' && p.recipientId === u.id && p.bonusMonth === month);
@@ -297,14 +297,14 @@ export function collectPayrollJournal(o: { month: string; bills: Payment[]; user
   return out;
 }
 
-// Payslips Confirm makes: full-time staff with a staff ID and no payslip yet.
+// Payslips Confirm makes: full-time staff (and freelance months with pay) with a staff ID and no payslip yet.
 export function collectConfirmPayslips(o: { month: string; draft: PayrollDraft; users: User[]; payslips: Payslip[]; createdBy: string }): Payslip[] {
   const [year, mm] = o.month.split('-');
   const now = new Date().toISOString();
   const out: Payslip[] = [];
   for (const person of o.draft.people) {
     const u = o.users.find(x => x.id === person.userId);
-    if (!person.fullTime || !u?.employeeId || findExistingPayslip(o.payslips, u.id, o.month)) continue;
+    if (!u?.employeeId || !(person.fullTime || getsPayslip(u, o.month, person.total)) || findExistingPayslip(o.payslips, u.id, o.month)) continue;
     out.push(payslipFor(u, person, o.month, o.createdBy, now, year, mm));
   }
   return out;

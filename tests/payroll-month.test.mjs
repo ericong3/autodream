@@ -290,3 +290,19 @@ test('bonus investor-car fix adds one condition to the latest bonus count',()=>{
  assert.match(patched,/where not uc_bonus_investor_car\(c\.id::text\) and \(c\.consignment is null/);
  assert.match(fn,/units>=campaign\.minimum_units/,'at least the minimum units qualifies');
 });
+
+test('months before the joining date are freelance: commission only, no salary, payslip only with pay',()=>{
+ const joined=users.map(u=>u.id==='sp1'?{...u,joiningDate:'2026-07-01'}:u);
+ const june=P.draftPayroll({users:joined,payments:[],payslips:[],locked:[],month:'2026-06',cars:[car('a')],customers:[buyer('a','2026-06-10T02:00:00Z')]});
+ const aiman=june.people.find(p=>p.userId==='sp1');
+ assert.equal(aiman.fullTime,false);assert.equal(aiman.basic,0);assert.equal(aiman.allowance,0);
+ assert.equal(aiman.commission,1500);assert.equal(aiman.total,1500);
+ const slips=P.collectConfirmPayslips({month:'2026-06',draft:june,users:joined,payslips:[],createdBy:'d'});
+ assert.equal(slips.length,1);assert.equal(slips[0].userId,'sp1');
+ assert.equal(slips[0].basicSalary,0);assert.equal(slips[0].salesCommission,1500);assert.equal(slips[0].pcbTax,0);
+ const empty=P.draftPayroll({users:joined,payments:[],payslips:[],locked:[],month:'2026-05',cars:[],customers:[]});
+ assert.equal(P.collectConfirmPayslips({month:'2026-05',draft:empty,users:joined,payslips:[],createdBy:'d'}).length,0,'no pay, no payslip');
+ const july=P.draftPayroll({users:joined,payments:[],payslips:[],locked:[],month:'2026-07',cars:[],customers:[]});
+ const july1=july.people.find(p=>p.userId==='sp1');
+ assert.equal(july1.fullTime,true);assert.equal(july1.basic,1500);assert.equal(july1.allowance,200);
+});

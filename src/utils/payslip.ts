@@ -1,5 +1,5 @@
 import { Payslip, User } from '../types';
-import { getProrationFactor } from './generatePayments';
+import { getProrationFactor, isFullTimeIn } from './generatePayments';
 
 // Approximate percentage-based Malaysian statutory calculations — EPF/SOCSO/EIS
 // actually use banded lookup tables with specific cut-off amounts, not pure
@@ -112,7 +112,7 @@ export function computePayslipDraft(opts: {
   'epfEmployer' | 'socsoEmployer' | 'eisEmployer'
 > {
   const { user, month, salesCommission } = opts;
-  const isFullTime = user.employmentType === 'full_time';
+  const isFullTime = isFullTimeIn(user, month);
   // Prorated for whichever month they joined in — e.g. joining on the 6th of
   // a 30-day month means 25/30 of the full monthly rate for that one month.
   const proration = getProrationFactor(user, month);
@@ -123,13 +123,15 @@ export function computePayslipDraft(opts: {
   const performanceBonus = (isFullTime ? round2(((user.salaryIncrement ?? 0) + (boostActive ? user.temporaryBoost! : 0)) * proration) : 0) + (opts.campaignBonus ?? 0);
   const wage = basicSalary + allowance;
   const grossTaxable = basicSalary + salesCommission + performanceBonus + allowance;
-  const deduct = hasStatutoryDeductions(user);
+  // Freelance months (before joining): never EPF, SOCSO, EIS or PCB.
+  const deduct = isFullTime && hasStatutoryDeductions(user);
   const epfEmployee = deduct ? calcEpfEmployee(wage) : 0;
   const [year, monthNum] = month.split('-');
   return {
     userId: user.id,
     payPeriodStart: `${month}-01`,
-    payPeriodEnd: new Date(Number(year), Number(monthNum), 0).toISOString().slice(0, 10),
+    // UTC: local midnight in Malaysia turned into the day before (29 Jun, not 30 Jun).
+    payPeriodEnd: `${month}-${String(new Date(Date.UTC(Number(year), Number(monthNum), 0)).getUTCDate()).padStart(2, '0')}`,
     basicSalary, salesCommission, performanceBonus, allowance,
     epfEmployee,
     socsoEmployee: deduct ? calcSocsoEmployee(wage) : 0,

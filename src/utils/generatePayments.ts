@@ -145,6 +145,8 @@ function countWorkingDays(year: number, monthNum: number, fromDay: number, toDay
 // 1). No leaving-date equivalent exists yet — this only covers the start of
 // employment.
 export function getProrationFactor(u: User, month: string): number {
+  // Before the joining month they were not staff yet (freelance): no salary.
+  if (u.joiningDate && month < u.joiningDate.slice(0, 7)) return 0;
   if (!u.joiningDate || !u.joiningDate.startsWith(month)) return 1;
   const joinDay = Number(u.joiningDate.slice(8, 10));
   const [year, monthNum] = month.split('-').map(Number);
@@ -675,6 +677,19 @@ export function collectMissingPayments(data: {
 // remove it. This is what makes a past month safe to backfill even after a
 // raise: as long as temporaryBoostUntil/salaryIncrement reflect what was
 // actually true for that month, this returns the right number for it.
+// Full-time only from the joining month. Earlier months were freelance:
+// commission only, no salary and no EPF, SOCSO, EIS or PCB.
+export function isFullTimeIn(u: Pick<User, 'employmentType' | 'joiningDate'>, month: string): boolean {
+  return u.employmentType === 'full_time' && (!u.joiningDate || u.joiningDate.slice(0, 7) <= month);
+}
+export function isFreelanceIn(u: Pick<User, 'employmentType' | 'joiningDate'>, month: string): boolean {
+  return u.employmentType === 'full_time' && !!u.joiningDate && month < u.joiningDate.slice(0, 7);
+}
+// Payslip for the month: full-time staff, and freelance months that have pay.
+export function getsPayslip(u: Pick<User, 'employmentType' | 'joiningDate'>, month: string, total: number): boolean {
+  return isFullTimeIn(u, month) || (isFreelanceIn(u, month) && total > 0);
+}
+
 export function effectiveMonthlyBasic(u: User, month: string): number {
   const boostActive = !!u.temporaryBoost && !!u.temporaryBoostUntil && month <= u.temporaryBoostUntil;
   const full = (u.basicSalary ?? 0) + (u.salaryIncrement ?? 0) + (boostActive ? u.temporaryBoost! : 0);

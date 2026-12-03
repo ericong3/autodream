@@ -10,7 +10,7 @@ const shots=process.env.PAYROLL_SHOTS;
 const shot=(page,name)=>shots?page.screenshot({path:join(shots,name),fullPage:true}):null;
 const server=await createServer({root:fileURLToPath(new URL('../',import.meta.url)),server:{host:'127.0.0.1',port:0},define:{'import.meta.env.VITE_USED_CAR_PRIVATE_FINANCE':JSON.stringify('1'),'import.meta.env.VITE_USED_CAR_BANK_PAYMENTS':JSON.stringify('1')},logLevel:'error'});
 let browser;
-async function open(width,height,role='director'){
+async function open(width,height,role='director',hash=''){
  const page=await browser.newPage({viewport:{width,height}});
  await page.clock.install({time:new Date('2026-12-02T10:00:00+08:00')});
  const calls=[];
@@ -22,7 +22,7 @@ async function open(width,height,role='director'){
   const rows=b.operation==='delete'?[{id:b.filters[0].value}]:Array.isArray(b.data)?b.data:b.data?[b.data]:[];
   return route.fulfill({json:{data:rows}});
  });
- await page.goto(server.resolvedUrls.local[0]+'tests/payroll-ui/index.html?role='+role);
+ await page.goto(server.resolvedUrls.local[0]+'tests/payroll-ui/index.html?role='+role+hash);
  await page.getByRole('heading',{name:'Payroll'}).waitFor();
  return {page,calls};
 }
@@ -110,6 +110,26 @@ try{
  const overflow=await phone.page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
  assert.ok(overflow<=1,'no sideways scroll on a phone');
  await phone.page.close();
+
+ // Before the joining month: freelance, commission only, no salary.
+ for(const [w,h,name] of [[1440,1000,'7-pc-june.png'],[390,844,'8-phone-june.png']]){
+  const june=await open(w,h,'director','#/?month=2026-06');
+  await june.page.getByText('June 2026',{exact:true}).waitFor();
+  const row=june.page.getByRole('button',{name:/Jason Lim/}).first();
+  const text=await row.innerText();
+  // With salary the total would be RM 3,200.00 (1,500 salary + 200 allowance + 1,500 commission).
+  assert.ok(text.includes('RM 1,500.00')&&!text.includes('3,200'),'June is commission only for Jason: '+text);
+  assert.ok(text.includes('Freelance'),'June row says Freelance: '+text);
+  await shot(june.page,name);
+  // Freelance month still gets a payslip: commission only, no deductions.
+  await row.click();
+  const panel=june.page.getByRole('complementary',{name:'Jason Lim pay'});
+  await panel.getByRole('button',{name:'Preview'}).click();
+  await june.page.getByText('Freelance (before joining date) — no EPF / SOCSO / EIS / PCB.',{exact:true}).waitFor();
+  await june.page.waitForTimeout(300);
+  await june.page.screenshot(shots?{path:join(shots,name.replace('june','june-payslip'))}:{});
+  await june.page.close();
+ }
 
  // Shareholders can look but not confirm.
  const share=await open(1440,1000,'shareholder');

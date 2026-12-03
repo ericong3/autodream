@@ -9,7 +9,7 @@ import PayrollTabs from '../components/PayrollTabs';
 import CompanyBankPaymentDialog from '../components/CompanyBankPaymentDialog';
 import { companyBankPaymentsEnabled } from '../lib/companyBankPayments';
 import { formatRM, generateId } from '../utils/format';
-import { basicPayLabel, isTradeInCar } from '../utils/generatePayments';
+import { basicPayLabel, getsPayslip, isFreelanceIn, isTradeInCar } from '../utils/generatePayments';
 import { computePayslipDraft, computeYtdForPayslip, findExistingPayslip, generatePayslipNo } from '../utils/payslip';
 import {
   FULL_CONFIRM_FROM, carPayLines, defaultPayrollMonth, collectConfirmBills, collectConfirmPayslips, collectPayrollJournal, draftPayroll,
@@ -89,7 +89,7 @@ export default function Payroll() {
   const isDirector = currentUser?.role === 'director';
   const [params] = useSearchParams();
   // Team's "Open in Payroll" sends the month and the person.
-  const [month, setMonth] = useState(() => (/^20d{2}-(0[1-9]|1[0-2])$/.test(params.get('month') ?? '') ? params.get('month')! : defaultPayrollMonth()));
+  const [month, setMonth] = useState(() => (/^20\d{2}-(0[1-9]|1[0-2])$/.test(params.get('month') ?? '') ? params.get('month')! : defaultPayrollMonth()));
   const [sel, setSel] = useState<string | null>(() => params.get('person'));
   const [sheetOpen, setSheetOpen] = useState(false);
   const [dialog, setDialog] = useState<'confirm' | 'as_is' | 'unlock' | null>(null);
@@ -145,7 +145,10 @@ export default function Payroll() {
   const carCount = people.reduce((s, p) => s + p.lines.length, 0);
   const payslipOf = (p: PayrollPerson) => findExistingPayslip(payslips, p.userId, month);
   const staffIdOf = (p: PayrollPerson) => userById.get(p.userId)?.employeeId || p.staffId;
-  const slipsDue = people.filter((p) => p.fullTime && p.total > 0);
+  // Freelance month: before the joining date. Commission only, payslip when there is pay.
+  const freelanceOf = (p: PayrollPerson) => { const u = userById.get(p.userId); return !!u && isFreelanceIn(u, month); };
+  const slipOk = (p: PayrollPerson) => { const u = userById.get(p.userId); return p.fullTime || (!!u && getsPayslip(u, month, p.total)); };
+  const slipsDue = people.filter((p) => slipOk(p) && p.total > 0);
   const slipsMade = slipsDue.filter((p) => payslipOf(p));
   const missingIds = slipsDue.filter((p) => !payslipOf(p) && !staffIdOf(p));
 
@@ -477,7 +480,7 @@ export default function Payroll() {
                   <span className="pr-ava">{initials(p.name)}</span>
                   <span className="pr-who-text">
                     <span className="pr-who-name">{p.name}</span>
-                    <span className="pr-who-sub">{ROLE_LABEL[p.role] ?? p.role}{cars ? ` · ${cars} ${cars === 1 ? 'car' : 'cars'}` : ''}</span>
+                    <span className="pr-who-sub">{freelanceOf(p) ? 'Freelance' : ROLE_LABEL[p.role] ?? p.role}{cars ? ` · ${cars} ${cars === 1 ? 'car' : 'cars'}` : ''}</span>
                   </span>
                 </span>
                 <span className="pr-right pr-col-salary">{dash(p.basic + p.allowance)}</span>
@@ -514,9 +517,11 @@ export default function Payroll() {
             onSourcing={setSourcingMonth}
             payslip={payslipOf(current)}
             staffId={staffIdOf(current)}
-            slipDraft={current.fullTime ? slipDraftFor(current) : null}
+            slipOk={slipOk(current)}
+            freelance={freelanceOf(current)}
+            slipDraft={slipOk(current) ? slipDraftFor(current) : null}
             unpaid={unpaidOf(current)}
-            roleLabel={ROLE_LABEL[current.role] ?? current.role}
+            roleLabel={freelanceOf(current) ? 'Freelance' : ROLE_LABEL[current.role] ?? current.role}
             basicLabel={basicPayLabel(current.role as User['role'])}
             onCountIn={(carId) => countIn(carId, month)}
             onCountNext={(carId) => countIn(carId, shiftMonth(month, 1))}
@@ -674,7 +679,7 @@ function PersonPanel(props: {
   p: PayrollPerson; open: boolean; onClose: () => void; month: string; short: string; nextOpenShort: string; locked: boolean;
   pill: [string, string]; isDirector: boolean; carById: Map<string, Car>; customers: Customer[]; early: PayLine[];
   tradeIns: (TradeInChoice & { bMonth: string; bLabel: string })[]; onSourcing: (carId: string, month: string) => void;
-  payslip?: Payslip; staffId?: string; slipDraft: ReturnType<typeof computePayslipDraft> | null; unpaid: number; roleLabel: string; basicLabel: string;
+  payslip?: Payslip; staffId?: string; slipOk: boolean; freelance: boolean; slipDraft: ReturnType<typeof computePayslipDraft> | null; unpaid: number; roleLabel: string; basicLabel: string;
   onCountIn: (carId: string) => void; onCountNext: (carId: string) => void; onUndo: (carId: string) => void; onKeep: (carId: string) => void;
   onPayslip: () => void; onMakePayslip: () => void; onSettings: () => void; onPay: () => void;
 }) {
@@ -780,8 +785,8 @@ function PersonPanel(props: {
 
       <div className="pr-section">
         <span className="pr-section-title">{props.payslip ? 'Payslip' : locked ? 'Payslip' : 'Payslip preview'}</span>
-        {!p.fullTime ? (
-          <span className="pr-muted">Commission only · no payslip</span>
+        {!props.slipOk ? (
+          <span className="pr-muted">{props.freelance ? 'No pay · no payslip' : 'Commission only · no payslip'}</span>
         ) : !props.payslip && !props.staffId ? (
           <div className="pr-note pr-note-orange">
             <span style={{ marginRight: 'auto' }}>Needs a staff ID</span>
@@ -796,7 +801,7 @@ function PersonPanel(props: {
       </div>
 
       <div className="pr-buttons">
-        {p.fullTime && (props.payslip || props.staffId) && (
+        {(props.payslip || (props.slipOk && props.staffId)) && (
           locked && !props.payslip && isDirector
             ? <button type="button" className="pr-btn-glass" onClick={props.onMakePayslip}><FileText size={16} />Make payslip</button>
             : <button type="button" className="pr-btn-glass" onClick={props.onPayslip}><FileText size={16} />{props.payslip ? 'Payslip' : 'Preview'}</button>

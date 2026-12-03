@@ -42,3 +42,14 @@ test('salesmen have no EPF, SOCSO, EIS or PCB; other full-time staff still do',(
  const off=computePayslipDraft({user:{...sales,id:'a',role:'admin',statutoryDeductions:false},month:'2026-11',salesCommission:0});
  assert.equal(off.epfEmployee+off.socsoEmployee+off.eisEmployee+off.pcbTax,0);
 });
+test('before the joining month a full-time person is freelance: no salary, allowance or deductions',()=>{
+ const u={id:'s',role:'salesperson',employmentType:'full_time',basicSalary:1700,allowance:300,joiningDate:'2026-07-01',statutoryDeductions:true};
+ const june=computePayslipDraft({user:u,month:'2026-06',salesCommission:4300});
+ assert.equal(june.basicSalary,0);assert.equal(june.allowance,0);assert.equal(june.salesCommission,4300);
+ // Even with the switch on: freelance has no EPF, SOCSO, EIS or PCB.
+ for(const k of ['epfEmployee','socsoEmployee','eisEmployee','epfEmployer','socsoEmployer','eisEmployer','pcbTax'])assert.equal(june[k],0,k);
+ assert.equal(june.payPeriodStart,'2026-06-01');assert.equal(june.payPeriodEnd,'2026-06-30');
+ assert.equal(computePayslipDraft({user:u,month:'2028-02',salesCommission:0}).payPeriodEnd,'2028-02-29');
+ const july=computePayslipDraft({user:u,month:'2026-07',salesCommission:0});
+ assert.equal(july.basicSalary,1700);assert.equal(july.allowance,300);
+});

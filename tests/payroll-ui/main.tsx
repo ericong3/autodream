@@ -12,7 +12,7 @@ const sp=(id:string,name:string,extra:object={})=>({id,name,username:id,password
 const users=[
  {...sp('dir','Director Sample',{role:'director'})},
  sp('aiman','Aiman Hakim',{employmentType:'full_time',basicSalary:1800,allowance:300,employeeId:'ADU-0011'}),
- sp('jason','Jason Lim',{employmentType:'full_time',basicSalary:1500,allowance:200,employeeId:'ADU-0014'}),
+ sp('jason','Jason Lim',{employmentType:'full_time',basicSalary:1500,allowance:200,employeeId:'ADU-0014',joiningDate:'2026-07-01'}),
  sp('daniel','Daniel Wong',{employmentType:'commission_only'}),
  sp('mei','Mei Ling Tan',{role:'admin',employmentType:'full_time',basicSalary:2800,allowance:200}),
  sp('farid','Farid Ismail',{role:'mechanic',employmentType:'full_time',basicSalary:2200,allowance:150,employeeId:'ADU-0007'}),
@@ -28,12 +28,14 @@ const cars=[
  car('c8','BMS 7720','Perodua','Myvi',''),car('c9','NFA 1209','Perodua','Bezza','daniel'),
  // Trade-ins: one never had Car In, one came in on 2 Dec.
  car('c10','QAB 6892','Perodua','Bezza','',{status:'deal_pending',comingSoonType:'trade_in',tradeInSourceCarId:'c1',sourceType:'internal',sourceSalesmanId:'aiman',sourceCommission:500,dateAdded:'2026-11-05'}),
+ // Freelance month for Jason (joined 1 Jul): a June sale.
+ car('c12','JSW 1188','Perodua','Ativa','jason'),
  car('c11','QAC 9691','Naza','Forte','',{status:'available',comingSoonType:'trade_in',tradeInSourceCarId:'c4',sourceType:'internal',sourceSalesmanId:'jason',sourceCommission:500,dateAdded:'2026-11-27',carInDate:'2026-12-02'}),
 ];
 const customers=[
  buyer('c1','2026-11-04T03:00:00Z'),buyer('c2','2026-11-09T03:00:00Z'),buyer('c3','2026-11-17T03:00:00Z'),
  buyer('c4','2026-11-06T03:00:00Z'),buyer('c5','2026-11-14T03:00:00Z'),buyer('c6','2026-11-12T03:00:00Z'),
- buyer('c7','2026-12-02T03:00:00Z'),buyer('c8','2026-11-18T03:00:00Z'),buyer('c9','2026-12-03T03:00:00Z'),
+ buyer('c7','2026-12-02T03:00:00Z'),buyer('c12','2026-06-18T03:00:00Z'),buyer('c8','2026-11-18T03:00:00Z'),buyer('c9','2026-12-03T03:00:00Z'),
 ];
 useStore.setState({
  currentUser:{...users.find(u=>u.role===role)} as any,users:users as any,cars:cars as any,customers:customers as any,
