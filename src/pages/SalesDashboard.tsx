@@ -1,18 +1,20 @@
 import { salesCommission } from '../utils/salesCommission';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Car, Users, Calendar, Bell, ChevronDown, ChevronUp, AlertCircle, Plus, CheckCircle, Circle, Trash2, ChevronLeft, ChevronRight, Eye, EyeOff, Lock, RefreshCw, Skull, X, CalendarCheck, Phone, MessageCircle, Wrench, Upload, MapPin } from 'lucide-react';
+import { Car, Users, Calendar, Bell, ChevronDown, ChevronUp, AlertCircle, Plus, CheckCircle, Circle, Trash2, ChevronLeft, ChevronRight, Eye, EyeOff, FileText, Lock, RefreshCw, Skull, X, CalendarCheck, Phone, MessageCircle, Wrench, Upload, MapPin } from 'lucide-react';
 import { useStore } from '../store';
 import { supabase } from '../lib/supabase';
 import Modal from '../components/Modal';
 import DeleteConfirmModal from '../components/DeleteConfirmModal';
-import MyPayslipCard from '../components/MyPayslipCard';
+import PayslipPreviewOverlay from '../components/PayslipPreviewOverlay';
+import './payroll.css';
 import { formatRM, generateId } from '../utils/format';
 import { verifyPassword } from '../utils/password';
 import { confirmOwnSessionPassword } from '../lib/garageSession';
 import { ownPayrollProfile } from '../utils/ownPayrollProfile';
-import { campaignBonusFor } from '../utils/campaignPayroll';
-import { effectiveMonthlyBasic, basicPayLabel, getCommissionMonth, getDeliveryDate, getProrationFactor, getSourcingMonth } from '../utils/generatePayments';
+import { basicPayLabel, getSourcingMonth, isFreelanceIn, isTradeInCar } from '../utils/generatePayments';
+import { draftPayroll, realDeliveryDate, type PayLine } from '../utils/payrollMonth';
+import { computeYtdForPayslip, findExistingPayslip } from '../utils/payslip';
 import { RepairJob } from '../types';
 
 export default function SalesDashboard() {
@@ -20,7 +22,9 @@ export default function SalesDashboard() {
   const repairs = useStore((s) => s.repairs);
   const currentUser = useStore((s) => s.currentUser);
   const users = useStore((s) => s.users);
-  const payrollUser = ownPayrollProfile(currentUser, users);
+  const payrollUser = useMemo(() => ownPayrollProfile(currentUser, users), [currentUser, users]);
+  const payslips = useStore((s) => s.payslips);
+  const [slipOpen, setSlipOpen] = useState(false);
   const phase2Loaded = useStore((s) => s.phase2Loaded);
   const customers = useStore((s) => s.customers);
   const testDrives = useStore((s) => s.testDrives);
@@ -159,45 +163,32 @@ export default function SalesDashboard() {
     const buyer = customers.find(cu => cu.interestedCarId === c.id && (cu.loanWorkOrder || cu.cashWorkOrder));
     return buyer?.assignedSalesId === myId;
   }), [cars, customers, myId]);
-  const mySoldCarsMonth = useMemo(() => mySoldCars.filter(c => getCommissionMonth(c, customers) === monthFilter), [mySoldCars, monthFilter, customers]);
   const totalCommission = useMemo(() => mySoldCars.reduce((s, c) => s + calcDealCommission(c), 0), [mySoldCars, customers, repairs]);
-  const monthCommission = useMemo(() => mySoldCarsMonth.reduce((s, c) => s + calcDealCommission(c), 0), [mySoldCarsMonth, customers, repairs]);
 
   const mySourcingCars = useMemo(() =>
     cars.filter(c => c.sourceType === 'internal' && c.sourceSalesmanId === myId && !!getSourcingMonth(c)),
     [cars, myId]
   );
-  const mySourcingCarsMonth = useMemo(() => mySourcingCars.filter(c => getSourcingMonth(c) === monthFilter), [mySourcingCars, monthFilter]);
   const totalSourcingComm = mySourcingCars.reduce((s, c) => s + (c.sourceCommission ?? 0), 0);
-  const monthSourcingComm = mySourcingCarsMonth.reduce((s, c) => s + (c.sourceCommission ?? 0), 0);
 
   const myIntakeCars = useMemo(() =>
     cars.filter(c => c.sourceType === 'external' && c.assignedSalesperson === myId && c.intakeCommission != null && c.status !== 'coming_soon' && c.carInDate),
     [cars, myId]
   );
-  const myIntakeCarsMonth = useMemo(() => myIntakeCars.filter(c => c.carInDate!.startsWith(monthFilter)), [myIntakeCars, monthFilter]);
   const totalIntakeComm = myIntakeCars.reduce((s, c) => s + (c.intakeCommission ?? 0), 0);
-  const monthIntakeComm = myIntakeCarsMonth.reduce((s, c) => s + (c.intakeCommission ?? 0), 0);
 
-  // Basic/allowance have no history — once Run Payroll has actually created
-  // a payment for this month, that's the frozen source of truth from then
-  // on, regardless of any later rate edits (even same-month). A month with
-  // no recorded payment yet falls back to a live preview from the current
-  // rate — otherwise setting an allowance today would silently appear on
-  // every past month you scroll back to, even ones from before it existed.
-  const isFullTime = payrollUser?.employmentType === 'full_time';
-  const monthBasicPayment = payments.find(p => p.recipientId === currentUser?.id && p.type === 'salary' && p.description?.endsWith(monthLabel));
-  const monthAllowancePayment = payments.find(p => p.recipientId === currentUser?.id && p.type === 'allowance' && p.description?.endsWith(monthLabel));
-  const wasRun = !!monthBasicPayment || !!monthAllowancePayment;
-  const monthBasic = wasRun
-    ? (monthBasicPayment?.amount ?? 0)
-    : (isFullTime && payrollUser ? effectiveMonthlyBasic(payrollUser, monthFilter) : 0);
-  const monthAllowance = wasRun
-    ? (monthAllowancePayment?.amount ?? 0)
-    : (isFullTime && payrollUser ? Math.round((payrollUser.allowance ?? 0) * getProrationFactor(payrollUser, monthFilter) * 100) / 100 : 0);
-
-  const monthBonus = campaignBonusFor(payments, myId, monthFilter);
-  const totalMonthSalary = monthCommission + monthSourcingComm + monthIntakeComm + monthBasic + monthAllowance + monthBonus;
+  // The month's pay, worked out exactly like the Payroll page: salary and
+  // allowance (none in freelance months), each car's commission, campaign bonus.
+  const myPay = useMemo(() => {
+    if (!payrollUser) return null;
+    return draftPayroll({ month: monthFilter, users: [payrollUser], cars, customers, payments, payslips, locked: [] }).people[0] ?? null;
+  }, [payrollUser, monthFilter, cars, customers, payments, payslips]);
+  const myLines: PayLine[] = myPay?.lines ?? [];
+  const freelance = !!payrollUser && isFreelanceIn(payrollUser, monthFilter);
+  const mySlip = findExistingPayslip(payslips, myId, monthFilter);
+  const myBills = (myPay?.paymentIds ?? []).flatMap(id => payments.filter(p => p.id === id));
+  const paidCount = myBills.filter(p => p.status === 'transferred').length;
+  const payState = !myBills.length ? null : paidCount === myBills.length ? 'paid' : paidCount ? 'part' : 'unpaid';
   const totalAllTime = totalCommission + totalSourcingComm + totalIntakeComm;
 
   const myReminders = useMemo(() => personalReminders.filter(r => r.userId === myId), [personalReminders, myId]);
@@ -230,6 +221,14 @@ export default function SalesDashboard() {
   };
 
   const mask = (val: string) => salaryVisible ? val : '****';
+  const show = (n?: number) => salaryVisible ? (n ? formatRM(n) : '–') : '****';
+  const lineCar = (l: PayLine) => cars.find(c => c.id === l.carId);
+  const lineDate = (l: PayLine) => {
+    const car = lineCar(l);
+    const iso = !car ? '' : l.kind === 'deal' ? realDeliveryDate(car, customers) : car.carInDate ?? '';
+    return iso ? new Date(iso).toLocaleDateString('en-MY', { day: 'numeric', month: 'short' }) : '';
+  };
+  const openSlip = () => { if (salaryVisible) setSlipOpen(true); else handleEyeToggle(); };
 
   // ── Cars sent to workshop by me, still open ──
   const mySentRepairs = useMemo(() =>
@@ -311,184 +310,111 @@ export default function SalesDashboard() {
   return (
     <div className="space-y-4">
 
-      {/* ── SALARY HERO CARD ── */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-obsidian-700 via-obsidian-800 to-obsidian-900 border border-obsidian-500/40 shadow-xl">
-        {/* Green glow accent */}
-        <div className="absolute -top-10 -right-10 w-48 h-48 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-0 w-32 h-32 bg-gold-500/5 rounded-full blur-2xl pointer-events-none" />
+      {/* ── MY PAY: same numbers as Payroll ── */}
+      <section className="pr-scope pr-card relative overflow-hidden" aria-label="My pay">
+        <div className="absolute -top-16 -right-16 w-56 h-56 rounded-full blur-3xl pointer-events-none" style={{ background: 'rgba(234, 184, 32, 0.18)' }} />
+        <div className="relative px-5 pt-5 pb-5 flex flex-col gap-4">
 
-        <div className="relative px-5 pt-5 pb-4">
-
-          {/* Top row: greeting + month nav */}
-          <div className="flex items-center justify-between mb-5">
+          {/* Greeting + month */}
+          <div className="flex items-center justify-between">
             <div>
               <p className="text-gray-400 text-xs">{getGreeting()},</p>
               <p className="text-white font-bold text-base leading-tight">{currentUser?.name?.split(' ')[0]}</p>
             </div>
             <div className="flex items-center gap-1 bg-obsidian-600/60 border border-obsidian-400/40 rounded-xl px-1 py-1">
-              <button onClick={prevMonth} className="p-1.5 text-gray-500 hover:text-white hover:bg-obsidian-500/60 rounded-lg transition-colors">
+              <button onClick={prevMonth} aria-label="Previous month" className="p-1.5 text-gray-500 hover:text-white hover:bg-obsidian-500/60 rounded-lg transition-colors">
                 <ChevronLeft size={13} />
               </button>
               <span className="text-white text-[11px] font-medium px-1 min-w-[88px] text-center">{monthLabel}</span>
-              <button onClick={nextMonth} disabled={isCurrentMonth} className="p-1.5 text-gray-500 hover:text-white hover:bg-obsidian-500/60 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed">
+              <button onClick={nextMonth} aria-label="Next month" disabled={isCurrentMonth} className="p-1.5 text-gray-500 hover:text-white hover:bg-obsidian-500/60 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed">
                 <ChevronRight size={13} />
               </button>
             </div>
           </div>
 
-          {/* Salary amount */}
-          <div className="mb-1">
-            <p className="text-gray-500 text-[10px] font-bold uppercase tracking-widest mb-1">My Salary</p>
-            <div className="flex items-center gap-3">
-              <span className="text-white font-bold text-3xl tracking-tight">
-                {salaryVisible ? formatRM(totalMonthSalary) : 'RM ****'}
-              </span>
+          <div className="flex flex-col gap-4 md:grid md:grid-cols-[minmax(0,440px)_minmax(0,480px)] md:gap-10">
+          <div className="flex flex-col gap-4">
+          {/* Total */}
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="pr-who-sub">{monthLabel.split(' ')[0]} pay</span>
+              {freelance && <span className="pr-tag is-grey">Freelance</span>}
+              {payState && <span className={`pr-pill ${payState === 'paid' ? 'is-paid' : 'is-topay'}`}>{payState === 'paid' ? 'Paid' : payState === 'part' ? 'Part paid' : 'Not paid yet'}</span>}
+            </div>
+            <div className="flex items-center gap-3 mt-1">
+              <b className="pr-big">{salaryVisible ? formatRM(myPay?.total ?? 0) : 'RM ****'}</b>
               <button
                 onClick={handleEyeToggle}
-                aria-label={salaryVisible ? 'Hide my salary' : 'Show my salary'}
-                className="w-8 h-8 rounded-full bg-obsidian-600/60 border border-obsidian-400/40 flex items-center justify-center text-gray-400 hover:text-white hover:border-obsidian-300/60 transition-all"
+                aria-label={salaryVisible ? 'Hide my pay' : 'Show my pay'}
+                className="pr-icon"
               >
-                {salaryVisible ? <EyeOff size={14} /> : <Eye size={14} />}
+                {salaryVisible ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
-            <p className="text-gray-600 text-xs mt-1">All-time: {salaryVisible ? formatRM(totalAllTime) : '****'}</p>
-            {/* Delivered cars (car-sold commission) land in a slightly-delayed
-                background fetch after first paint — without this, a fresh
-                login briefly shows RM0.00 that's indistinguishable from
-                "genuinely no commission" rather than "still loading". */}
+            <p className="pr-who-sub mt-1">All-time commission: {mask(formatRM(totalAllTime))}</p>
+            {/* Delivered cars arrive in a slightly later background load. */}
             {!phase2Loaded && (
-              <p className="text-amber-400/80 text-[10px] mt-1">Still loading sales history — commission may be incomplete</p>
+              <p className="text-amber-400/80 text-[11px] mt-1">Still loading sales. Commission may be incomplete.</p>
             )}
           </div>
 
-          {/* Divider */}
-          {monthBonus > 0 && <p className="text-emerald-400 text-xs mt-3">Bonus: {mask(formatRM(monthBonus))}</p>}
-          <div className="border-t border-obsidian-500/40 my-4" />
+          {/* Pay lines */}
+          <div className="pr-lines">
+            <div className="pr-line"><span>{basicPayLabel(currentUser!.role)}</span><b>{show(myPay?.basic)}</b></div>
+            <div className="pr-line"><span>Allowance</span><b>{show(myPay?.allowance)}</b></div>
+            <div className="pr-line"><span>Commission{myLines.length ? ` · ${myLines.length} ${myLines.length === 1 ? 'car' : 'cars'}` : ''}</span><b>{show(myPay?.commission)}</b></div>
+            <div className="pr-line"><span>Bonus</span><b>{show(myPay?.bonus)}</b></div>
+          </div>
 
-          {/* Breakdown pills */}
-          {(() => { const showBasicPill = isFullTime || monthBasic > 0 || monthAllowance > 0; return (
-          <div className={`grid ${showBasicPill ? 'grid-cols-3' : 'grid-cols-2'} gap-3 mb-4`}>
-            <div className="text-center">
-              <p className="text-gray-500 text-[10px] uppercase tracking-wide mb-1">Car Sold</p>
-              <p className="text-emerald-400 font-bold text-sm">{mask(formatRM(monthCommission))}</p>
-              <p className="text-gray-600 text-[10px]">{mySoldCarsMonth.length} car{mySoldCarsMonth.length !== 1 ? 's' : ''}</p>
-            </div>
-            <div className="text-center border-l border-obsidian-500/40">
-              <p className="text-gray-500 text-[10px] uppercase tracking-wide mb-1">Sourcing</p>
-              <p className="text-blue-400 font-bold text-sm">{mask(formatRM(monthSourcingComm))}</p>
-              <p className="text-gray-600 text-[10px]">{mySourcingCarsMonth.length} car{mySourcingCarsMonth.length !== 1 ? 's' : ''}</p>
-            </div>
-            {showBasicPill && (
-              <div className="text-center border-l border-obsidian-500/40">
-                <p className="text-gray-500 text-[10px] uppercase tracking-wide mb-1">{basicPayLabel(currentUser!.role)} + Allowance</p>
-                <p className="text-sky-400 font-bold text-sm">{mask(formatRM(monthBasic + monthAllowance))}</p>
-                <p className="text-gray-600 text-[10px]">fixed/mo</p>
-              </div>
+          {/* Payslip + cars */}
+          <div className="pr-buttons">
+            {mySlip
+              ? <button type="button" className="pr-btn-glass" onClick={openSlip}><FileText size={16} />Payslip</button>
+              : <button type="button" className="pr-btn-glass" disabled><FileText size={16} />No payslip yet</button>}
+            {myLines.length > 0 && (
+              <button type="button" className="pr-btn-glass md:hidden" aria-expanded={showCommission} onClick={() => setShowCommission(v => !v)}>
+                Cars · {myLines.length}{showCommission ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </button>
             )}
           </div>
-          ); })()}
 
-          {/* Expand breakdown toggle */}
-          <button
-            onClick={() => setShowCommission(v => !v)}
-            className="w-full flex items-center justify-center gap-1.5 py-2 text-gray-500 hover:text-gray-300 text-xs transition-colors border-t border-obsidian-500/40"
-          >
-            {showCommission ? 'Hide breakdown' : 'View breakdown'}
-            {showCommission ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-          </button>
+          </div>
+
+          {/* Cars: always on PC, behind the Cars button on a phone */}
+          <div className={showCommission ? 'block' : 'hidden md:block'}>
+            <div className="pr-section md:border-t-0 md:pt-0" aria-label="My cars this month">
+              <span className="pr-section-title hidden md:block">Cars · {myLines.length}</span>
+              {!myLines.length && <span className="pr-muted">No cars this month</span>}
+              {myLines.map((l) => {
+                const car = lineCar(l);
+                return (
+                  <div key={l.key} className="pr-car" style={{ gridTemplateColumns: 'minmax(0, 1fr) auto' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                      <span className="pr-car-plate">
+                        {l.plate ?? car?.carPlate ?? (car ? `${car.make} ${car.model}` : 'Car')}
+                        {l.kind === 'intake' && <span className="pr-tag is-grey">Intake</span>}
+                        {l.kind === 'sourcing' && <span className="pr-tag is-grey">{car && isTradeInCar(car) ? 'Trade-in' : 'Sourcing'}</span>}
+                      </span>
+                      <span className="pr-car-sub">{car ? `${car.make} ${car.model}` : ''}{lineDate(l) ? ` · ${lineDate(l)}` : ''}</span>
+                    </div>
+                    <span className="pr-num" style={{ fontSize: 14 }}>{mask(formatRM(l.amount))}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          </div>
         </div>
+      </section>
 
-        {/* Breakdown panel */}
-        {showCommission && (
-          <div className="border-t border-obsidian-500/40 bg-obsidian-950/40 divide-y divide-obsidian-500/30">
-
-            {/* Car Sold table */}
-            <div className="px-5 py-4 space-y-2">
-              <p className="text-gray-500 text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" />Car Sold Commission
-              </p>
-              {mySoldCarsMonth.length === 0 ? (
-                <p className="text-gray-600 text-xs py-2">No sold cars in {monthLabel}</p>
-              ) : (
-                <div className="border border-obsidian-500/40 rounded-xl overflow-hidden">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="text-gray-500 text-[10px] border-b border-obsidian-500/40 bg-obsidian-800/60">
-                        <th className="text-left px-3 py-2 font-semibold uppercase tracking-wide">Vehicle</th>
-                        <th className="text-left px-3 py-2 font-semibold uppercase tracking-wide">Date</th>
-                        <th className="text-right px-3 py-2 font-semibold uppercase tracking-wide">Commission</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {mySoldCarsMonth.map((c, i) => (
-                        <tr key={c.id} className={`border-b border-obsidian-500/20 last:border-0 ${i % 2 !== 0 ? 'bg-obsidian-900/30' : ''}`}>
-                          <td className="px-3 py-2.5">
-                            <p className="text-white text-xs font-medium">{c.year} {c.make} {c.model}</p>
-                            <p className="text-gray-600 text-[10px]">{c.colour}</p>
-                          </td>
-                          <td className="px-3 py-2.5 text-gray-500 text-xs">{new Date(getDeliveryDate(c, customers)).toLocaleDateString('en-MY')}</td>
-                          <td className="px-3 py-2.5 text-right text-emerald-400 font-semibold text-xs">{mask(formatRM(calcDealCommission(c)))}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="border-t border-obsidian-500/40 bg-obsidian-800/60">
-                        <td colSpan={2} className="px-3 py-2 text-gray-500 text-[10px]">Total ({mySoldCarsMonth.length})</td>
-                        <td className="px-3 py-2 text-right text-emerald-400 font-bold text-xs">{mask(formatRM(monthCommission))}</td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            {/* Sourcing table */}
-            <div className="px-5 py-4 space-y-2">
-              <p className="text-gray-500 text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" />Sourcing Commission
-              </p>
-              {mySourcingCarsMonth.length === 0 ? (
-                <p className="text-gray-600 text-xs py-2">No sourcing commission in {monthLabel}</p>
-              ) : (
-                <div className="border border-obsidian-500/40 rounded-xl overflow-hidden">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="text-gray-500 text-[10px] border-b border-obsidian-500/40 bg-obsidian-800/60">
-                        <th className="text-left px-3 py-2 font-semibold uppercase tracking-wide">Vehicle</th>
-                        <th className="text-left px-3 py-2 font-semibold uppercase tracking-wide">Status</th>
-                        <th className="text-right px-3 py-2 font-semibold uppercase tracking-wide">Commission</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {mySourcingCarsMonth.map((c, i) => (
-                        <tr key={c.id} className={`border-b border-obsidian-500/20 last:border-0 ${i % 2 !== 0 ? 'bg-obsidian-900/30' : ''}`}>
-                          <td className="px-3 py-2.5">
-                            <p className="text-white text-xs font-medium">{c.year} {c.make} {c.model}</p>
-                            <p className="text-gray-600 text-[10px]">{c.carInDate ? new Date(c.carInDate).toLocaleDateString('en-MY') : '—'}</p>
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <span className="text-[10px] capitalize px-2 py-0.5 rounded-full bg-obsidian-700/60 text-gray-400">{c.status.replace(/_/g, ' ')}</span>
-                          </td>
-                          <td className="px-3 py-2.5 text-right text-blue-400 font-semibold text-xs">{mask(formatRM(c.sourceCommission ?? 0))}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="border-t border-obsidian-500/40 bg-obsidian-800/60">
-                        <td colSpan={2} className="px-3 py-2 text-gray-500 text-[10px]">Total ({mySourcingCarsMonth.length})</td>
-                        <td className="px-3 py-2 text-right text-blue-400 font-bold text-xs">{mask(formatRM(monthSourcingComm))}</td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
-              )}
-            </div>
-
-          </div>
-        )}
-      </div>
-
-      <MyPayslipCard />
+      {slipOpen && mySlip && salaryVisible && (
+        <PayslipPreviewOverlay
+          payslip={mySlip}
+          employee={{ ...(currentUser ?? {}), ...(payrollUser ?? {}) } as NonNullable<typeof currentUser>}
+          ytd={computeYtdForPayslip(payslips, myId, mySlip.payPeriodStart)}
+          onClose={() => setSlipOpen(false)}
+        />
+      )}
 
       {/* ── QUICK STATS ── */}
       <div className="grid grid-cols-3 gap-3">

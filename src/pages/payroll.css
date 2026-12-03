@@ -2,7 +2,7 @@
    Gold = the next step and money totals. Grey = draft. Orange = still to pay or missing.
    Green = paid or done. Red = a problem. */
 
-.pr-page, .pr-dialog {
+.pr-page, .pr-dialog, .pr-scope {
   --pr-text: #F5F5F4;
   --pr-sub: #A3A3A3;
   --pr-faint: #8C8C8C;
@@ -28,7 +28,7 @@
 }
 @media (min-width: 768px) { .pr-page::before { inset: -24px -24px 0; } }
 .pr-page > * { position: relative; }
-.pr-page :is(button, a, input, select):focus-visible { outline: 2px solid var(--pr-gold); outline-offset: 2px; }
+:is(.pr-page, .pr-scope) :is(button, a, input, select):focus-visible { outline: 2px solid var(--pr-gold); outline-offset: 2px; }
 .pr-num { font-variant-numeric: tabular-nums; }
 
 .pr-card {

@@ -11,7 +11,8 @@ export async function privateFinanceQuery(sb,{table,operation,data,filters,order
  else if(operation==='update')q=q.update(data).select('*');
  else q=q.delete().select('*');
  if(!p.manager&&table==='payments'){
-  q=q.not('type','in','('+payroll.join(',')+')');
+  // Staff read their own pay of every kind (salary, bonus); they never change it.
+  if(p.admin||!p.ownPayroll||operation!=='select')q=q.not('type','in','('+payroll.join(',')+')');
   if(!p.admin)q=q.eq('recipient_id',p.actorId);
  }
  if(!p.manager&&table==='journal_entries'){

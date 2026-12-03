@@ -62,3 +62,20 @@ test('production query applies ownership and salary filters before pagination an
 });
 
 test('garage-only sessions cannot query Used Car finance or investor ledger data',async()=>{const g=await fixture('admin','garage');assert.equal((await g.run({table:'users',operation:'select'})).status,403);assert.equal(g.calls.length,0);const a=await fixture('admin');a.repo.privateFinance=async()=>({data:[{id:'private',source_type:'investor_finance',lines:[]},{id:'withdrawal',source_type:null,lines:[{accountId:'acct-investor-payable'}]},{id:'ordinary',source_type:null,lines:[{accountId:'acct-exp-general'}]}]});assert.deepEqual((await a.run({table:'journal_entries',operation:'select'})).body.data.map(r=>r.id),['ordinary']);});
+test('staff read their own bonus and salary bills, never anyone else\'s, and cannot change them',async()=>{
+ const f=await fixture('salesperson');
+ f.repo.privateFinance=async()=>({data:[{id:'bonus',type:'campaign_bonus',recipient_id:'private-user'},{id:'comm',type:'salesman_commission',recipient_id:'private-user'},{id:'other-bonus',type:'campaign_bonus',recipient_id:'someone-else'}]});
+ assert.deepEqual((await f.run({table:'payments',operation:'select'})).body.data.map(r=>r.id),['bonus','comm']);
+ assert.ok(!(await f.run({table:'payments',operation:'update',data:{delete_requested_by:'x'},filters:[{op:'eq',column:'id',value:'bonus'}]})).body.data?.some(r=>r.id==='bonus'),'a change never hands back a pay row');
+ const calls=[];const q=new Proxy({}, {get:(_,key)=>key==='then'?(resolve)=>resolve({data:[]}):(...args)=>{calls.push([key,...args]);return q;}});
+ const sb={from:table=>{calls.push(['from',table]);return q;}},policy={actorId:'real-actor',manager:false,director:false,admin:false,ownPayroll:true};
+ await privateFinanceQuery(sb,{table:'payments',operation:'select',filters:[],orders:[],range:[0,10],policy});
+ assert.ok(calls.some(c=>c[0]==='eq'&&c[1]==='recipient_id'&&c[2]==='real-actor'),'own rows only');
+ assert.ok(!calls.some(c=>c[0]==='not'&&c[1]==='type'),'own bonus and salary included');
+ calls.length=0;
+ await privateFinanceQuery(sb,{table:'payments',operation:'update',data:{receipt_url:'x'},filters:[{op:'eq',column:'id',value:'bonus'}],orders:[],range:[0,10],policy});
+ assert.ok(calls.some(c=>c[0]==='not'&&c[1]==='type'&&c[3].includes('campaign_bonus')),'pay rows never changed by staff');
+ calls.length=0;
+ await privateFinanceQuery(sb,{table:'payments',operation:'select',filters:[],orders:[],range:[0,10],policy:{...policy,admin:true,ownPayroll:false}});
+ assert.ok(calls.some(c=>c[0]==='not'&&c[1]==='type'&&c[3].includes('salary')),'admin still never reads pay rows');
+});

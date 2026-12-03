@@ -88,7 +88,7 @@ export async function handlePrivateFinance(req,deps){return respond(req,deps,['P
  let rows=out.data??[];
  if(!Array.isArray(rows))rows=[rows];
  if(b.table==='users')rows=rows.map(r=>{const safe={...r};delete safe.password;if(!manager&&!(r.id===user.id&&!admin))for(const k of salaryFields)delete safe[k];return safe;});
- if(b.table==='payments'&&!manager)rows=rows.filter(r=>!salaryTypes.has(r.type)&& (admin||r.recipient_id===user.id));
+ if(b.table==='payments'&&!manager)rows=rows.filter(r=>admin?!salaryTypes.has(r.type):r.recipient_id===user.id&&(!write||!salaryTypes.has(r.type)));
  if(b.table==='journal_entries'&&!manager)rows=admin?rows.filter(r=>!salaryJournal(r)):[];
  if(b.table==='payslips'&&!manager)rows=!admin?rows.filter(r=>r.user_id===user.id):[];
  if(['bank_transactions','bank_statement_uploads'].includes(b.table)&&!director)rows=[];
