@@ -121,6 +121,26 @@ export function coverMoneyOwed(
   return { covered, spareCents: pool };
 }
 
+export type OwedIn = { id: string; type: string; amountCents: number; leftCents: number };
+export type MoneyLine = { amountCents: number; deductionsCents?: number; loanPaymentId?: string | null; state: string };
+
+/** The Money in checklist from what is owed to us and the money recorded for the car. */
+export function moneyInCheck(deal: MoneyDeal, owed: OwedIn[], money: MoneyLine[], loanInWithoutLine: boolean): MoneyCheck {
+  const cover = coverMoneyOwed(owed.map((o) => ({ id: o.id, leftCents: o.leftCents })), money);
+  const loan = owed.find((o) => o.type === 'loan_disbursement');
+  return moneyCheck(deal, {
+    customerPaidCents: owed.filter((o) => o.type === 'customer_collection').reduce((s, o) => s + (cover.covered.has(o.id) ? o.amountCents : o.amountCents - o.leftCents), 0),
+    spareCents: cover.spareCents,
+    loanIn: loan ? cover.covered.has(loan.id) : loanInWithoutLine,
+  });
+}
+
+/** Customer money (deposit, down payment, balance) not yet in. */
+export function customerMoneyLeft(check: MoneyCheck): { id: MoneyPieceId; label: string; cents: number }[] {
+  return check.pieces.filter((p) => (p.id === 'deposit' || p.id === 'down' || p.id === 'balance') && (p.state === 'waiting' || p.state === 'part'))
+    .map((p) => ({ id: p.id, label: p.label, cents: p.cents - p.inCents }));
+}
+
 export type MoneyFound = {
   /** Customer money already recorded on this car's customer payment. */
   customerPaidCents: number;

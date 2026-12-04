@@ -109,3 +109,16 @@ test('approved supplier bill preview and amendment are Director-only and source-
  for(const role of ['admin','shareholder','investor']){const g=enabled(fixture(role)),gc=await g.login();assert.equal((await g.run(body,gc)).status,403);assert.equal((await g.run(save,gc)).status,403);}
  f.setResult({error:{message:'SUPPLIER_HISTORY_REVIEW_REQUIRED'}});assert.equal((await f.run(save,c)).status,409);
 });
+test('dealer took the bank loan: Director only, checked amounts and date, database message passed on',async()=>{
+ const f=enabled(fixture()),c=await f.login(),took=(extra={})=>({scope:'consignment_finance',action:'dealer_took_loan',carId:'consign',loanCents:7480000,chargeCents:150000,chargeLabel:'Loan charge · Toyota Capital',takenOn:'2026-11-08',requestId:'dealer_loan_request_01',...extra});
+ f.setResult(saved());const ok=await f.run(took(),c);assert.equal(ok.status,200);
+ assert.equal(f.calls[0].fn,'uc_consignment_finance');assert.equal(f.calls[0].args.p_actor,'real-director');assert.equal(f.calls[0].args.p_action,'dealer_took_loan');
+ assert.deepEqual(f.calls[0].args.p_data,{carId:'consign',loanCents:7480000,chargeCents:150000,chargeLabel:'Loan charge · Toyota Capital',takenOn:'2026-11-08',requestId:'dealer_loan_request_01'});
+ // No charge is fine; the label is optional.
+ assert.equal((await f.run(took({chargeCents:0,chargeLabel:undefined}),c)).status,200);
+ for(const change of [{loanCents:0},{loanCents:1.5},{chargeCents:-1},{chargeCents:7480000},{takenOn:'8 Nov'},{chargeLabel:''},{chargeLabel:'x'.repeat(121)},{requestId:'short'},{dealerCents:7330000}])
+  assert.equal((await f.run(took(change),c)).status,400,JSON.stringify(change));
+ for(const role of ['admin','shareholder','salesperson']){const g=enabled(fixture(role)),gc=await g.login();assert.equal((await g.run(took(),gc)).status,403);assert.equal(g.calls.length,0);}
+ f.setResult({error:{message:'LOAN_MONEY_ALREADY_SAVED'}});const refused=await f.run(took(),c);assert.equal(refused.status,409);assert.match(refused.body.error.message,/already saved as money in our bank/);
+ f.setResult({data:{carId:'consign',case:null,payments:[]}});assert.equal((await f.run(took(),c)).status,503);
+});

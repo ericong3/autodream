@@ -16,6 +16,8 @@ import { basicPayLabel, getSourcingMonth, isFreelanceIn, isTradeInCar } from '..
 import { draftPayroll, realDeliveryDate, type PayLine } from '../utils/payrollMonth';
 import { computeYtdForPayslip, findExistingPayslip } from '../utils/payslip';
 import { RepairJob } from '../types';
+import ProvePayments from '../components/ProvePayments';
+import { companyBankPaymentsEnabled } from '../lib/companyBankPayments';
 
 export default function SalesDashboard() {
   const cars = useStore((s) => s.cars);
@@ -406,6 +408,8 @@ export default function SalesDashboard() {
           </div>
         </div>
       </section>
+
+      {companyBankPaymentsEnabled && currentUser?.role === 'salesperson' && <ProvePayments actorId={currentUser.id} />}
 
       {slipOpen && mySlip && salaryVisible && (
         <PayslipPreviewOverlay

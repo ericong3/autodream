@@ -1,0 +1,76 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import bcrypt from 'bcryptjs';import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {handleSales} from '../server/sales/core.mjs';
+import {claimError} from '../server/usedCar/paymentClaims.mjs';
+import {handleAppSession,COOKIE_NAME} from '../server/garageBuilding/core.mjs';
+const origin='https://app.example',scope='payment_claims',bankId='55555555-5555-4555-8555-555555555555',claimId='77777777-7777-4777-8777-777777777777';
+const PNG=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]);
+function fixture(role){
+ const user={id:'private-user',username:'staff',name:'Sample',password:bcrypt.hashSync('sample-password',4),role,business_access:role==='director'?'both':'used_car',enabled:true,registration_status:'active'};
+ const sessions=new Map(),calls=[],uploads=[];
+ const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
+ const refuse={};
+ const repo={findUserByUsername:async()=>user,findUserById:async()=>user,createSession:async s=>sessions.set(s.tokenHash,s),findSession:async h=>sessions.get(h),touchSession:async()=>{},deleteSession:async h=>sessions.delete(h),deleteExpiredSessions:async()=>{},
+  throttleHit:async()=>({allowed:true}),throttleClear:async()=>{},
+  rpc:async(fn,args)=>{calls.push({fn,args});return refuse[args.p_action]?{error:{message:refuse[args.p_action]}}:{data:results[args.p_action]};},
+  uploadInvestorProof:async(p,bytes,mime)=>{uploads.push({path:p,bytes,mime});},investorProofUrl:async p=>'https://storage.example/signed/'+p};
+ const deps={env:{USED_CAR_PRIVATE_FINANCE_ONLINE:'1',GARAGE_BUILDING_ONLINE:'1',SUPABASE_URL:'https://example.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'not-real-service-key-123456789',GARAGE_SESSION_SECRET:'not-real-session-secret-123456789012345',GARAGE_ALLOWED_ORIGINS:origin},bcrypt,repo:()=>repo};
+ const req=(body,cookie)=>({method:'POST',headers:{origin,'x-garage-building':'1','content-type':'application/json',...(cookie?{cookie}:{})},body:JSON.stringify(body)});
+ const login=async()=>{const r=await handleAppSession(req({username:'staff',password:'sample-password'}),deps);assert.equal(r.status,200,r.body);return [].concat(r.headers['Set-Cookie']).find(c=>c.startsWith(COOKIE_NAME+'=')&&!c.includes('Max-Age=0')).split(';')[0];};
+ const call=async(body,cookie)=>{const r=await handleSales(req(body,cookie),deps);return {...r,body:JSON.parse(r.body)};};
+ return {calls,uploads,call,login,refuse};
+}
+const submit=(extra={})=>({scope,action:'submit',carId:'car-1',piece:'deposit',amountCents:200000,paidOn:'2026-11-20',method:'transfer',requestId:'claim_request_000001',fileName:'slip.png',mimeType:'image/png',base64:PNG.toString('base64'),...extra});
+
+test('salesman sends a customer payment with its slip; the server names the slip path',async()=>{
+ const f=fixture('salesperson'),c=await f.login();
+ const out=await f.call(submit({note:'Paid at the showroom'}),c);
+ assert.equal(out.status,200,JSON.stringify(out.body));assert.equal(out.body.claim.id,claimId);
+ const sha=createHash('sha256').update(PNG).digest('hex');
+ assert.deepEqual(f.uploads.map(u=>u.path),[`payment-claims/car-1/${sha}.png`]);
+ assert.deepEqual(f.calls.map(x=>x.args.p_action),['submit_check','submit']);
+ assert.equal(f.calls[1].fn,'uc_payment_claim_action');assert.equal(f.calls[1].args.p_actor,'private-user');
+ assert.deepEqual(f.calls[1].args.p_data,{carId:'car-1',piece:'deposit',amountCents:200000,paidOn:'2026-11-20',method:'transfer',requestId:'claim_request_000001',fileName:'slip.png',mimeType:'image/png',note:'Paid at the showroom',path:`payment-claims/car-1/${sha}.png`});
+ assert.equal((await f.call({scope,action:'mine'},c)).status,200);
+});
+test('a car that is not theirs stores nothing',async()=>{
+ const f=fixture('salesperson'),c=await f.login();f.refuse.submit_check='NOT_YOUR_CAR';
+ const out=await f.call(submit(),c);
+ assert.equal(out.status,403);assert.equal(out.body.error.message,'This car is not yours. Ask the Director.');
+ assert.equal(f.uploads.length,0);
+});
+test('bad input never reaches the database or storage',async()=>{
+ const f=fixture('salesperson'),c=await f.login();
+ for(const bad of [{amountCents:0},{amountCents:1.5},{paidOn:'20-11-2026'},{method:'cheque'},{piece:'loan'},{requestId:'short'},{mimeType:'image/gif'},{base64:'bm90LWEtcG5n'},{note:'x'.repeat(301)},{extra:true}])
+  assert.equal((await f.call(submit(bad),c)).status,400,JSON.stringify(bad));
+ assert.equal(f.calls.length,0);assert.equal(f.uploads.length,0);
+});
+test('only the Director confirms or sends back; admin can only look; salesman cannot confirm',async()=>{
+ const s=fixture('salesperson'),sc=await s.login();
+ assert.equal((await s.call({scope,action:'confirm',id:claimId,bankAccountId:bankId},sc)).status,403);
+ assert.equal((await s.call({scope,action:'waiting'},sc)).status,403);
+ const a=fixture('admin'),ac=await a.login();
+ assert.equal((await a.call({scope,action:'waiting'},ac)).status,200);
+ assert.equal((await a.call({scope,action:'send_back',id:claimId,reason:'Wrong'},ac)).status,403);
+ assert.equal((await a.call(submit(),ac)).status,403);
+ const d=fixture('director'),dc=await d.login();
+ const ok=await d.call({scope,action:'confirm',id:claimId,bankAccountId:bankId,receivedOn:'2026-11-21'},dc);
+ assert.equal(ok.status,200);assert.deepEqual(d.calls.at(-1).args.p_data,{id:claimId,bankAccountId:bankId,receivedOn:'2026-11-21'});
+ assert.equal((await d.call({scope,action:'confirm',id:claimId},dc)).status,400);
+ assert.equal((await d.call({scope,action:'send_back',id:claimId,reason:'  '},dc)).status,400);
+ assert.equal((await d.call({scope,action:'send_back',id:claimId,reason:'Amount is wrong'},dc)).status,200);
+ const slip=await d.call({scope,action:'open_slip',id:claimId},dc);
+ assert.equal(slip.status,200);assert.ok(slip.body.url.startsWith('https://'));
+});
+test('database refusals become plain messages',()=>{
+ for(const [code,status] of [['NOT_YOUR_CAR',403],['DUPLICATE_SLIP',409],['NOT_WAITING',409],['BANK_REQUIRED',400],['INVALID_DATE',400],['CAR_NOT_DELIVERED',409]]){const e=claimError({message:code});assert.equal(e.status,status);assert.equal(e.code,code);}
+ assert.match(claimError({message:'SOMETHING_NEW'}).message,/SOMETHING_NEW/);
+});
+test('the database keeps claims as history and only the Director turns them into money',()=>{
+ const sql=readFileSync(new URL('../supabase/migrations/20261204000000_payment_claims.sql',import.meta.url),'utf8');
+ assert.match(sql,/old\.state='waiting' and new\.state in \('confirmed','sent_back'\)/);
+ assert.match(sql,/actor\.role='salesperson' and p_action in \('submit_check','submit','mine','slip_read'\)/);
+ assert.match(sql,/actor\.role='director' and p_action in \('waiting','list','confirm','send_back','slip_read'\)/);
+ assert.match(sql,/res:=uc_money_received_action\(p_actor,'record'/);
+ assert.match(sql,/revoke all on uc_payment_claims from public,anon,authenticated,service_role/);
+});

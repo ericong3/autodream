@@ -203,6 +203,7 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
    {review&&<div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
     {cell('Car costs',formatCents(review.costCents))}
     {cell('Our profit',formatCents(review.companyResultCents))}
+    {(review.dealerHeldCents??0)>0&&cell('Got from the loan',formatCents(review.dealerHeldCents))}
     {cell('Dealer gets',<span className="font-semibold text-[#F6DA84]">{formatCents(review.dealerPayableCents)}</span>)}
     {review.dealerOwesCompanyCents>0&&cell('Dealer owes us',formatCents(review.dealerOwesCompanyCents))}
    </div>}

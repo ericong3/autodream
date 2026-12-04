@@ -9,11 +9,14 @@ import { paymentBalanceCents } from '../lib/companyBankPayments';
 import { moneyRequest, type MoneyEntry } from '../lib/moneyReceived';
 import { loadCarCases, todoRequest, type CarCase, type DocTodoList } from '../lib/docTodo';
 import { RecordMoney, type LoanContext } from './MoneyReceivedPanel';
+import { CarClaims } from './ClaimReview';
+import DealerTookLoan, { type DealerLoan } from './DealerTookLoan';
+import { consignmentRequest, type ConsignmentSnapshot } from '../lib/consignmentFinance';
 import { PANEL_TBC } from '../utils/tradeIn';
 import { getCommissionMonth, getSourcingMonth } from '../utils/generatePayments';
 import CompanyBankPaymentDialog from './CompanyBankPaymentDialog';
 import CompanyPaymentDocuments from './CompanyPaymentDocuments';
-import { coverMoneyOwed, moneyCheck as buildMoneyCheck, phoneLink, type Buyer, type DealerSale, type MoneyDeal, type MoneyPiece, type RepairDetail } from '../lib/soldCarPage';
+import { coverMoneyOwed, moneyInCheck, phoneLink, type Buyer, type DealerSale, type MoneyDeal, type MoneyPiece, type RepairDetail } from '../lib/soldCarPage';
 import './carSummary.css';
 
 export type ProfitRow = { label: string; amount: number };
@@ -159,7 +162,13 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   };
   const entries = money.data?.entries ?? [];
   const consignmentIn = !!car.consignment && !car.outgoingConsignment;
-  const paperwork = c ? c.missingDocs + c.moneyNoSlip + c.sentBack + (c.agreementMissing ? 1 : 0) : 0;
+  // Dealer deal: was the bank loan paid straight to the dealer?
+  const [dealerTook, setDealerTook] = useState(false);
+  const dealerDeal = useInvestorQuery<ConsignmentSnapshot & { dealerLoan?: DealerLoan | null }>(
+    consignmentIn && car.consignmentFinanceOpen && (director || admin) ? `consignment:${actorId}:${role}:${car.id}` : null,
+    () => consignmentRequest('snapshot', { carId: car.id }));
+  const dealerLoan = dealerDeal.data?.dealerLoan ?? null;
+  const paperwork =c ? c.missingDocs + c.moneyNoSlip + c.sentBack + (c.agreementMissing ? 1 : 0) : 0;
   const todoLink = director ? '/dashboard' : role === 'admin' ? '/admin-dashboard?tab=paperwork' : null;
   const photoCount = car.photos?.length || (car.photo ? 1 : 0);
   const soldFor = profit === null ? null : profit + costs.reduce((s, r) => s + r.amount, 0);
@@ -171,7 +180,6 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   // Money saved against the bank loan pays the loan, never the deposit line.
   const owedIn = mine.filter((p) => INBOUND.has(p.type)).map((p) => ({ p, left: paymentBalanceCents(p) }));
   const cover = coverMoneyOwed(owedIn.map(({ p, left }) => ({ id: p.id, leftCents: left })), entries);
-  const unallocated = cover.spareCents;
   const moneyItems = owedIn.map(({ p, left }) => ({ p, left, covered: cover.covered.has(p.id) }));
   const expectedCents = moneyItems.reduce((s, m) => s + cents(m.p.amount), 0);
   const bills = mine.filter((p) => !INBOUND.has(p.type) && payrollMonthOf(p) === null);
@@ -182,11 +190,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const cashWaiting = moneyPlan?.kind === 'cash' && !moneyPlan.received && moneyItems.length === 0 && entries.length === 0;
   const loanItem = moneyItems.find((m) => m.p.type === 'loan_disbursement');
   // Money in checklist: the deal piece by piece, filled by the money recorded on this car.
-  const check = moneyDeal ? buildMoneyCheck(moneyDeal, {
-    customerPaidCents: moneyItems.filter((m) => m.p.type === 'customer_collection').reduce((s, m) => s + (m.covered ? cents(m.p.amount) : cents(m.p.amount) - m.left), 0),
-    spareCents: unallocated,
-    loanIn: loanItem ? loanItem.covered : !!moneyPlan?.received || !!car.moneyReceived,
-  }) : null;
+  const check = moneyDeal ? moneyInCheck(moneyDeal, owedIn.map(({ p, left }) => ({ id: p.id, type: p.type, amountCents: cents(p.amount), leftCents: left })), entries, !!moneyPlan?.received || !!car.moneyReceived) : null;
   const checkMoney = check ? check.pieces.filter((p) => p.state === 'in' || p.state === 'part' || p.state === 'waiting') : [];
   const needsSync = !!moneyPlan && !moneyPlan.received && !money.loading && entries.length > 0 && (moneyPlan.kind === 'loan' ? !!loanItem?.covered : c?.toCollectCents === 0);
   // The Delivered tab gets the bank date of the loan money, not today.
@@ -328,11 +332,16 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const pieceAction = (piece: MoneyPiece): ReactNode => {
     if (piece.state !== 'waiting' && piece.state !== 'part') return null;
     if (piece.id === 'loan') {
-      if (loanWaiting && moneyPlan) return <span className="flex gap-2">
+      // Dealer deal: the bank may pay the loan straight to the dealer.
+      const took = consignmentIn && !dealerLoan && (!loanItem || loanItem.left === cents(loanItem.p.amount))
+        ? <button type="button" className={ghostBtn} onClick={() => { setSetup(null); setDealerTook(true); }}>Dealer took it</button> : null;
+      if (loanWaiting && moneyPlan) return <span className="flex flex-wrap gap-2">
         {moneyPlan.status === 'pending' && moneyPlan.onProcessing && <button type="button" className={ghostBtn} onClick={moneyPlan.onProcessing}>Mark processing</button>}
-        <button type="button" className={goldBtn} onClick={() => { setSetupError(''); setSetup(moneyPlan.expected > 0 ? moneyPlan.expected.toFixed(2) : (piece.cents / 100).toFixed(2)); }}>Disbursed</button>
+        {took}
+        <button type="button" className={goldBtn} onClick={() => { setDealerTook(false); setSetupError(''); setSetup(moneyPlan.expected > 0 ? moneyPlan.expected.toFixed(2) : (piece.cents / 100).toFixed(2)); }}>Disbursed</button>
       </span>;
-      if (loanItem && !loanItem.covered) return <button type="button" className={goldBtn} onClick={() => setRecording({ amountCents: loanItem.left, note: piece.label, loan: loanContext(loanItem.p.id, loanItem.left) })}>Mark received</button>;
+      if (loanItem && !loanItem.covered) return <span className="flex flex-wrap gap-2">{took}
+        <button type="button" className={goldBtn} onClick={() => setRecording({ amountCents: loanItem.left, note: piece.label, loan: loanContext(loanItem.p.id, loanItem.left) })}>Mark received</button></span>;
       return null;
     }
     if (piece.id === 'deposit' || piece.id === 'down' || piece.id === 'balance') {
@@ -461,10 +470,14 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                 {check.pieces.map((piece) => <Fragment key={piece.id}><div className={`${row} flex flex-wrap items-center gap-3`}>
                   {pieceMark(piece)}
                   <div className="flex-1 min-w-[150px]"><p className="text-sm text-white truncate">{piece.label}</p>
-                    <p className={`text-xs ${piece.state === 'in' || piece.state === 'paid_back' ? 'text-emerald-300/90' : piece.state === 'not_money' ? 'text-gray-400' : 'text-[#F3C969]'}`}>{piece.how}</p></div>
+                    <p className={`text-xs ${piece.state === 'in' || piece.state === 'paid_back' ? 'text-emerald-300/90' : piece.state === 'not_money' ? 'text-gray-400' : 'text-[#F3C969]'}`}>{piece.id === 'loan' && dealerLoan ? `Taken by ${car.consignment?.dealer || 'the dealer'} · ${day(dealerLoan.takenOn)}` : piece.how}</p>
+                    {piece.id === 'loan' && dealerLoan && <p className="text-xs text-gray-400">{car.consignment?.dealer || 'Dealer'} got {formatCents(dealerLoan.dealerCents)}{dealerLoan.chargeCents > 0 ? ` · bank took ${formatCents(dealerLoan.chargeCents)}` : ''}</p>}</div>
                   <p className={`cs-num text-sm font-semibold whitespace-nowrap ${piece.state === 'not_money' ? 'text-gray-400' : 'text-white'}`}>{piece.state === 'pay_back' || piece.state === 'paid_back' ? '− ' : ''}{formatCents(piece.cents)}</p>
                   {director && pieceAction(piece)}
-                </div>{piece.id === 'loan' && loanSetupBox}</Fragment>)}
+                </div>{piece.id === 'loan' && loanSetupBox}
+                {piece.id === 'loan' && dealerTook && <DealerTookLoan car={car} actorId={actorId} bank={moneyDeal?.loan?.bank ?? moneyPlan?.bank ?? 'Bank'} loanCents={moneyDeal?.loan?.cents ?? piece.cents}
+                  onCancel={() => setDealerTook(false)} onOpenDeal={() => { setDealerTook(false); setView('dealer'); }}
+                  onDone={() => { setDealerTook(false); void dealerDeal.reload(); reload(); }} />}</Fragment>)}
                 {checkMoney.length > 0 && <div className="pt-1 space-y-1.5">
                   <div className="flex justify-between gap-3 text-sm"><span className="text-gray-300">Received</span><span className="cs-num text-white">{formatCents(check.inCents)} <span className="text-gray-400">of {formatCents(check.expectedCents)}</span></span></div>
                   <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden" role="progressbar" aria-label="Money received" aria-valuemin={0} aria-valuemax={100} aria-valuenow={check.expectedCents ? Math.round(check.inCents / check.expectedCents * 100) : 100}>
@@ -495,6 +508,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                 <p className="text-sm font-semibold text-white whitespace-nowrap">{formatCents(cents(p.amount))}</p>
                 {director && !covered && <button type="button" className={goldBtn} onClick={() => setRecording({ amountCents: left, note: `${IN_LABEL[p.type] ?? words(p.type)}${p.recipientName ? ' · ' + p.recipientName : ''}`, ...(p.type === 'loan_disbursement' ? { loan: loanContext(p.id, left) } : {}) })}>Mark received</button>}
               </div>)}
+              {director && <CarClaims actorId={actorId} carId={car.id} onConfirmed={reload} />}
               {entries.length > 0 && <div className="pt-1 space-y-1.5">
                 <p className="text-xs text-gray-400">{check ? 'Recorded in the bank for this car' : 'Recorded'}</p>
                 {entries.map((e) => <div key={e.id} className="flex items-center justify-between gap-3 rounded-xl bg-emerald-500/[0.06] border border-emerald-500/20 px-4 py-2.5">

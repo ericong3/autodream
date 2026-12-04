@@ -392,6 +392,53 @@ try{
  await assert.rejects(()=>moneyIn('d','record',{...dedBody,requestId:req(),amountCents:1,deductions:[{label:'Extra',group:'other',amountCents:1}]}),/PAYMENT_EXCEEDS_BALANCE|LOAN_PAYMENT_REQUIRED/);
  await assert.rejects(()=>db.exec("delete from uc_money_deductions"),/IMMUTABLE|immutable/i);
  await assert.rejects(()=>db.exec("update payments set status='pending' where id='ded-ins'"),/USE_COMPANY_BANK_PAYMENT|BANK_PAYMENT_IMMUTABLE/);
+ // Bank loan paid straight to the dealer (20261204000200). Sample numbers like
+ // PPU7298: invoice 84,891.52, deposit 10,100, loan 74,800 of which the bank kept
+ // 1,500 and the dealer got 73,300; the dealer's fixed amount is 76,500.
+ await db.exec(migration('20261122000100_payments_view_permission.sql'));
+ await db.exec(migration('20261204000100_consignment_loan_in.sql'));
+ await db.exec(migration('20261204000200_dealer_took_loan.sql'));
+ await makeCase('took-case',{terms:'fixed_amount',price:84891.52,booking:10100,loan:74800,purchase:76500});
+ const tk0=await cf('snapshot',{carId:'took-case'});assert.equal(tk0.case.loan_cents,7479152);assert.equal(tk0.review.dealerPayableCents,7650000);assert.equal(tk0.dealerLoan,null);
+ const took=(extra={})=>({carId:'took-case',loanCents:7480000,chargeCents:150000,chargeLabel:'Loan charge · Sample Capital',takenOn:'2026-11-08',requestId:req(),...extra});
+ await assert.rejects(()=>call('uc_consignment_finance','a','dealer_took_loan',took()),/NOT_ALLOWED/);
+ await assert.rejects(()=>cf('dealer_took_loan',took({loanCents:7479000})),/LOAN_LESS_THAN_LINE/);
+ await assert.rejects(()=>cf('dealer_took_loan',took({chargeCents:7480000})),/INVALID/);
+ await assert.rejects(()=>cf('dealer_took_loan',took({takenOn:'2099-01-01'})),/INVALID/);
+ await assert.rejects(()=>cf('dealer_took_loan',took({dealerCents:1})),/INVALID/);
+ const tookData=took(),tk=await cf('dealer_took_loan',tookData);
+ assert.deepEqual({...tk.dealerLoan,recordedAt:undefined,recordedByName:undefined},{loanCents:7480000,lineCents:7479152,chargeCents:150000,dealerCents:7330000,refundCents:848,chargeLabel:'Loan charge · Sample Capital',takenOn:'2026-11-08',recordedAt:undefined,recordedByName:undefined});
+ assert.equal(tk.car.money_received,true);assert.equal(tk.car.disbursement_status,'disbursed');assert.equal(String(tk.car.disbursement_date).slice(0,10),'2026-11-08');
+ const tkLoan=tk.payments.find(p=>p.id===tk.case.loan_payment_id);assert.equal(tkLoan.status,'transferred');assert.equal(tkLoan.bank_paid_cents,7479152);
+ const tkCharge=tk.payments.find(p=>p.type==='misc_cost');assert.equal(Number(tkCharge.amount),1500);assert.equal(tkCharge.status,'transferred');assert.equal(tkCharge.bank_paid_cents,150000);
+ const tkRefund=tk.payments.find(p=>p.type==='customer_refund');assert.equal(Number(tkRefund.amount),8.48);assert.equal(tkRefund.status,'pending');
+ const tkMisc=(await db.query("select misc_costs from cars where id='took-case'")).rows[0].misc_costs;assert.equal(tkMisc.length,1);assert.equal(tkMisc[0].loanDeduction,true);assert.equal(Number(tkMisc[0].amount),1500);
+ // Same request again: same answer, nothing posted twice. A second save is refused.
+ const tkJournals=async()=>(await db.query("select id,lines from journal_entries where car_id='took-case' and not coalesce(voided,false) order by id")).rows;
+ const tkBefore=(await tkJournals()).length;await cf('dealer_took_loan',tookData);assert.equal((await tkJournals()).length,tkBefore);
+ await assert.rejects(()=>cf('dealer_took_loan',took()),/DEALER_LOAN_ALREADY_SAVED/);
+ await assert.rejects(()=>db.exec("update uc_consignment_dealer_loans set dealer_cents=1"),/IMMUTABLE|immutable|NOT_ALLOWED|INVESTOR/i);
+ // Books: every entry balances; no bank account is touched; the loan part of the invoice is cleared.
+ const tkSum=async acct=>{let d=0,c=0;for(const j of await tkJournals())for(const l of j.lines)if(l.accountId===acct){d+=Math.round(Number(l.debit)*100);c+=Math.round(Number(l.credit)*100);}return d-c;};
+ for(const j of await tkJournals()){const d=j.lines.reduce((s,l)=>s+Math.round(Number(l.debit)*100),0),c=j.lines.reduce((s,l)=>s+Math.round(Number(l.credit)*100),0);assert.equal(d,c,j.id);assert.ok(!j.lines.some(l=>l.accountId.startsWith('acct-bank')),j.id);}
+ assert.equal(await tkSum('acct-ar'),1010000,'only the deposit is still to collect');
+ assert.equal(await tkSum('acct-customer-refunds'),-848);assert.equal(await tkSum('acct-ap'),0);assert.equal(await tkSum('acct-inv-own'),150000);
+ // The car to-do does not ask for an invoice or receipt for the bank's charge.
+ const tkCase=(await db.query('select uc_car_cases() c')).rows[0].c['took-case'];assert.equal(tkCase.missingDocs,0);assert.equal(tkCase.toCollectCents,1010000);
+ // The dealer payout is only the rest: 76,500 - 73,300 = 3,200. Our result is less the bank's charge.
+ const tkReview=(await cf('snapshot',{carId:'took-case'})).review;assert.equal(tkReview.dealerHeldCents,7330000);assert.equal(tkReview.dealerPayableCents,320000);assert.equal(tkReview.dealerOwesCompanyCents,0);assert.equal(tkReview.companyResultCents,689152);
+ const tkClosed=await approve('took-case');assert.equal(tkClosed.case.settlement.dealerPayableCents,320000);
+ assert.equal(Number(tkClosed.payments.find(p=>p.id===tkClosed.case.dealer_payment_id).amount),3200);
+ assert.equal(await tkSum('acct-consign-clearing'),0,'clearing is empty after approval');assert.equal(await tkSum('acct-inv-own'),0);assert.equal(await tkSum('acct-ap'),-320000,'only the dealer payout is owed');assert.equal(await tkSum('acct-rev-consign'),-689152);
+ // An amended dealer amount keeps the same deduction.
+ const tkAmend=(await cf('preview_adjustment',{carId:'took-case',fixedAmountCents:7700000})).preview;assert.equal(tkAmend.after.dealerBalanceCents,370000);assert.equal(tkAmend.payableCents,370000);
+ // A dealer that got more than its amount owes us the difference.
+ await makeCase('took-over',{terms:'fixed_amount',price:84891.52,booking:10100,loan:74800,purchase:70000});
+ await cf('dealer_took_loan',{carId:'took-over',loanCents:7480000,chargeCents:0,takenOn:'2026-11-08',requestId:req()});
+ const tkOver=(await cf('snapshot',{carId:'took-over'})).review;assert.equal(tkOver.dealerPayableCents,0);assert.equal(tkOver.dealerOwesCompanyCents,480000);
+ // The app's server account still reads payments (uc_private_payment_rows uses uc_company_paid_cents).
+ await db.exec('set role service_role');try{const pr=(await db.query("select * from uc_private_payment_rows where car_id='took-case'")).rows;assert.ok(pr.length>=4);}finally{await db.exec('reset role');}
+ console.log('PASS dealer took the bank loan: no bank lines, charge as a paid car cost, refund for the loan above the deal, payout only the rest, balanced books, replay-safe');
  if(db.isPostgres){
   const a=await db.connection(),b=await db.connection();try{
    await makeCase('race-receipt',{price:70000});const rr=await cf('snapshot',{carId:'race-receipt'}),rd=await evidence(rr.case.customer_payment_id,'payment');
