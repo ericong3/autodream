@@ -43,6 +43,25 @@ try{
   if(tag==='phone')assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'no sideways scroll');
   if(shots)await page.screenshot({path:join(shots,`${tag==='pc'?1:2}-${tag}-money-in.png`),fullPage:true});
   await page.close();
+  // Disbursed on a short PC screen: the loan box opens under the bank loan line, in view, ready to type.
+  const short=await browser.newPage({viewport:{width:w,height:tag==='pc'?640:h}});
+  await short.clock.install({time:new Date('2026-12-04T10:00:00+08:00')});
+  await short.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+  await short.route('**/api/**',route=>{const body=route.request().postDataJSON()??{};
+   if(body.scope==='doc_todo'&&body.action==='cases')return route.fulfill({json:{cars:{c1:carCase}}});
+   if(body.scope==='money_received'&&body.action==='list')return route.fulfill({json:{entries:[]}});
+   return route.fulfill({json:{items:[],total:0,claims:[]}});});
+  await short.goto(server.resolvedUrls.local[0]+'tests/car-money-in-ui/index.html?case=waiting');
+  await short.getByRole('button',{name:'Disbursed'}).click();
+  const amount=short.getByLabel('Loan approved by the bank (RM)');
+  await amount.waitFor();
+  await short.waitForTimeout(600);
+  assert.ok(await amount.evaluate(el=>el===document.activeElement),'the amount box is ready to type');
+  assert.equal(await amount.inputValue(),'53200.00');
+  const inView=async loc=>loc.evaluate(el=>{const r=el.getBoundingClientRect();let p=el.parentElement;while(p){const s=getComputedStyle(p);if(/(auto|scroll)/.test(s.overflowY)&&p.scrollHeight>p.clientHeight){const q=p.getBoundingClientRect();if(r.top<q.top-1||r.bottom>q.bottom+1)return false;}p=p.parentElement;}return r.top>=0&&r.bottom<=window.innerHeight+1;});
+  assert.ok(await inView(short.getByRole('button',{name:'Continue'})),'Continue is on screen');
+  if(shots)await short.screenshot({path:join(shots,`${tag==='pc'?3:4}-${tag}-disbursed.png`)});
+  await short.close();
  }
- console.log('PASS isolated real-browser Money in: loan money with a bank fee ticks the bank loan, deposit still waits, Delivered tab gets 3 Nov, phone. All outside calls blocked.');
+ console.log('PASS isolated real-browser Money in: loan money with a bank fee ticks the bank loan, deposit still waits, Delivered tab gets 3 Nov; Disbursed box opens in view on a short screen; phone. All outside calls blocked.');
 }finally{await browser?.close();await server.close();}

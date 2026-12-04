@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Camera, Car as CarIcon, Check, ChevronRight, Download, FileText } from 'lucide-react';
 import type { Car, Payment } from '../types';
@@ -109,6 +109,9 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupError, setSetupError] = useState('');
   const synced = useRef(false);
+  const setupRef = useRef<HTMLDivElement>(null);
+  const setupOpen = setup !== null;
+  useEffect(() => { if (setupOpen) setupRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [setupOpen]);
   const addPayment = useStore((s) => s.addPayment);
   const updatePayment = useStore((s) => s.updatePayment);
   const customers = useStore((s) => s.customers);
@@ -338,6 +341,14 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
     }
     return null;
   };
+  // Disbursed: the approved loan, right under the bank loan line, scrolled into view.
+  const loanSetupBox = loanWaiting && setup !== null ? <div ref={setupRef} className="rounded-xl border border-[#5A4614] bg-black/20 p-3 space-y-2">
+                <label className="block text-xs text-gray-400">Loan approved by the bank (RM)<input autoFocus className="input w-full rounded-lg px-3 py-2 mt-1 text-sm" inputMode="decimal" value={setup} onChange={(e) => setSetup(e.target.value)} /></label>
+                <p className="text-xs text-gray-400">Next: what reached our bank, and what was deducted.</p>
+                {setupError && <p role="alert" className="text-xs text-red-400">{setupError}</p>}
+                <div className="flex gap-2"><button type="button" className={ghostBtn} onClick={() => setSetup(null)}>Cancel</button>
+                  <button type="button" className={`${goldBtn} disabled:opacity-40`} disabled={setupBusy || !setupCents} onClick={() => void setupLoan()}>{setupBusy ? 'Saving…' : 'Continue'}</button></div>
+              </div> : null;
   const tick = (on: boolean) => <span aria-hidden="true" className={`w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 ${on ? 'bg-emerald-400 text-emerald-950' : 'border-2 border-white/20'}`}>{on && <Check size={15} strokeWidth={3} />}</span>;
 
   return (
@@ -447,13 +458,13 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                   <div className="flex justify-between gap-3 pt-2 mt-1 border-t border-white/[0.08]"><span className="text-sm font-semibold text-white">Total</span><span className="cs-num text-sm font-bold text-white">{formatCents(check.totalCents)}</span></div>
                 </div>
                 <p className="text-sm font-semibold text-white pt-2">Paid by</p>
-                {check.pieces.map((piece) => <div key={piece.id} className={`${row} flex flex-wrap items-center gap-3`}>
+                {check.pieces.map((piece) => <Fragment key={piece.id}><div className={`${row} flex flex-wrap items-center gap-3`}>
                   {pieceMark(piece)}
                   <div className="flex-1 min-w-[150px]"><p className="text-sm text-white truncate">{piece.label}</p>
                     <p className={`text-xs ${piece.state === 'in' || piece.state === 'paid_back' ? 'text-emerald-300/90' : piece.state === 'not_money' ? 'text-gray-400' : 'text-[#F3C969]'}`}>{piece.how}</p></div>
                   <p className={`cs-num text-sm font-semibold whitespace-nowrap ${piece.state === 'not_money' ? 'text-gray-400' : 'text-white'}`}>{piece.state === 'pay_back' || piece.state === 'paid_back' ? '− ' : ''}{formatCents(piece.cents)}</p>
                   {director && pieceAction(piece)}
-                </div>)}
+                </div>{piece.id === 'loan' && loanSetupBox}</Fragment>)}
                 {checkMoney.length > 0 && <div className="pt-1 space-y-1.5">
                   <div className="flex justify-between gap-3 text-sm"><span className="text-gray-300">Received</span><span className="cs-num text-white">{formatCents(check.inCents)} <span className="text-gray-400">of {formatCents(check.expectedCents)}</span></span></div>
                   <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden" role="progressbar" aria-label="Money received" aria-valuemin={0} aria-valuemax={100} aria-valuenow={check.expectedCents ? Math.round(check.inCents / check.expectedCents * 100) : 100}>
@@ -470,13 +481,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                   <button type="button" className={goldBtn} onClick={() => { setSetupError(''); setSetup(moneyPlan.expected > 0 ? moneyPlan.expected.toFixed(2) : ''); }}>Disbursed</button>
                 </span>}
               </div>}
-              {loanWaiting && setup !== null && <div className="rounded-xl border border-[#5A4614] bg-black/20 p-3 space-y-2">
-                <label className="block text-xs text-gray-400">Loan approved by the bank (RM)<input className="input w-full rounded-lg px-3 py-2 mt-1 text-sm" inputMode="decimal" value={setup} onChange={(e) => setSetup(e.target.value)} /></label>
-                <p className="text-xs text-gray-400">Next: what reached our bank, and what was deducted.</p>
-                {setupError && <p role="alert" className="text-xs text-red-400">{setupError}</p>}
-                <div className="flex gap-2"><button type="button" className={ghostBtn} onClick={() => setSetup(null)}>Cancel</button>
-                  <button type="button" className={`${goldBtn} disabled:opacity-40`} disabled={setupBusy || !setupCents} onClick={() => void setupLoan()}>{setupBusy ? 'Saving…' : 'Continue'}</button></div>
-              </div>}
+              {!check && loanSetupBox}
               {!check && cashWaiting && <div className={`${row} flex flex-wrap items-center gap-3`}>
                 {tick(false)}
                 <div className="flex-1 min-w-[140px]"><p className="text-sm text-white">Cash from the customer</p><p className="text-xs text-gray-400">Not marked received yet · same as the Delivered tab</p></div>

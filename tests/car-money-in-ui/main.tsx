@@ -12,7 +12,9 @@ const payments=[
  {id:'company-cash:c1',type:'customer_collection',carId:'c1',recipientType:'customer',recipientId:'cu1',recipientName:'Sample Buyer',amount:2000,description:'Customer payment',status:'pending',createdAt:'2026-10-20T02:00:00Z'},
  {id:'loan_disbursement_c1',type:'loan_disbursement',carId:'c1',recipientType:'customer',recipientId:'c1',recipientName:'Sample Bank — Honda City',amount:53200,description:'Bank loan receivable',status:'pending',createdAt:'2026-12-04T02:00:00Z'},
 ];
-useStore.setState({currentUser:boss as any,users:[boss] as any,payments:payments as any,customers:[],dealers:[],financeLoaded:true} as any);
+// ?case=waiting: the bank has not paid yet and no loan line exists (the Disbursed button).
+const waiting=new URLSearchParams(location.search).get('case')==='waiting';
+useStore.setState({currentUser:boss as any,users:[boss] as any,payments:(waiting?payments.slice(0,1):payments) as any,customers:[],dealers:[],financeLoaded:true} as any);
 (window as any).received=[];
 const moneyDeal={priceCents:5336712,addOns:[{label:'Insurance',cents:183288}],totalCents:5520000,depositCents:200000,depositProof:false,downCents:0,loan:{bank:'Sample Bank',cents:5320000},trade:null,receiptUploaded:false,refundSent:false};
 const moneyPlan={kind:'loan',bank:'Sample Bank',status:'processing',received:false,expected:53200,onReceived:(on?:string)=>(window as any).received.push(on??null)};
