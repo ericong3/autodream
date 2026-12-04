@@ -127,6 +127,17 @@ export const inBucket = (p: Payment, b: Pick<MonthBucket, 'month' | 'before'>) =
   return b.before ? m < b.month : m === b.month;
 };
 
+// Not paid opens on bills keyed from this month on. Older ones wait behind
+// one button until Bank check is done; no bill is changed.
+export const NOT_PAID_FROM = '2026-11';
+
+// The bills the Not paid list shows: the picked month or "before:" bucket,
+// or, with nothing picked, every bill keyed from `from` on.
+export function inNotPaidView(p: Payment, pick: string | null, from = NOT_PAID_FROM): boolean {
+  if (!pick) return myMonth(p.createdAt) >= from;
+  return pick.startsWith('before:') ? inBucket(p, { month: pick.slice(7), before: true }) : inBucket(p, { month: pick, before: false });
+}
+
 // ── Paperwork ───────────────────────────────────────────────────────────────
 
 export type MissingItem = { paymentId: string; date: string | null; needInvoice: boolean; needReceipt: boolean };

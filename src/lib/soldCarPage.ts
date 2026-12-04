@@ -86,6 +86,41 @@ export type MoneyDeal = {
   /** The pay-back to the customer is already sent (only when the loan is more than the deal). */
   refundSent: boolean;
 };
+/**
+ * Which money owed to us is covered by the money recorded in the bank for this car.
+ * Money saved against the bank loan pays the loan first; money whose amount is
+ * exactly what one line still owes pays that line; the rest covers the lines in order.
+ * A line is covered only when it is paid in full. What is not used is spare.
+ */
+export function coverMoneyOwed(
+  owed: { id: string; leftCents: number }[],
+  entries: { amountCents: number; deductionsCents?: number; loanPaymentId?: string | null; state: string }[],
+): { covered: Set<string>; spareCents: number } {
+  const need = new Map(owed.map((o) => [o.id, Math.max(0, o.leftCents)]));
+  const covered = new Set(owed.filter((o) => o.leftCents <= 0).map((o) => o.id));
+  let pool = 0;
+  // Pays one line; returns what is left over. Loan money short of the loan stays with the loan.
+  const pay = (id: string, cents: number, keepPart: boolean) => {
+    if (covered.has(id)) return cents;
+    const n = need.get(id) ?? 0;
+    if (cents >= n) { covered.add(id); need.set(id, 0); return cents - n; }
+    if (keepPart) { need.set(id, n - cents); return 0; }
+    return cents;
+  };
+  const open = entries.filter((e) => e.state === 'to_match').map((e) => ({ ...e, cents: e.amountCents + (e.deductionsCents ?? 0) }));
+  const linked = (e: { loanPaymentId?: string | null }) => !!e.loanPaymentId && need.has(e.loanPaymentId);
+  for (const e of open.filter(linked)) pool += pay(e.loanPaymentId!, e.cents, true);
+  for (const e of open.filter((x) => !linked(x))) {
+    const exact = owed.find((o) => !covered.has(o.id) && need.get(o.id) === e.cents);
+    pool += exact ? pay(exact.id, e.cents, false) : e.cents;
+  }
+  for (const o of owed) {
+    const n = need.get(o.id) ?? 0;
+    if (!covered.has(o.id) && pool >= n) { covered.add(o.id); pool -= n; }
+  }
+  return { covered, spareCents: pool };
+}
+
 export type MoneyFound = {
   /** Customer money already recorded on this car's customer payment. */
   customerPaidCents: number;

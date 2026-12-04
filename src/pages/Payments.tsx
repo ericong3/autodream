@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import MissingDocuments from '../components/MissingDocuments';
 import { BillsTiles, Chip, KindFilters, OwedList, PaidView, PayeeList, SelectionBar, UnpaidByMonth, type Tile, type TileKey } from '../components/BillsBoard';
-import { ageDays, billBlock, billKind, billLinesFromMatches, docCoverage, docState, inBucket, isPayroll, monthBuckets, myDay, myMonth, paidCents, paidGroups, payeeGroups, payeeKey, type BillKind } from '../lib/billsBoard';
+import { ageDays, billBlock, billKind, billLinesFromMatches, docCoverage, docState, inNotPaidView, isPayroll, monthBuckets, myDay, myMonth, NOT_PAID_FROM, paidCents, paidGroups, payeeGroups, payeeKey, type BillKind } from '../lib/billsBoard';
 import { useInvestorQuery, type Bank } from '../lib/investorFinance';
 import { loadLines } from '../lib/bankCheckLines';
 import { bankMoves, matchLines, type BankCheckLine } from '../lib/bankCheckMatch';
@@ -513,11 +513,9 @@ export default function Payments({ embedded, start }: PaymentsProps) {
 
   // ── Stats ───────────────────────────────────────────────────────────────────
   const pendingPayments = payments.filter(p => p.status === 'pending' && !p.obligationReplaced);
-  const pendingOutbound = pendingPayments.filter(p => !INBOUND_TYPES.has(p.type));
   const pendingInbound = pendingPayments.filter(p => INBOUND_TYPES.has(p.type));
   const pendingRefundClaims = pendingPayments.filter(p => p.type === 'customer_refund');
   const pendingExpenseClaims = pendingPayments.filter(p => p.type === 'expense_claim');
-  const pendingTotal = pendingOutbound.reduce((s, p) => s + (companyBankPaymentsEnabled ? paymentBalanceCents(p) / 100 : p.amount), 0);
   const toCollectTotal = pendingInbound.reduce((s, p) => s + (companyBankPaymentsEnabled ? paymentBalanceCents(p) / 100 : p.amount), 0);
 
   // Loan disbursements the car already shows as received, but whose payment
@@ -867,20 +865,25 @@ export default function Payments({ embedded, start }: PaymentsProps) {
 
   const boardSearch = search.trim().toLowerCase();
   const searchHit = (p: Payment) => !boardSearch || [p.recipientName, p.description, carOf(p)].some(s => s?.toLowerCase().includes(boardSearch));
-  const monthHit = (p: Payment) => !monthPick || inBucket(p, monthPick.startsWith('before:') ? { month: monthPick.slice(7), before: true } : { month: monthPick, before: false });
+  // Nothing picked: bills keyed from 1 Nov. Older ones wait behind one button until Bank check is done.
+  const monthHit = (p: Payment) => inNotPaidView(p, monthPick);
   const unpaidOut = useMemo(() => payments.filter(p => p.status === 'pending' && !p.obligationReplaced && !INBOUND_TYPES.has(p.type)), [payments]);
   const unpaidGroups = useMemo(
     () => payeeGroups(unpaidOut, centsOf, p => (!kindPick || billKind(p.type) === kindPick) && monthHit(p) && searchHit(p)),
     [unpaidOut, kindPick, monthPick, boardSearch, carMap], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  const unpaidInView = useMemo(() => unpaidOut.filter(monthHit), [unpaidOut, monthPick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const unpaidSinceFrom = useMemo(() => unpaidOut.filter(p => myMonth(p.createdAt) >= NOT_PAID_FROM), [unpaidOut]);
   const unpaidOfKind = useMemo(() => unpaidOut.filter(p => !kindPick || billKind(p.type) === kindPick), [unpaidOut, kindPick]);
   const buckets = useMemo(() => monthBuckets(unpaidOfKind, centsOf, nowMonth, 8), [unpaidOfKind, nowMonth]); // eslint-disable-line react-hooks/exhaustive-deps
   const olderUnpaid = useMemo(() => {
     let count = 0, cents = 0;
-    for (const p of unpaidOfKind) if (myMonth(p.createdAt) < nowMonth) { count++; cents += centsOf(p); }
+    for (const p of unpaidOfKind) if (myMonth(p.createdAt) < NOT_PAID_FROM) { count++; cents += centsOf(p); }
     return { count, cents };
-  }, [unpaidOfKind, nowMonth]); // eslint-disable-line react-hooks/exhaustive-deps
-  const payeeCount = useMemo(() => new Set(unpaidOut.map(payeeKey)).size, [unpaidOut]);
+  }, [unpaidOfKind]); // eslint-disable-line react-hooks/exhaustive-deps
+  const payeeCount = useMemo(() => new Set(unpaidSinceFrom.map(payeeKey)).size, [unpaidSinceFrom]);
+  const sinceFromTotal = unpaidSinceFrom.reduce((s, p) => s + centsOf(p), 0) / 100;
+  const fromDay = '1 ' + new Date(NOT_PAID_FROM + '-01T00:00:00').toLocaleDateString('en-MY', { month: 'short' });
 
   const paidOut = useMemo(() => payments.filter(p => p.status === 'transferred' && !INBOUND_TYPES.has(p.type)), [payments]);
   const paidMonthOf = (p: Payment) => myMonth(p.transferredAt || p.createdAt);
@@ -918,7 +921,7 @@ export default function Payments({ embedded, start }: PaymentsProps) {
 
   const monthName = (m: string) => new Date(m + '-01T00:00:00').toLocaleDateString('en-MY', { month: 'long' });
   const tiles: Tile[] = [
-    { key: 'to_pay', title: 'Not paid', value: formatRM(pendingTotal), note: `${pendingOutbound.length.toLocaleString('en-MY')} bills, ${payeeCount} payees`, icon: 'notyet' },
+    { key: 'to_pay', title: 'Not paid', value: formatRM(sinceFromTotal), note: `${unpaidSinceFrom.length.toLocaleString('en-MY')} bills since ${fromDay}, ${payeeCount} payees`, icon: 'notyet' },
     { key: 'transferred', title: `Paid in ${monthName(nowMonth)}`, value: formatRM(paidNow.reduce((s, g) => s + g.cents, 0) / 100), note: `${paidNow.length} payments, ${paidNow.reduce((s, g) => s + g.bills.length, 0)} bills`, icon: 'done' },
     ...(canSeeDocs ? [{ key: 'documents' as const, title: 'Missing a document', value: missingQ.data ? `${missingQ.data.total.toLocaleString('en-MY')} bills` : missingQ.error ? 'Open list' : '…', note: 'No invoice or no slip yet', icon: 'missing' as const }] : []),
     { key: 'to_collect', title: 'Owed to us', value: formatRM(toCollectTotal), note: `${pendingInbound.length} amounts to collect`, icon: 'owed' },
@@ -1389,8 +1392,8 @@ export default function Payments({ embedded, start }: PaymentsProps) {
 
         {tab === 'documents' ? <MissingDocuments /> : tab === 'to_pay' ? (
           <>
-            <UnpaidByMonth buckets={buckets} active={monthPick} onPick={setMonthPick} currentMonth={nowMonth} older={olderUnpaid} />
-            <KindFilters search={search} onSearch={setSearch} bills={unpaidOut} kind={kindPick} onKind={setKindPick} />
+            <UnpaidByMonth buckets={buckets} active={monthPick} onPick={setMonthPick} currentMonth={nowMonth} from={NOT_PAID_FROM} older={olderUnpaid} />
+            <KindFilters search={search} onSearch={setSearch} bills={unpaidInView} kind={kindPick} onKind={setKindPick} />
             <PayeeList groups={unpaidGroups} selected={selected} onSetMany={setMany} actions={billActions} h={billHelpers} />
             {selectedPending.length > 0 && <div className="h-40" aria-hidden />}
           </>

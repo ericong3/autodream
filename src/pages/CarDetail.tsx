@@ -1420,7 +1420,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
               kind: 'loan' as const, bank, status, received: !!car.moneyReceived || status === 'disbursed',
               expected: car.disbursementExpectedAmount ?? lwo?.loanAmount ?? 0,
               onProcessing: () => void updateCar(car.id, { disbursementStatus: 'processing' }),
-              onReceived: () => void updateCar(car.id, { disbursementStatus: 'disbursed', moneyReceived: true, disbursementDate: car.disbursementDate ?? new Date().toISOString().slice(0, 10) }),
+              onReceived: (on?: string) => void updateCar(car.id, { disbursementStatus: 'disbursed', moneyReceived: true, disbursementDate: car.disbursementDate ?? on ?? new Date().toISOString().slice(0, 10) }),
             } : {
               kind: 'cash' as const, status, received: !!car.moneyReceived, expected: 0,
               onReceived: () => void updateCar(car.id, { moneyReceived: true }),

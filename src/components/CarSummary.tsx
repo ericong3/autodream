@@ -13,7 +13,7 @@ import { PANEL_TBC } from '../utils/tradeIn';
 import { getCommissionMonth, getSourcingMonth } from '../utils/generatePayments';
 import CompanyBankPaymentDialog from './CompanyBankPaymentDialog';
 import CompanyPaymentDocuments from './CompanyPaymentDocuments';
-import { moneyCheck as buildMoneyCheck, phoneLink, type Buyer, type DealerSale, type MoneyDeal, type MoneyPiece, type RepairDetail } from '../lib/soldCarPage';
+import { coverMoneyOwed, moneyCheck as buildMoneyCheck, phoneLink, type Buyer, type DealerSale, type MoneyDeal, type MoneyPiece, type RepairDetail } from '../lib/soldCarPage';
 import './carSummary.css';
 
 export type ProfitRow = { label: string; amount: number };
@@ -38,7 +38,7 @@ export type DeliveryInfo = {
 /** How the buyer pays, from the deal and the Delivered tab's disbursement button. Amounts in RM. */
 export type MoneyPlan = {
   kind: 'loan' | 'cash'; bank?: string; expected: number; status: 'pending' | 'processing' | 'disbursed'; received: boolean;
-  onProcessing?: () => void; onReceived?: () => void;
+  onProcessing?: () => void; onReceived?: (on?: string) => void;
 };
 export type RefundForm = { bank: string; accountNo: string; accountName: string };
 export type RefundInfo = {
@@ -165,13 +165,11 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const tab = tabs.includes(moneyTab) ? moneyTab : tabs[0];
 
   // Money in: money recorded under "Money received" covers the expected payments in order.
-  let unallocated = entries.filter((e) => e.state === 'to_match').reduce((s, e) => s + e.amountCents + (e.deductionsCents ?? 0), 0);
-  const moneyItems = mine.filter((p) => INBOUND.has(p.type)).map((p) => {
-    const left = paymentBalanceCents(p);
-    const covered = left === 0 || unallocated >= left;
-    if (left > 0 && covered) unallocated -= left;
-    return { p, left, covered };
-  });
+  // Money saved against the bank loan pays the loan, never the deposit line.
+  const owedIn = mine.filter((p) => INBOUND.has(p.type)).map((p) => ({ p, left: paymentBalanceCents(p) }));
+  const cover = coverMoneyOwed(owedIn.map(({ p, left }) => ({ id: p.id, leftCents: left })), entries);
+  const unallocated = cover.spareCents;
+  const moneyItems = owedIn.map(({ p, left }) => ({ p, left, covered: cover.covered.has(p.id) }));
   const expectedCents = moneyItems.reduce((s, m) => s + cents(m.p.amount), 0);
   const bills = mine.filter((p) => !INBOUND.has(p.type) && payrollMonthOf(p) === null);
 
@@ -188,7 +186,11 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   }) : null;
   const checkMoney = check ? check.pieces.filter((p) => p.state === 'in' || p.state === 'part' || p.state === 'waiting') : [];
   const needsSync = !!moneyPlan && !moneyPlan.received && !money.loading && entries.length > 0 && (moneyPlan.kind === 'loan' ? !!loanItem?.covered : c?.toCollectCents === 0);
-  useEffect(() => { if (needsSync && !synced.current && moneyPlan?.onReceived) { synced.current = true; moneyPlan.onReceived(); } }, [needsSync, moneyPlan]);
+  // The Delivered tab gets the bank date of the loan money, not today.
+  const toMatch = entries.filter((e) => e.state === 'to_match');
+  const loanMoney = toMatch.filter((e) => !!loanLine && e.loanPaymentId === loanLine.id);
+  const loanOn = (loanMoney.length ? loanMoney : toMatch).map((e) => e.receivedOn.slice(0, 10)).sort().pop();
+  useEffect(() => { if (needsSync && !synced.current && moneyPlan?.onReceived) { synced.current = true; moneyPlan.onReceived(loanOn); } }, [needsSync, moneyPlan, loanOn]);
   const loanContext = (paymentId: string, leftCents: number): LoanContext => ({
     paymentId, leftCents,
     bills: mine.filter((b) => ['repair', 'misc_cost', 'panel_charge'].includes(b.type) && b.status === 'pending' && paymentBalanceCents(b) > 0).map((b) => ({ id: b.id, label: [b.recipientName, b.description].filter(Boolean).join(' · ') || words(b.type), leftCents: paymentBalanceCents(b) })),

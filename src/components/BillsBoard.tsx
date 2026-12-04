@@ -61,11 +61,13 @@ export function BillsTiles({ tiles, active, onPick }: { tiles: Tile[]; active: s
 
 export const bucketKey = (b: Pick<MonthBucket, 'month' | 'before'>) => (b.before ? 'before:' : '') + b.month;
 
-export function UnpaidByMonth({ buckets, active, onPick, currentMonth, older }: {
+// `older` is every bill keyed before `from`: out of the list until picked.
+export function UnpaidByMonth({ buckets, active, onPick, currentMonth, from, older }: {
   buckets: MonthBucket[];
   active: string | null;
   onPick: (key: string | null) => void;
   currentMonth: string;
+  from: string;
   older: { count: number; cents: number };
 }) {
   const [hover, setHover] = useState<number | null>(null);
@@ -73,13 +75,16 @@ export function UnpaidByMonth({ buckets, active, onPick, currentMonth, older }: 
   const label = (b: MonthBucket) => (b.before ? `Before ${monthWord(b.month)}` : monthWord(b.month));
   const longLabel = (b: MonthBucket) => (b.before ? `Before ${monthWord(b.month, 'long')}` : monthWord(b.month, 'long'));
   const peak = buckets.reduce((best, b, i) => (b.cents > buckets[best].cents ? i : best), 0);
-  const olderKey = 'before:' + currentMonth;
+  const olderKey = 'before:' + from;
+  const fromDay = '1 ' + monthWord(from);
+  // With nothing picked, months before `from` are not in the list: draw them faded.
+  const outOfList = (b: MonthBucket) => (b.before ? b.month <= from : b.month < from);
   return (
     <section className="rounded-2xl border border-white/[0.07] bg-obsidian-900/50 p-4 sm:p-5 mb-3 flex flex-col lg:flex-row gap-5">
       <div className="flex-1 min-w-0">
         <div className="flex items-baseline justify-between gap-3 mb-4">
           <h3 className="text-sm text-[#C9C2B3] font-medium">Not paid, by the month the bill was keyed</h3>
-          {active && <button type="button" onClick={() => onPick(null)} className="text-xs text-gold-300 hover:text-white whitespace-nowrap">Show all months</button>}
+          {active && <button type="button" onClick={() => onPick(null)} className="text-xs text-gold-300 hover:text-white whitespace-nowrap">Show from {fromDay}</button>}
         </div>
         <div className="relative">
           <div className="relative h-40 flex items-end gap-[2px] border-b border-white/10">
@@ -104,7 +109,7 @@ export function UnpaidByMonth({ buckets, active, onPick, currentMonth, older }: 
                   {showValue && b.cents > 0 && <span className="mb-1 text-[11px] text-[#C9C2B3] tabular-nums whitespace-nowrap">{shortRm(b.cents)}</span>}
                   <span
                     className="block w-full max-w-[48px] rounded-t-[4px] transition-opacity"
-                    style={{ height: `calc(${h}% - ${showValue ? 18 : 0}px)`, minHeight: b.cents ? 3 : 0, background: on || isNow ? '#EAB820' : '#6E6248', opacity: active && !on ? 0.4 : 1 }}
+                    style={{ height: `calc(${h}% - ${showValue ? 18 : 0}px)`, minHeight: b.cents ? 3 : 0, background: on || isNow ? '#EAB820' : '#6E6248', opacity: (active === olderKey ? outOfList(b) : active ? on : !outOfList(b)) ? 1 : 0.4 }}
                   />
                 </button>
               );
@@ -127,17 +132,17 @@ export function UnpaidByMonth({ buckets, active, onPick, currentMonth, older }: 
       </div>
       {older.count > 0 && (
         <aside className={`lg:w-64 shrink-0 rounded-xl border p-4 flex flex-col gap-1.5 ${active === olderKey ? 'border-gold-400/60 bg-gold-500/[0.06]' : 'border-white/[0.07] bg-obsidian-800/50'}`}>
-          <p className="text-xs text-[#ABA597]">Keyed before {monthWord(currentMonth, 'long')}</p>
+          <p className="text-xs text-[#ABA597]">Keyed before {fromDay}</p>
           <p className="text-white text-lg font-semibold tabular-nums">{older.count.toLocaleString('en-MY')} bills</p>
           <p className="text-gold-300 tabular-nums">{rm(older.cents)}</p>
-          <p className="text-xs text-[#ABA597] mt-1">Paid already? Tick them and add the bank slip.</p>
+          <p className="text-xs text-[#ABA597] mt-1">{active === olderKey ? 'Paid already? Tick them and add the bank slip.' : 'Not in the list until Bank check is done.'}</p>
           <button
             type="button"
             aria-pressed={active === olderKey}
             onClick={() => onPick(active === olderKey ? null : olderKey)}
             className="mt-2 min-h-[40px] rounded-lg border border-gold-500/40 text-gold-200 text-sm font-medium hover:bg-gold-500/10"
           >
-            {active === olderKey ? 'Show every month' : 'Show these bills'}
+            {active === olderKey ? 'Hide them' : 'Show these bills'}
           </button>
         </aside>
       )}

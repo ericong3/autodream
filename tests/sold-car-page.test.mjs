@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buyerOf, carInfoRows, dealerSaleOf, phoneLink, repairDetail } from '../src/lib/soldCarPage.ts';
+import { buyerOf, carInfoRows, coverMoneyOwed, dealerSaleOf, phoneLink, repairDetail } from '../src/lib/soldCarPage.ts';
 
 const car = { carPlate: 'QTS2610', year: 2019, make: 'Perodua', model: 'Alza', variant: '', colour: 'Silver', mileage: 81234, transmission: 'auto',
   currentLocation: 'Sam Hin Auto Service', status: 'sold', dateAdded: '2026-09-02', sellingPrice: 43800, sourceSalesman: '', sourceType: undefined, isStaffSale: false };
@@ -87,4 +87,28 @@ test('money in: a loan bigger than the deal means paying the customer back', () 
 test('money in: add-ons that do not add up to the total show as other add-ons', () => {
   const m = moneyCheck(deal({ totalCents: 42_000_00 }), { customerPaidCents: 0, spareCents: 0, loanIn: true });
   assert.deepEqual(m.addOns.at(-1), { label: 'Other add-ons', cents: 200_00 });
+});
+
+test('money in: loan money with deductions pays the loan, not the deposit line', () => {
+  // Deposit line RM 2,000 not recorded; RM 53,030 came in for the RM 53,200 loan, RM 170 bank fee taken off.
+  const owed = [{ id: 'deposit', leftCents: 2_000_00 }, { id: 'loan', leftCents: 53_200_00 }];
+  const entry = { amountCents: 53_030_00, deductionsCents: 170_00, loanPaymentId: 'loan', state: 'to_match' };
+  const r = coverMoneyOwed(owed, [entry]);
+  assert.deepEqual([...r.covered], ['loan']);
+  assert.equal(r.spareCents, 0);
+  // Part of the loan stays with the loan; it never fills the deposit.
+  const part = coverMoneyOwed(owed, [{ ...entry, amountCents: 30_000_00, deductionsCents: 0 }]);
+  assert.deepEqual([...part.covered], []);
+  assert.equal(part.spareCents, 0);
+  // A matched record no longer counts here.
+  assert.deepEqual([...coverMoneyOwed(owed, [{ ...entry, state: 'matched' }]).covered], []);
+});
+
+test('money in: money without a loan link pays the line it matches exactly, the rest in order', () => {
+  const owed = [{ id: 'deposit', leftCents: 2_000_00 }, { id: 'loan', leftCents: 53_200_00 }, { id: 'paid', leftCents: 0 }];
+  const exact = coverMoneyOwed(owed, [{ amountCents: 53_200_00, state: 'to_match' }]);
+  assert.deepEqual([...exact.covered].sort(), ['loan', 'paid']);
+  const pool = coverMoneyOwed(owed, [{ amountCents: 1_500_00, state: 'to_match' }, { amountCents: 1_000_00, state: 'to_match' }]);
+  assert.deepEqual([...pool.covered].sort(), ['deposit', 'paid']);
+  assert.equal(pool.spareCents, 500_00);
 });

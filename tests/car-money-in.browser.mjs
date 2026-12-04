@@ -1,0 +1,48 @@
+// Real React sold-car page, Money in step, with a sample car only.
+// The loan money came in with a bank fee taken off; it must tick the bank loan,
+// not fill the deposit line. Every outside call is blocked; nothing leaves this computer.
+// CAR_MONEY_SHOTS=<folder> also saves PC and phone screenshots there.
+import assert from 'node:assert/strict';
+import {createServer} from 'vite';
+import {chromium} from 'playwright';
+import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
+const shots=process.env.CAR_MONEY_SHOTS;
+const server=await createServer({root:fileURLToPath(new URL('../',import.meta.url)),server:{host:'127.0.0.1',port:0},logLevel:'error'});
+const entry={id:'m1',carId:'c1',amountCents:5303000,receivedOn:'2026-11-03',bankName:'Sample Bank',bankReference:'',beforeOpening:false,note:'Bank loan · Sample Bank',state:'to_match',hasSlip:true,recordedAt:'2026-12-04T02:00:00Z',
+ loanPaymentId:'loan_disbursement_c1',deductionsCents:17000,deductions:[{label:'Bank fee',group:'bank_fee',amountCents:17000}]};
+const carCase={state:'active',missingDocs:0,toPay:0,toPayCents:0,toCollectCents:200000,moneyNoSlip:0,agreementMissing:false,dealerNotApproved:false,sentBack:0,investorOpen:false};
+let browser;
+try{
+ await server.listen();
+ browser=await chromium.launch({headless:true,...(process.env.CONSIGNMENT_BROWSER_PATH?{executablePath:process.env.CONSIGNMENT_BROWSER_PATH}:{})});
+ for(const [w,h,tag] of [[1440,1000,'pc'],[390,844,'phone']]){
+  const page=await browser.newPage({viewport:{width:w,height:h}});
+  await page.clock.install({time:new Date('2026-12-04T10:00:00+08:00')});
+  await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+  await page.route('**/api/**',route=>{
+   const body=route.request().postDataJSON()??{};
+   if(body.scope==='money_received'&&body.action==='list')return route.fulfill({json:{entries:[entry]}});
+   if(body.scope==='doc_todo'&&body.action==='cases')return route.fulfill({json:{cars:{c1:carCase}}});
+   if(body.scope==='doc_todo')return route.fulfill({json:{items:[],total:0}});
+   return route.fulfill({json:{data:[]}});
+  });
+  await page.goto(server.resolvedUrls.local[0]+'tests/car-money-in-ui/index.html');
+  await page.getByText('Recorded in the bank for this car').waitFor();
+  const row=name=>page.locator('.cs-row').filter({has:page.getByText(name,{exact:true})});
+  // The bank loan is received; the deposit line still waits for its own money.
+  await row('Bank loan · Sample Bank').getByText('Received',{exact:true}).waitFor();
+  assert.equal(await row('Bank loan · Sample Bank').getByRole('button',{name:'Mark received'}).count(),0,'no second loan form');
+  await row('Deposit').getByText('Waiting',{exact:true}).waitFor();
+  assert.equal(await row('Deposit').getByRole('button',{name:'Mark received'}).count(),1);
+  await page.getByText('RM 2,000.00 to collect').first().waitFor();
+  await page.getByText('1 of 2 in').waitFor();
+  // The Delivered tab is told the loan is in, with the bank date.
+  await page.waitForFunction(()=>window.received.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.received),['2026-11-03']);
+  if(tag==='phone')assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'no sideways scroll');
+  if(shots)await page.screenshot({path:join(shots,`${tag==='pc'?1:2}-${tag}-money-in.png`),fullPage:true});
+  await page.close();
+ }
+ console.log('PASS isolated real-browser Money in: loan money with a bank fee ticks the bank loan, deposit still waits, Delivered tab gets 3 Nov, phone. All outside calls blocked.');
+}finally{await browser?.close();await server.close();}

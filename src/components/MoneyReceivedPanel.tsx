@@ -87,7 +87,11 @@ export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents
   const lineCents = lines.map((l) => parseRinggit(l.amount) ?? 0);
   const dedTotal = lineCents.reduce((s, n) => s + n, 0);
   const toExplain = loan && cents ? loan.leftCents - cents : 0;
-  const linesOk = lines.every((l, i) => l.label.trim() && lineCents[i] > 0 && (!l.billId || lineCents[i] <= (loan?.bills.find((b) => b.id === l.billId)?.leftCents ?? 0)));
+  // A blank name takes the group's name ("Bank fee"); only "Other" needs one typed.
+  const nameOf = (l: DedLine) => l.label.trim() || (l.group !== 'other' ? DEDUCTION_GROUPS.find((g) => g.id === l.group)?.label ?? '' : '');
+  const linesOk = lines.every((l, i) => nameOf(l) && lineCents[i] > 0 && (!l.billId || lineCents[i] <= (loan?.bills.find((b) => b.id === l.billId)?.leftCents ?? 0)));
+  // Deductions bigger than the gap: the amount keyed is likely the whole loan, not what reached the bank.
+  const sentCents = loan && lines.length && cents && dedTotal > toExplain && loan.leftCents - dedTotal > 0 ? loan.leftCents - dedTotal : 0;
   const dedOk = !loan || lines.length === 0 ? (!loan || !cents || cents <= loan.leftCents) : linesOk && dedTotal === toExplain;
   const usedBills = new Set(lines.map((l) => l.billId).filter(Boolean));
   const ready = !!cents && cents > 0 && !!day && day <= today() && !!bank && !busy && dedOk;
@@ -97,7 +101,7 @@ export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents
     try {
       let id = savedId;
       if (!id) {
-        const deductions = loan && lines.length ? { loanPaymentId: loan.paymentId, deductions: lines.map((l, i) => ({ label: l.label.trim(), group: l.group, amountCents: lineCents[i], ...(l.billId ? { paymentId: l.billId } : {}) })) } : {};
+        const deductions = loan && lines.length ? { loanPaymentId: loan.paymentId, deductions: lines.map((l, i) => ({ label: nameOf(l), group: l.group, amountCents: lineCents[i], ...(l.billId ? { paymentId: l.billId } : {}) })) } : {};
         const r = await moneyRequest<{ entry: MoneyEntry }>('record', { carId: car.id, amountCents: cents, receivedOn: day, bankAccountId: bank, ...(reference.trim() ? { bankReference: reference.trim() } : {}), ...(note.trim() ? { note: note.trim() } : {}), ...deductions, requestId: requestId.current });
         id = r.entry.id; setSavedId(id); onSaved();
         // Deductions add or pay bills on the car: refresh them for the profit and bills.
@@ -128,7 +132,7 @@ export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents
         {loan && <div className="space-y-2 border-t border-white/10 pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-white font-semibold">What was deducted?</p>
-            {!!cents && toExplain > 0 && <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${dedTotal === toExplain && linesOk ? 'bg-emerald-950 text-emerald-300' : 'bg-[#2A2210] text-[#F3C969]'}`}>{dedTotal === toExplain && linesOk ? `All ${formatCents(toExplain)} explained ✓` : `${formatCents(toExplain - dedTotal)} still to explain`}</span>}
+            {!!cents && toExplain > 0 && dedTotal <= toExplain && <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${dedTotal === toExplain && linesOk ? 'bg-emerald-950 text-emerald-300' : 'bg-[#2A2210] text-[#F3C969]'}`}>{dedTotal === toExplain && linesOk ? `All ${formatCents(toExplain)} explained ✓` : `${formatCents(toExplain - dedTotal)} still to explain`}</span>}
           </div>
           {!!cents && toExplain < 0 && <p className="text-xs text-red-400">This is more than the loan still to receive.</p>}
           {lines.length === 0 && <p className="text-xs text-gray-400">{!!cents && toExplain > 0 ? 'Add each charge from the bank or panel statement (panel fee, processing fee, insurance, road tax, runner). Leave empty if the rest will come later.' : 'If the bank or panel took charges out, add each one here.'}</p>}
@@ -137,8 +141,8 @@ export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents
             const bill = loan.bills.find((b) => b.id === l.billId);
             return <div key={l.key} className="rounded-lg bg-black/20 p-2.5 space-y-2">
               <div className="flex gap-2">
-                <input aria-label="Deduction name" className="input flex-1 min-w-0 rounded-lg px-2.5 py-2 text-sm" placeholder="e.g. Processing fee" maxLength={120} value={l.label} disabled={!!savedId} onChange={(e) => setLine(l.key, { label: e.target.value })} />
-                <input aria-label="Deduction amount" className="input w-28 rounded-lg px-2.5 py-2 text-sm text-right" inputMode="decimal" placeholder="0.00" value={l.amount} disabled={!!savedId}
+                <input aria-label="Deduction name" className="input flex-1 min-w-0 rounded-lg px-2.5 py-2 text-sm" placeholder={nameOf(l) || 'Name, e.g. Processing fee'} maxLength={120} value={l.label} disabled={!!savedId} onChange={(e) => setLine(l.key, { label: e.target.value })} />
+                <input aria-label="Deduction amount" className="input shrink-0 rounded-lg px-2.5 py-2 text-sm text-right" style={{ width: '7rem' }} inputMode="decimal" placeholder="0.00" value={l.amount} disabled={!!savedId}
                   onChange={(e) => { const v = e.target.value; const c = parseRinggit(v); const match = !l.billId && c ? loan.bills.find((b) => b.leftCents === c && !usedBills.has(b.id)) : undefined; setLine(l.key, { amount: v, ...(match ? { billId: match.id } : {}) }); }} />
                 <button type="button" aria-label="Remove deduction" className="w-9 rounded-lg text-gray-400 hover:text-white" disabled={!!savedId} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}>×</button>
               </div>
@@ -154,6 +158,10 @@ export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents
               {!bill && addOn && <p className="text-xs text-emerald-300">Matches the deal: + {addOn.label} {formatCents(addOn.amountCents)}. The customer paid for it, so the profit is not lower.</p>}
             </div>;
           })}
+          {!savedId && sentCents > 0 && <div role="alert" className="rounded-lg border border-[#F3C969]/40 bg-[#2A2210] p-2.5 space-y-2">
+            <p className="text-xs text-[#F3C969]">{formatCents(dedTotal)} taken off, so the bank sent {formatCents(sentCents)}.</p>
+            <button type="button" className="btn-gold w-full rounded-lg px-3 py-2 text-xs" onClick={() => setAmount((sentCents / 100).toFixed(2))}>Use {formatCents(sentCents)}</button>
+          </div>}
           {!savedId && <button type="button" className="w-full min-h-[40px] rounded-lg border border-dashed border-white/15 text-sm text-gold-400" onClick={() => setLines((ls) => [...ls, blankLine()])}>+ Add deduction</button>}
         </div>}
         <label className="block text-xs text-gray-400">{loan ? 'Bank or panel statement / slip (add it now if you have it; admin can upload it later)' : 'Bank slip (add it now if you have it; admin can upload it later)'}<input type="file" accept="image/png,image/jpeg,application/pdf" className="block mt-2 text-sm" disabled={busy} onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>

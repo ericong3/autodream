@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ageDays, billBlock, billLinesFromMatches, billKind, docCoverage, docState, inBucket, monthBuckets, myDay, namesLabel, paidGroups, payeeCore, payeeGroups } from '../src/lib/billsBoard.ts';
+import { ageDays, billBlock, billLinesFromMatches, billKind, docCoverage, docState, inBucket, inNotPaidView, monthBuckets, NOT_PAID_FROM, myDay, namesLabel, paidGroups, payeeCore, payeeGroups } from '../src/lib/billsBoard.ts';
 
 const bill = (o) => ({ id: 'b', type: 'repair', status: 'pending', recipientType: 'workshop', recipientId: 'w1', recipientName: 'Hub Seng', amount: 100, createdAt: '2026-11-02T03:00:00Z', ...o });
 const cents = (p) => Math.round(p.amount * 100);
@@ -68,6 +68,18 @@ test('month buckets: last n months plus one bucket for anything older', () => {
   assert.equal(inBucket(bills[0], b[0]), true);
   assert.equal(inBucket(bills[1], b[3]), true);
   assert.equal(monthBuckets([bills[2]], cents, '2026-11', 3).length, 3);
+});
+
+test('Not paid opens on bills keyed from 1 Nov; older ones only when picked', () => {
+  assert.equal(NOT_PAID_FROM, '2026-11');
+  const oct = bill({ id: 'oct', createdAt: '2026-10-31T15:00:00Z' }); // 31 Oct 11pm in Malaysia
+  const nov = bill({ id: 'nov', createdAt: '2026-10-31T17:00:00Z' }); // 1 Nov 1am in Malaysia
+  const dec = bill({ id: 'dec', createdAt: '2026-12-03T02:00:00Z' });
+  const shown = (pick) => [oct, nov, dec].filter((p) => inNotPaidView(p, pick)).map((p) => p.id);
+  assert.deepEqual(shown(null), ['nov', 'dec']);
+  assert.deepEqual(shown('before:2026-11'), ['oct']);
+  assert.deepEqual(shown('2026-10'), ['oct']);
+  assert.deepEqual(shown('2026-12'), ['dec']);
 });
 
 test('paperwork: listed bills show what is missing; older unlisted ones are unknown', () => {
