@@ -18,7 +18,18 @@ const customers=[
  {id:'b3',name:'Sample Buyer C',interestedCarId:'c3',assignedSalesId:'s1',loanWorkOrder:{...wo(61000,3000,{downpayment:5000}),loanAmount:53000,bank:'Sample Bank'}},
  {id:'b4',name:'Sample Buyer D',interestedCarId:'c4',assignedSalesId:'s1',cashWorkOrder:wo(89000,5000)},
 ];
-useStore.setState({currentUser:(view==='sales'?sales:boss) as any,users:[sales,boss] as any,cars:cars as any,customers:customers as any,payments:[],financeLoaded:true} as any);
+// ?case=early: money keyed before delivery. A booked car (booking fee sent to the Director), a cash car
+// part paid, a loan car (booking fee + down payment), and an old booking fee with its photo (not listed).
+const early=new URLSearchParams(location.search).get('case')==='early';
+const earlyCars=[{...car('c5','BKD 1122','Honda','City',60000),status:'available',assignedSalesperson:undefined},{...car('c6','CSH 5050','Toyota','Vios',50000),status:'sold'},
+ {...car('c7','LNA 3030','Perodua','Ativa',52000),status:'sold'},{...car('c8','OLD 7788','Proton','Saga',35000),status:'available',assignedSalesperson:undefined}];
+const earlyCustomers=[
+ {id:'b5',name:'Sample Buyer E',interestedCarId:'c5',assignedSalesId:'s1',bookingFee:1000,bookingFeeReceiptUrl:'blob:sample',bookingFeeClaimed:true},
+ {id:'b6',name:'Sample Buyer F',interestedCarId:'c6',assignedSalesId:'s1',cashWorkOrder:wo(50000,0)},
+ {id:'b7',name:'Sample Buyer G',interestedCarId:'c7',assignedSalesId:'s1',loanWorkOrder:{...wo(52000,2000),loanAmount:45000,bank:'Sample Bank'}},
+ {id:'b8',name:'Sample Buyer H',interestedCarId:'c8',assignedSalesId:'s1',bookingFee:1000,bookingFeeReceiptUrl:'blob:old'},
+];
+useStore.setState({currentUser:(view==='sales'?sales:boss) as any,users:[sales,boss] as any,cars:(early?earlyCars:cars) as any,customers:(early?earlyCustomers:customers) as any,payments:[],financeLoaded:true} as any);
 createRoot(document.getElementById('root')!).render(<main className="min-h-screen bg-obsidian-950 p-3 sm:p-6"><div className="max-w-3xl mx-auto">
  {view==='sales'?<ProvePayments actorId="s1"/>:<ClaimsToConfirm actorId="dir" director/>}
 </div></main>);

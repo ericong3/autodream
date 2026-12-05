@@ -63,7 +63,8 @@ test('only the Director confirms or sends back; admin can only look; salesman ca
  assert.equal(slip.status,200);assert.ok(slip.body.url.startsWith('https://'));
 });
 test('database refusals become plain messages',()=>{
- for(const [code,status] of [['NOT_YOUR_CAR',403],['DUPLICATE_SLIP',409],['NOT_WAITING',409],['BANK_REQUIRED',400],['INVALID_DATE',400],['CAR_NOT_DELIVERED',409]]){const e=claimError({message:code});assert.equal(e.status,status);assert.equal(e.code,code);}
+ for(const [code,status] of [['NOT_YOUR_CAR',403],['DUPLICATE_SLIP',409],['NOT_WAITING',409],['BANK_REQUIRED',400],['INVALID_DATE',400],['CAR_NOT_DELIVERED',409],['NO_DEAL_YET',409]]){const e=claimError({message:code});assert.equal(e.status,status);assert.equal(e.code,code);}
+ assert.match(claimError({message:'NO_DEAL_YET'}).message,/no booking fee or Final deal yet/);
  assert.match(claimError({message:'SOMETHING_NEW'}).message,/SOMETHING_NEW/);
 });
 test('the database keeps claims as history and only the Director turns them into money',()=>{

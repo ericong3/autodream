@@ -1,11 +1,11 @@
-// Salesman: delivered cars where the customer's money is not proven yet.
-// Key what the customer paid with the slip; the Director confirms it.
+// Salesman: cars with customer money not proven yet, from the booking fee on.
+// Key what the customer paid (part payments too) with the slip; the Director confirms it.
 import { useMemo, useRef, useState } from 'react';
 import type { Car, Customer } from '../types';
 import { useStore } from '../store';
 import { formatCents, parseRinggit, useInvestorQuery } from '../lib/investorFinance';
 import { customerMoneyLeft, moneyInCheck } from '../lib/soldCarPage';
-import { dealCustomerOf, moneyDealOf } from '../lib/customerMoney';
+import { bookingCustomerOf, bookingDealOf, dealCustomerOf, moneyDealOf } from '../lib/customerMoney';
 import { CLAIM_METHODS, METHOD_LABEL, PIECE_LABEL, claimRequest, submitClaim, type ClaimMethod, type ClaimPiece, type MyClaimCar, type PaymentClaim } from '../lib/paymentClaims';
 import './carSummary.css';
 
@@ -21,14 +21,15 @@ export function proofCars(mine: MyClaimCar[], cars: Car[], customers: Customer[]
     const car = cars.find((c) => c.id === m.carId);
     if (!car) continue;
     const customer = dealCustomerOf(car, customers);
-    const deal = moneyDealOf(car, customer, false);
+    const booked = customer ? undefined : bookingCustomerOf(car, customers);
+    const deal = customer ? moneyDealOf(car, customer, false) : booked ? bookingDealOf(booked) : null;
     if (!deal) continue;
     const check = moneyInCheck(deal, m.owed, m.money, !!car.moneyReceived || car.disbursementStatus === 'disbursed');
     const left = customerMoneyLeft(check).map((p) => ({ id: p.id as ClaimPiece, label: p.label, cents: p.cents }));
     const leftCents = left.reduce((s, p) => s + p.cents, 0);
     if (leftCents <= 0) continue;
     const waitingCents = m.claims.filter((k) => k.state === 'waiting').reduce((s, k) => s + k.amountCents, 0);
-    out.push({ car, buyer: customer?.name ?? '', left, leftCents, waitingCents, claims: m.claims });
+    out.push({ car, buyer: (customer ?? booked)?.name ?? '', left, leftCents, waitingCents, claims: m.claims });
   }
   const rank = (p: ProofCar) => p.claims.some((k) => k.state === 'sent_back') && p.waitingCents < p.leftCents ? 0 : p.waitingCents < p.leftCents ? 1 : 2;
   return out.sort((a, b) => rank(a) - rank(b) || b.leftCents - a.leftCents);
@@ -38,9 +39,12 @@ const stateChip = (k: PaymentClaim) => k.state === 'confirmed' ? <span className
   : k.state === 'sent_back' ? <span className="cs-chip cs-chip-red">Sent back</span> : <span className="cs-chip cs-chip-blue">Waiting for director</span>;
 
 function ProofForm({ item, onSent }: { item: ProofCar; onSent: () => void }) {
+  // Prefill what is still to prove: a part payment already sent is taken off.
+  const rest = item.leftCents - item.waitingCents;
+  const fill = (c: number) => (Math.max(0, Math.min(c, rest)) / 100).toFixed(2);
   const first = item.left[0];
   const [piece, setPiece] = useState<ClaimPiece>(first?.id ?? 'other');
-  const [amount, setAmount] = useState(first ? (first.cents / 100).toFixed(2) : '');
+  const [amount, setAmount] = useState(first ? fill(first.cents) : '');
   const [paidOn, setPaidOn] = useState(today());
   const [method, setMethod] = useState<ClaimMethod>('transfer');
   const [note, setNote] = useState('');
@@ -49,7 +53,7 @@ function ProofForm({ item, onSent }: { item: ProofCar; onSent: () => void }) {
   const requestId = useRef('claim_' + crypto.randomUUID().replace(/-/g, ''));
   const cents = parseRinggit(amount);
   const ready = !!cents && cents > 0 && !!paidOn && paidOn <= today() && !!file && !busy;
-  const pick = (p: { id: ClaimPiece; cents: number }) => { setPiece(p.id); setAmount((p.cents / 100).toFixed(2)); };
+  const pick = (p: { id: ClaimPiece; cents: number }) => { setPiece(p.id); setAmount(fill(p.cents)); };
   const send = async () => {
     if (!ready || !cents || !file) return;
     setBusy(true); setError('');

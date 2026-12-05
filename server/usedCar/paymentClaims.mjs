@@ -1,6 +1,6 @@
 // Customer payments proven by the salesman, confirmed by the Director.
-// The salesman keys what the customer paid on a delivered car (amount, date,
-// how paid) with the slip; the Director confirms it (it becomes money received
+// The salesman keys what the customer paid (booking fee, down payment, balance;
+// part by part) as soon as it is received: amount, date, how paid, with the slip; the Director confirms it (it becomes money received
 // in the chosen bank) or sends it back with a reason. The database decides who
 // may do what; the browser never chooses the actor or a storage path.
 import {createHash} from 'node:crypto';
@@ -20,6 +20,7 @@ const ERRORS={
  NOT_ALLOWED:[403,'You cannot do this.'],
  NOT_YOUR_CAR:[403,'This car is not yours. Ask the Director.'],
  CAR_NOT_DELIVERED:[409,'Only delivered cars. Reload the page.'],
+ NO_DEAL_YET:[409,'This car has no booking fee or Final deal yet.'],
  INVALID_DATE:[400,'Choose the date the customer paid (not in the future).'],
  DUPLICATE_SLIP:[409,'This slip is already sent for this car.'],
  UPLOAD_MISSING:[503,'The slip did not finish uploading. Send it again.'],

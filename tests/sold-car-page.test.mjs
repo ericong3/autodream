@@ -53,9 +53,10 @@ import { moneyCheck } from '../src/lib/soldCarPage.ts';
 const deal = (o = {}) => ({ priceCents: 40_000_00, addOns: [{ label: 'Insurance', cents: 1_500_00 }, { label: 'Tinted', cents: 300_00 }], totalCents: 41_800_00,
   depositCents: 1_000_00, depositProof: false, downCents: 0, loan: { bank: 'Aeon', cents: 38_000_00 }, trade: null, receiptUploaded: false, refundSent: false, ...o });
 
-test('money in: deposit, loan and balance add up to the deal, add-ons included', () => {
+test('money in: deposit, loan and down payment add up to the deal, add-ons included', () => {
   const m = moneyCheck(deal(), { customerPaidCents: 0, spareCents: 0, loanIn: true });
-  assert.deepEqual(m.pieces.map((p) => [p.id, p.cents, p.state]), [['deposit', 1_000_00, 'waiting'], ['loan', 38_000_00, 'in'], ['balance', 2_800_00, 'waiting']]);
+  // Loan deal: what the customer pays besides the loan and the booking fee is the down payment.
+  assert.deepEqual(m.pieces.map((p) => [p.id, p.label, p.cents, p.state]), [['deposit', 'Deposit', 1_000_00, 'waiting'], ['loan', 'Bank loan · Aeon', 38_000_00, 'in'], ['down', 'Down payment', 2_800_00, 'waiting']]);
   assert.equal(m.expectedCents, 41_800_00);
   assert.equal(m.leftCents, 3_800_00);
   assert.equal(m.allIn, false);
@@ -73,7 +74,7 @@ test('money in: customer money fills the deposit first, then the balance, never 
 
 test('money in: proofs count when no money is recorded; a trade-in is not money', () => {
   const m = moneyCheck(deal({ depositProof: true, receiptUploaded: true, trade: { label: 'Myvi', cents: 2_000_00 } }), { customerPaidCents: 0, spareCents: 0, loanIn: false });
-  assert.deepEqual(m.pieces.map((p) => [p.id, p.state]), [['deposit', 'in'], ['loan', 'waiting'], ['trade', 'not_money'], ['balance', 'in']]);
+  assert.deepEqual(m.pieces.map((p) => [p.id, p.state]), [['deposit', 'in'], ['loan', 'waiting'], ['trade', 'not_money'], ['down', 'in']]);
   assert.equal(m.pieces[3].cents, 800_00);
   assert.equal(m.leftCents, 38_000_00);
 });
@@ -111,4 +112,10 @@ test('money in: money without a loan link pays the line it matches exactly, the 
   const pool = coverMoneyOwed(owed, [{ amountCents: 1_500_00, state: 'to_match' }, { amountCents: 1_000_00, state: 'to_match' }]);
   assert.deepEqual([...pool.covered].sort(), ['deposit', 'paid']);
   assert.equal(pool.spareCents, 500_00);
+});
+
+test('money in: a cash deal keeps Balance; part paid shows what is left', () => {
+  const m = moneyCheck(deal({ loan: null, totalCents: 50_000_00, priceCents: 50_000_00, addOns: [], depositCents: 0 }), { customerPaidCents: 25_000_00, spareCents: 0, loanIn: false });
+  assert.deepEqual(m.pieces.map((p) => [p.id, p.label, p.state, p.how]), [['balance', 'Balance', 'part', 'RM 25,000.00 to come']]);
+  assert.equal(m.leftCents, 25_000_00);
 });

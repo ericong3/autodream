@@ -11,6 +11,18 @@ export function dealCustomerOf(car: Car, customers: Customer[]): Customer | unde
   return customers.find((c) => c.interestedCarId === car.id && (c.cashWorkOrder || c.loanWorkOrder));
 }
 
+/** A customer who paid a booking fee on this car and has no Final deal yet. */
+export function bookingCustomerOf(car: Car, customers: Customer[]): Customer | undefined {
+  return customers.find((c) => c.interestedCarId === car.id && (c.bookingFee ?? 0) > 0 && !c.isDead && !c.isTrashed && !c.cashWorkOrder && !c.loanWorkOrder);
+}
+
+/** Before the Final deal: the only customer money is the booking fee. */
+export function bookingDealOf(customer: Customer): MoneyDeal {
+  const cents = Math.round((customer.bookingFee ?? 0) * 100);
+  return { priceCents: cents, addOns: [], totalCents: cents, depositCents: cents, depositProof: !!customer.bookingFeeReceiptUrl && !customer.bookingFeeClaimed,
+    downCents: 0, loan: null, trade: null, receiptUploaded: false, refundSent: false };
+}
+
 export function moneyDealOf(car: Car, customer: Customer | undefined, refundSent: boolean): MoneyDeal | null {
   const wo = customer?.loanWorkOrder ?? customer?.cashWorkOrder;
   if (!customer || !wo || car.outgoingConsignment) return null;
@@ -35,7 +47,7 @@ export function moneyDealOf(car: Car, customer: Customer | undefined, refundSent
     priceCents,
     addOns: plusLines.map((l) => ({ label: l.label, cents: toCents(l.amount) })),
     totalCents: priceCents + toCents(insurance) + toCents(bankProduct) + toCents(additionalTotal) + toCents(trade.autoTopUp),
-    depositCents: toCents(wo.bookingFee ?? 0), depositProof: !!customer.bookingFeeReceiptUrl,
+    depositCents: toCents(wo.bookingFee ?? 0), depositProof: !!customer.bookingFeeReceiptUrl && !customer.bookingFeeClaimed,
     downCents: 'downpayment' in wo ? toCents(wo.downpayment) : 0,
     loan: isLoan ? { bank: car.finalDeal?.bank || customer.loanWorkOrder?.bank || 'Bank', cents: toCents(loanAmount) } : null,
     trade: trade.credit > 0 ? { label: [wo.tradeInMake, wo.tradeInModel, wo.tradeInPlate].filter(Boolean).join(' ') || 'Trade-in car', cents: toCents(trade.credit) } : null,

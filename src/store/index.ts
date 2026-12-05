@@ -855,6 +855,7 @@ function rowToCustomer(r: any): Customer {
     bookingFeeRecordedAt: r.booking_fee_recorded_at ?? undefined,
     bookingFeeLocked: r.booking_fee_locked ?? undefined,
     bookingFeeDepositReceiptUrl: r.booking_fee_deposit_receipt_url ?? undefined,
+    bookingFeeClaimed: r.booking_fee_claimed ?? undefined,
     createdAt: r.created_at,
   };
 }
@@ -899,6 +900,7 @@ function customerToRow(c: Partial<Customer>) {
   if (c.bookingFeeRecordedAt !== undefined) row.booking_fee_recorded_at = c.bookingFeeRecordedAt;
   if (c.bookingFeeLocked !== undefined) row.booking_fee_locked = c.bookingFeeLocked;
   if (c.bookingFeeDepositReceiptUrl !== undefined) row.booking_fee_deposit_receipt_url = c.bookingFeeDepositReceiptUrl;
+  if (c.bookingFeeClaimed !== undefined) row.booking_fee_claimed = c.bookingFeeClaimed;
   if (c.createdAt !== undefined) row.created_at = c.createdAt;
   return row;
 }

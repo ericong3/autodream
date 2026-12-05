@@ -181,7 +181,10 @@ export function moneyCheck(deal: MoneyDeal, found: MoneyFound): MoneyCheck {
   if (deal.loan && loanCents > 0) pieces.push({ id: 'loan', label: `Bank loan · ${deal.loan.bank}`, cents: loanCents, inCents: found.loanIn ? loanCents : 0,
     state: found.loanIn ? 'in' : 'waiting', how: found.loanIn ? 'Received' : 'Waiting' });
   if (deal.trade && tradeCents > 0) pieces.push({ id: 'trade', label: `Trade-in · ${deal.trade.label}`, cents: tradeCents, inCents: 0, state: 'not_money', how: 'Not cash' });
-  if (balance > 0) pieces.push(customerPiece('balance', 'Balance', balance, deal.receiptUploaded ? 'Receipt uploaded' : null));
+  // Loan deal: what the customer pays besides the loan is the down payment.
+  if (balance > 0) pieces.push(deal.loan && loanCents > 0 && deal.downCents === 0
+    ? customerPiece('down', 'Down payment', balance, deal.receiptUploaded ? 'Receipt uploaded' : null)
+    : customerPiece('balance', 'Balance', balance, deal.receiptUploaded ? 'Receipt uploaded' : null));
   if (balance < 0) pieces.push({ id: 'refund', label: 'Refund to customer', cents: -balance, inCents: 0,
     state: deal.refundSent ? 'paid_back' : 'pay_back', how: deal.refundSent ? 'Paid back' : 'To refund · Final deal tab' });
   const money = pieces.filter((p) => p.state === 'in' || p.state === 'part' || p.state === 'waiting');

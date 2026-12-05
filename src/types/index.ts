@@ -1033,6 +1033,9 @@ export interface Customer {
   // the amount or swap the receipt).
   bookingFeeLocked?: boolean;
   bookingFeeDepositReceiptUrl?: string;   // auto-generated deposit receipt PDF, handed to the customer
+  // The booking fee was sent to the Director as a payment proof (money in once
+  // confirmed). Its photo then no longer counts as "Proof uploaded".
+  bookingFeeClaimed?: boolean;
   createdAt: string;
 }
 

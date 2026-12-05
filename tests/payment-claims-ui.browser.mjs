@@ -68,6 +68,54 @@ try{
    if(shots)await page.screenshot({path:join(shots,`${tag==='pc'?1:3}-${tag}-salesman.png`),fullPage:true});
    await page.close();
   }
+  // ── Salesman, before delivery: booking fee, loan down payment, cash part payments ──
+  {
+   const page=await browser.newPage({viewport:{width:w,height:h}});
+   await page.clock.install({time:new Date('2026-12-04T10:00:00+08:00')});
+   const sent=[];
+   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+   await page.route('**/api/**',route=>{
+    const body=route.request().postDataJSON()??{};
+    if(body.scope==='payment_claims'&&body.action==='mine')return route.fulfill({json:{cars:[
+     {carId:'c5',owed:[],money:[],claims:[]},
+     {carId:'c6',owed:[],money:[],claims:[claim(5,'c6','CSH 5050','Toyota Vios','balance',2500000,'transfer','waiting'),...(sent.length?[claim(6,'c6','CSH 5050','Toyota Vios','balance',1000000,'cash','waiting')]:[])]},
+     {carId:'c7',owed:[],money:[],claims:[]},
+     {carId:'c8',owed:[],money:[],claims:[]}]}});
+    if(body.scope==='payment_claims'&&body.action==='submit'){sent.push(body);return route.fulfill({json:{claim:{id:id(6)}}});}
+    return route.fulfill({status:404,json:{error:{code:'SETUP',message:'not in test'}}});
+   });
+   await page.goto(server.resolvedUrls.local[0]+'tests/payment-claims-ui/index.html?view=sales&case=early');
+   const card=page.getByRole('region',{name:'Prove payments'});
+   await card.getByText('3 to prove').waitFor();
+   const rows=await card.locator('button[aria-expanded]').allInnerTexts();
+   assert.deepEqual(rows.map(t=>t.split('·')[0].trim()),['CSH 5050','LNA 3030','BKD 1122']);
+   assert.equal(await card.getByText('OLD 7788').count(),0,'an old booking fee with its photo stays as it is');
+   // Cash deal 50,000, 25,000 already sent: 25,000 left to prove.
+   assert.match(rows[0],/RM 25,000\.00\s+to prove/);assert.match(rows[1],/RM 7,000\.00\s+to prove/);assert.match(rows[2],/RM 1,000\.00\s+to prove/);
+   // Loan deal: booking fee and the down payment (what is left besides the loan).
+   await card.getByRole('button',{name:/LNA 3030/}).click();
+   await card.getByRole('radio',{name:'Deposit · RM 2,000.00'}).waitFor();
+   await card.getByRole('radio',{name:'Down payment · RM 5,000.00'}).click();
+   assert.equal(await card.getByLabel('Amount (RM)').inputValue(),'5000.00');
+   if(shots)await page.screenshot({path:join(shots,`${tag==='pc'?5:7}-${tag}-early-loan.png`),fullPage:true});
+   // Booked car still for sale: only the booking fee.
+   await card.getByRole('button',{name:/BKD 1122/}).click();
+   assert.equal(await card.getByLabel('Amount (RM)').inputValue(),'1000.00');
+   // Cash car: the form starts at what is left; the salesman keys a smaller part.
+   await card.getByRole('button',{name:/CSH 5050/}).click();
+   assert.equal(await card.getByLabel('Amount (RM)').inputValue(),'25000.00');
+   await card.getByLabel('Amount (RM)').fill('10000');
+   await card.getByRole('radio',{name:'Cash'}).click();
+   await card.getByLabel('Slip').setInputFiles({name:'receipt.png',mimeType:'image/png',buffer:PNG});
+   await card.getByRole('button',{name:'Send to director'}).click();
+   await card.getByText('RM 15,000.00').first().waitFor();
+   const {requestId,base64,...rest}=sent[0];
+   assert.deepEqual(rest,{scope:'payment_claims',action:'submit',carId:'c6',piece:'balance',amountCents:1000000,paidOn:'2026-12-04',method:'cash',fileName:'receipt.png',mimeType:'image/png'});
+   assert.equal(await card.getByLabel('Amount (RM)').inputValue(),'15000.00','next part starts at what is left');
+   if(tag==='phone')assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'no sideways scroll');
+   if(shots)await page.screenshot({path:join(shots,`${tag==='pc'?6:8}-${tag}-early-part.png`),fullPage:true});
+   await page.close();
+  }
   // ── Director ──
   {
    const page=await browser.newPage({viewport:{width:w,height:h}});
@@ -107,5 +155,5 @@ try{
    await page.close();
   }
  }
- console.log('PASS isolated real-browser payment proof: salesman sees sent back / to prove / waiting, sends a cash deposit with its receipt; Director views the slip, confirms into the bank with the bank date, sends one back with a reason; PC and phone. All outside calls blocked.');
+ console.log('PASS isolated real-browser payment proof: before delivery the salesman proves the booking fee, the loan down payment and cash part payments (what is left shows); salesman sees sent back / to prove / waiting, sends a cash deposit with its receipt; Director views the slip, confirms into the bank with the bank date, sends one back with a reason; PC and phone. All outside calls blocked.');
 }finally{await browser?.close();await server.close();}

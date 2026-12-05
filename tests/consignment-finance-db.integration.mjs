@@ -439,6 +439,39 @@ try{
  // The app's server account still reads payments (uc_private_payment_rows uses uc_company_paid_cents).
  await db.exec('set role service_role');try{const pr=(await db.query("select * from uc_private_payment_rows where car_id='took-case'")).rows;assert.ok(pr.length>=4);}finally{await db.exec('reset role');}
  console.log('PASS dealer took the bank loan: no bank lines, charge as a paid car cost, refund for the loan above the deal, payout only the rest, balanced books, replay-safe');
+ // Payment claims from the booking fee on (20261204000000 + 20261205000000): the
+ // salesman proves the booking fee on a car still for sale, and part payments on a
+ // Final deal car before delivery. The Director still confirms everything.
+ await db.exec(migration('20261204000000_payment_claims.sql'));
+ await db.exec("alter table customers add column if not exists booking_fee numeric;alter table customers add column if not exists is_dead boolean default false;alter table customers add column if not exists is_trashed boolean default false");
+ await db.exec(migration('20261205000000_payment_claims_early.sql'));
+ await db.exec("insert into garage_building_staff(id,name,username,password,role,business_access) values('s2','Other','other','discarded','salesperson','used_car')");
+ const pc=(actor,action,data={})=>call('uc_payment_claim_action',actor,action,data);
+ const pcSlip=async car=>{const path='payment-claims/'+car+'/'+(++n).toString(16).padStart(64,'0')+'.jpg';await db.query("insert into storage.objects values('finance-evidence',$1)",[path]);return {path,fileName:'slip.jpg',mimeType:'image/jpeg'};};
+ const pcClaim=async(actor,car,piece,cents)=>(await pc(actor,'submit',{carId:car,piece,amountCents:cents,paidOn:day,method:'transfer',requestId:req(),...(await pcSlip(car))})).claim;
+ await db.exec("insert into cars(id,make,model,status,purchase_price) values('booked-car','Honda','City','available',40000),('plain-car','Honda','Jazz','available',30000);insert into cars(id,make,model,status,purchase_price,assigned_salesperson) values('assigned-car','Honda','BR-V','available',30000,'s');insert into customers(id,name,interested_car_id,assigned_sales_id,booking_fee) values('booked-buyer','Buyer','booked-car','s',1000)");
+ // Booked car: the booking customer's salesman only; a car with no booking or deal is closed.
+ assert.deepEqual(await pc('s','submit_check',{carId:'booked-car'}),{ok:true});
+ await assert.rejects(()=>pc('s2','submit_check',{carId:'booked-car'}),/NOT_YOUR_CAR/);
+ await assert.rejects(()=>pc('s','submit_check',{carId:'plain-car'}),/NOT_YOUR_CAR/);
+ await assert.rejects(()=>pc('s','submit_check',{carId:'assigned-car'}),/NO_DEAL_YET/);
+ await db.exec("update customers set is_dead=true where id='booked-buyer'");await assert.rejects(()=>pc('s','submit_check',{carId:'booked-car'}),/NOT_YOUR_CAR/);await db.exec("update customers set is_dead=false where id='booked-buyer'");
+ const bk=await pcClaim('s','booked-car','deposit',100000);assert.equal(bk.state,'waiting');
+ const bkMine=(await pc('s','mine')).cars;assert.ok(bkMine.some(m=>m.carId==='booked-car'));assert.ok(!bkMine.some(m=>m.carId==='plain-car'||m.carId==='assigned-car'));
+ assert.equal((await pc('s2','mine')).cars.some(m=>m.carId==='booked-car'),false);
+ // The Director confirms: money in our bank, waiting to match on the car still for sale.
+ const bkOk=await pc('d','confirm',{id:bk.id,bankAccountId:bank.id,bankReference:req(),receivedOn:day});
+ assert.equal(bkOk.claim.state,'confirmed');assert.equal(bkOk.entry.amountCents,100000);assert.equal(bkOk.entry.state,'to_match');assert.equal(bkOk.entry.hasSlip,true);
+ // Final deal done, not delivered yet: the customer pays 50,000 in two parts.
+ await db.exec("insert into cars(id,make,model,status,purchase_price) values('deal-car','Honda','HR-V','sold',60000);insert into customers(id,name,interested_car_id,assigned_sales_id,cash_work_order) values('deal-buyer','Buyer','deal-car','s','{\"sellingPrice\":50000}')");
+ const part1=await pcClaim('s','deal-car','balance',2500000),part2=await pcClaim('s','deal-car','balance',2500000);assert.notEqual(part1.id,part2.id);
+ assert.equal((await pc('s','mine')).cars.find(m=>m.carId==='deal-car').claims.length,2);
+ await pc('d','confirm',{id:part1.id,bankAccountId:bank.id,bankReference:req(),receivedOn:day});
+ assert.equal((await pc('d','list',{carId:'deal-car'})).claims.filter(k=>k.state==='waiting').length,1);
+ // A car sent out to a dealer stays closed to customer proofs.
+ await db.exec("insert into cars(id,make,model,status,purchase_price,assigned_salesperson) values('out-car','Honda','Civic','sold',60000,'s');update cars set outgoing_consignment='{\"dealer\":\"D\"}' where id='out-car'");
+ await assert.rejects(()=>pc('s','submit_check',{carId:'out-car'}),/NO_DEAL_YET/);
+ console.log('PASS payment claims from the booking fee on: booked car by its salesman only, part payments before delivery, Director confirms to money in');
  if(db.isPostgres){
   const a=await db.connection(),b=await db.connection();try{
    await makeCase('race-receipt',{price:70000});const rr=await cf('snapshot',{carId:'race-receipt'}),rd=await evidence(rr.case.customer_payment_id,'payment');

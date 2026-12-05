@@ -29,6 +29,7 @@ import { supabase } from '../lib/supabase';
 import { buildDepositReceiptPdf, uploadDepositReceipt } from '../utils/generateDepositReceipt';
 import { buildTradeInCar } from '../utils/tradeIn';
 import { toast } from '../utils/toast';
+import { CLAIM_METHODS, submitClaim, type ClaimMethod } from '../lib/paymentClaims';
 
 const LEAD_STATUS_LABELS: Record<Customer['leadStatus'], string> = {
   contacted: 'Contacted',
@@ -279,6 +280,17 @@ export default function Customers() {
   const [bookingFeeUploading, setBookingFeeUploading] = useState(false);
   const [bookingFeeSubmitting, setBookingFeeSubmitting] = useState(false);
   const bookingFeeReceiptRef = useRef<HTMLInputElement>(null);
+  // Salesman: the booking fee also goes to the Director as a payment proof (money in once confirmed).
+  const [bookingFeeFile, setBookingFeeFile] = useState<File | null>(null);
+  const [bookingFeePaidOn, setBookingFeePaidOn] = useState('');
+  const [bookingFeeMethod, setBookingFeeMethod] = useState<ClaimMethod>('transfer');
+  const bookingFeeRequest = useRef('');
+  const klToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+  const openBookingFee = (amount: string, receipt: string) => {
+    setBookingFeeAmount(amount); setBookingFeeReceiptUrl(receipt); setBookingFeeFile(null); setBookingFeePaidOn(klToday()); setBookingFeeMethod('transfer');
+    bookingFeeRequest.current = 'booking_' + crypto.randomUUID().replace(/-/g, '');
+    setShowBookingFeeModal(true);
+  };
   // Cancel Booking & Refund modal
   const [showCancelBookingModal, setShowCancelBookingModal] = useState(false);
   const [cancelRefundForm, setCancelRefundForm] = useState({ bank: '', accountNo: '', accountName: '' });
@@ -2401,7 +2413,7 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                             const isOverLoan = loanBalance < 0;
                             return (
                               <Row
-                                label={isOverLoan ? 'Refund to Customer' : 'Balance Due from Customer'}
+                                label={isOverLoan ? 'Refund to Customer' : 'Down payment'}
                                 value={formatRM(Math.abs(loanBalance))}
                                 color={isOverLoan ? 'text-green-400' : 'text-amber-300'}
                                 bold
@@ -2898,11 +2910,7 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                         )}
                         {(!detailLead.bookingFeeLocked || isDirector) ? (
                           <button
-                            onClick={() => {
-                              setBookingFeeAmount(String(detailLead.bookingFee));
-                              setBookingFeeReceiptUrl(detailLead.bookingFeeReceiptUrl ?? '');
-                              setShowBookingFeeModal(true);
-                            }}
+                            onClick={() => openBookingFee(String(detailLead.bookingFee), detailLead.bookingFeeReceiptUrl ?? '')}
                             className="text-xs text-gold-400 hover:text-gold-300 font-medium"
                           >
                             Edit
@@ -2924,7 +2932,7 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                     </div>
                   ) : (
                     <button
-                      onClick={() => { setBookingFeeAmount(''); setBookingFeeReceiptUrl(''); setShowBookingFeeModal(true); }}
+                      onClick={() => openBookingFee('', '')}
                       className="w-full flex items-center justify-center gap-2 bg-obsidian-700/60 border border-dashed border-obsidian-400/70 hover:border-gold-500/50 rounded-xl px-4 py-3 text-gray-400 hover:text-gold-400 transition-colors text-sm font-medium"
                     >
                       <Banknote size={14} />+ Add Booking Fee
@@ -3550,7 +3558,7 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
               {bookingFeeReceiptUrl ? (
                 <div className="relative inline-block w-full">
                   <img src={bookingFeeReceiptUrl} alt="Receipt" className="w-full h-40 object-cover rounded-lg border border-obsidian-400/60" />
-                  <button onClick={() => setBookingFeeReceiptUrl('')} className="absolute top-2 right-2 bg-black/60 text-white rounded-full p-0.5"><X size={12} /></button>
+                  <button onClick={() => { setBookingFeeReceiptUrl(''); setBookingFeeFile(null); }} className="absolute top-2 right-2 bg-black/60 text-white rounded-full p-0.5"><X size={12} /></button>
                 </div>
               ) : (
                 <button
@@ -3561,27 +3569,41 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                   {bookingFeeUploading ? <span className="text-xs">Uploading...</span> : <><Upload size={18} /><span className="text-xs">Upload receipt</span></>}
                 </button>
               )}
-              <input ref={bookingFeeReceiptRef} type="file" accept="image/*" className="hidden" onChange={async (e) => {
+              <input ref={bookingFeeReceiptRef} type="file" accept="image/png,image/jpeg" className="hidden" onChange={async (e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
                 setBookingFeeUploading(true);
                 try {
                   const url = await uploadToStorage(file, 'booking-receipts');
                   setBookingFeeReceiptUrl(url);
+                  setBookingFeeFile(file);
                 } finally {
                   setBookingFeeUploading(false);
                 }
                 e.target.value = '';
               }} />
             </div>
+            {isSalesperson && detailLead.interestedCarId && <div className="space-y-2" role="group" aria-label="Paid">
+              <label className="block text-gray-300 text-xs font-medium">Date paid
+                <input type="date" className="mt-1.5 w-full bg-obsidian-700/60 border border-obsidian-400/70 rounded-lg px-3 py-2.5 text-white text-sm outline-none" max={klToday()} value={bookingFeePaidOn} onChange={e => setBookingFeePaidOn(e.target.value)} />
+              </label>
+              <div role="radiogroup" aria-label="How paid" className="grid grid-cols-3 gap-2">
+                {CLAIM_METHODS.map(m => <button key={m.id} type="button" role="radio" aria-checked={bookingFeeMethod === m.id} onClick={() => setBookingFeeMethod(m.id)}
+                  className={`rounded-lg min-h-[40px] text-sm border ${bookingFeeMethod === m.id ? 'border-gold-500 bg-gold-500/15 text-gold-300' : 'border-obsidian-400/70 text-gray-300'}`}>{m.label}</button>)}
+              </div>
+            </div>}
             <div className="flex gap-3">
               <button onClick={() => setShowBookingFeeModal(false)} className="flex-1 px-4 py-2.5 btn-ghost rounded-lg text-sm">Cancel</button>
               <button
-                disabled={!bookingFeeAmount || Number(bookingFeeAmount) <= 0 || !bookingFeeReceiptUrl || bookingFeeSubmitting}
+                disabled={!bookingFeeAmount || Number(bookingFeeAmount) <= 0 || !bookingFeeReceiptUrl || bookingFeeSubmitting
+                  || (isSalesperson && !!detailLead.interestedCarId && (!bookingFeeFile || !bookingFeePaidOn || bookingFeePaidOn > klToday()))}
                 onClick={async () => {
                   setBookingFeeSubmitting(true);
                   try {
                     const amount = Number(bookingFeeAmount);
+                    const toDirector = isSalesperson && !!detailLead.interestedCarId && !!bookingFeeFile;
+                    if (toDirector) await submitClaim({ carId: detailLead.interestedCarId!, piece: 'deposit', amountCents: Math.round(amount * 100), paidOn: bookingFeePaidOn,
+                      method: bookingFeeMethod, note: 'Booking fee', requestId: bookingFeeRequest.current }, bookingFeeFile!);
                     const car = cars.find(c => c.id === detailLead.interestedCarId);
                     const carLabel = car ? `${car.year} ${car.make} ${car.model}${car.variant ? ' ' + car.variant : ''}` : undefined;
                     const salesmanName = users.find(u => u.id === detailLead.assignedSalesId)?.name ?? currentUser?.name ?? '-';
@@ -3600,9 +3622,11 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                       bookingFeeRecordedAt: new Date().toISOString(),
                       bookingFeeLocked: true,
                       bookingFeeDepositReceiptUrl: receiptUrl,
+                      ...(toDirector ? { bookingFeeClaimed: true } : {}),
                       lastActionAt: new Date().toISOString(),
                     });
                     setShowBookingFeeModal(false);
+                    if (toDirector) toast.success('Sent to director');
                   } catch (err: any) {
                     toast.error(err?.message ?? 'Failed to submit booking fee');
                   } finally {
@@ -3611,7 +3635,7 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                 }}
                 className="flex-1 flex items-center justify-center gap-2 btn-gold px-4 py-2.5 rounded-lg text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                <Banknote size={14} />{bookingFeeSubmitting ? 'Submitting…' : 'Submit'}
+                <Banknote size={14} />{bookingFeeSubmitting ? 'Submitting…' : isSalesperson && detailLead.interestedCarId ? 'Send to director' : 'Submit'}
               </button>
             </div>
           </div>
