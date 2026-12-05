@@ -211,3 +211,9 @@
 .pr-sum-row:first-child { border-top: 0; }
 .pr-sum-row b { color: var(--pr-text); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 .pr-sum-row b.is-gold { color: var(--pr-gold); font-weight: 700; }
+.pr-amt { background: transparent; border: 1px dashed rgba(234, 184, 32, 0.45); border-radius: 10px; padding: 6px 10px; color: var(--pr-text, #fff); font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.pr-amt:hover { border-color: var(--pr-gold-hi, #EAB820); color: var(--pr-gold-hi, #EAB820); }
+.pr-amt-edit { display: inline-flex; align-items: center; gap: 6px; grid-column: 2 / 4; justify-self: end; }
+.pr-amt-edit input { width: 110px; height: 40px; border-radius: 10px; border: 1px solid rgba(234, 184, 32, 0.6); background: rgba(0, 0, 0, 0.35); color: #fff; padding: 0 10px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.pr-icon.is-gold { color: #111; background: #EAB820; border-color: #EAB820; }
+.pr-car:has(.pr-amt-edit) > :nth-child(3) { display: none; }

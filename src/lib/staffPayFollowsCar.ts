@@ -4,11 +4,12 @@
 // for an outside salesman, or from an investor / dealer deal never changes here.
 // Saving a car whose unpaid bill already differs also brings it in line.
 // No I/O of its own, so it can be tested on its own.
-import type { Car, Customer, JournalEntry, Payment } from '../types';
+import type { Car, Customer, JournalEntry, Payment, User } from '../types';
+import type { PayLine } from '../utils/payrollMonth';
 import { salesCommission } from '../utils/salesCommission';
 import { buildPayableRecognizedEntry, LEDGER_ACCOUNTS } from '../utils/generateJournalEntries';
 
-export type StaffPayFix = { bill: Payment; from: number; to: number; account: string; word: string };
+export type StaffPayFix = { bill: Payment; from: number; to: number; account: string; word: string; person?: Partial<Payment> };
 
 const cents = (v: number) => Math.round((Number(v) || 0) * 100);
 const rm = (v: number) => `RM ${(cents(v) / 100).toFixed(2)}`;
@@ -47,6 +48,25 @@ export function staffPayFixes(o: { car: Car; customers: Customer[]; payments: Pa
   return out;
 }
 
+// Confirm: each line that already has an unpaid bill takes the amount and
+// person shown on Payroll, so the bill paid is exactly what was keyed in.
+const LINE_TYPE: Record<PayLine['kind'], Payment['type']> = { deal: 'salesman_commission', intake: 'intake_bonus', sourcing: 'source_commission' };
+export function confirmBillFixes(lines: PayLine[], payments: Payment[], users: User[]): StaffPayFix[] {
+  const out: StaffPayFix[] = [];
+  for (const l of lines) {
+    const bill = l.billId ? payments.find(p => p.id === l.billId) : undefined;
+    const kind = bill && KIND[bill.type];
+    if (!bill || !kind || bill.type !== LINE_TYPE[l.kind] || bill.recipientType !== 'user') continue;
+    if (bill.status === 'transferred' || (bill.bankPaidCents ?? 0) > 0) continue;
+    if (bill.id.startsWith('uc_commission_') || bill.id.startsWith('consign-')) continue;
+    const u = l.userId && l.userId !== bill.recipientId ? users.find(x => x.id === l.userId) : undefined;
+    if (cents(l.amount) === cents(bill.amount) && !u) continue;
+    out.push({ bill, from: bill.amount, to: l.amount, account: kind[0], word: kind[1],
+      person: u ? { recipientId: u.id, recipientName: u.name, bankName: u.bankName, accountNumber: u.bankAccountNumber, accountHolder: u.bankAccountHolder } : undefined });
+  }
+  return out;
+}
+
 export type StaffPayDeps = {
   journalEntries: JournalEntry[];
   updatePayment: (id: string, patch: Partial<Payment>) => Promise<void>;
@@ -61,22 +81,23 @@ export type StaffPayDeps = {
 export async function applyStaffPayFixes(o: { car: Car; fixes: StaffPayFix[]; actorId: string }, d: StaffPayDeps): Promise<number> {
   let done = 0;
   for (const f of o.fixes) {
-    const old = d.journalEntries.filter(e => !e.voided && e.sourceType === f.bill.type && (e.sourceId === o.car.id || e.sourceId === f.bill.id));
-    await d.updatePayment(f.bill.id, { amount: f.to });
+    const old = d.journalEntries.filter(e => !e.voided && e.sourceType === f.bill.type && (e.sourceId === o.car.id || e.sourceId === f.bill.id) && (!e.carId || e.carId === o.car.id));
+    const before: Partial<Payment> = { amount: f.from, ...(f.person ? { recipientId: f.bill.recipientId, recipientName: f.bill.recipientName, bankName: f.bill.bankName, accountNumber: f.bill.accountNumber, accountHolder: f.bill.accountHolder } : {}) };
+    await d.updatePayment(f.bill.id, { amount: f.to, ...(f.person ?? {}) });
     const cancelled: string[] = [];
     try {
-      for (const e of old) {
+      for (const e of cents(f.to) !== cents(f.from) ? old : []) {
         await d.voidJournalEntry(e.id, o.actorId, `${f.word} changed on the car from ${rm(f.from)} to ${rm(f.to)}; replaced by a new entry`);
         cancelled.push(e.id);
       }
-      if (old.length) {
+      if (old.length && cents(f.to) !== cents(f.from)) {
         const entry = buildPayableRecognizedEntry({ expenseAccountId: f.account, amount: cents(f.to) / 100, description: `${f.word} recognized — ${f.bill.recipientName} (changed from ${rm(f.from)})`, car: o.car, sourceType: old[0].sourceType ?? f.bill.type, sourceId: old[0].sourceId ?? o.car.id, createdBy: o.actorId, date: old[0].date });
         await d.addJournalEntry(entry);
       }
     } catch (err) {
       let ok = true;
       for (const id of cancelled) { try { await d.restoreJournalEntry(id); } catch { ok = false; } }
-      try { await d.updatePayment(f.bill.id, { amount: f.from }); } catch { ok = false; }
+      try { await d.updatePayment(f.bill.id, before); } catch { ok = false; }
       const why = err instanceof Error && err.message ? ` ${err.message}` : '';
       throw new Error(ok ? `Car saved, but its ${f.word.toLowerCase()} bill could not be changed, so it was left at ${rm(f.from)}.${why}` : `Car saved, but its ${f.word.toLowerCase()} bill could not be changed or put back. Tell Claude.${why}`);
     }

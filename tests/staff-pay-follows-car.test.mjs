@@ -39,3 +39,13 @@ test('bill and books entry change together; a failure puts everything back',asyn
  await assert.rejects(applyStaffPayFixes({car,fixes:fixes(),actorId:'dir'},{...deps,addJournalEntry:async()=>{throw new Error('down')}}),/left at RM 500\.00/);
  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[['bill','b1',1000],['void','j1'],['restore','j1'],['bill','b1',500]]);
 });
+
+test('Confirm brings an older unpaid bill to the amount and person on Payroll',()=>{
+ const {confirmBillFixes}=load('../src/lib/staffPayFollowsCar.ts');
+ const users=[{id:'voon',name:'Voon'},{id:'new',name:'New Voon',bankName:'Bank'}];
+ const line={kind:'sourcing',carId:'qs',userId:'new',amount:1000,billId:'b1'};
+ const f=confirmBillFixes([line],[bill()],users);
+ assert.equal(f.length,1);assert.equal(f[0].to,1000);assert.equal(f[0].person.recipientId,'new');
+ assert.equal(confirmBillFixes([{...line,userId:'voon',amount:500}],[bill()],users).length,0,'already the same');
+ assert.equal(confirmBillFixes([line],[bill({status:'transferred'})],users).length,0,'paid bill never changes');
+});

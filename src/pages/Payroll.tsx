@@ -8,6 +8,7 @@ import PayslipPreviewOverlay from '../components/PayslipPreviewOverlay';
 import PayrollTabs from '../components/PayrollTabs';
 import CompanyBankPaymentDialog from '../components/CompanyBankPaymentDialog';
 import { companyBankPaymentsEnabled } from '../lib/companyBankPayments';
+import { applyStaffPayFixes, confirmBillFixes } from '../lib/staffPayFollowsCar';
 import { formatRM, generateId } from '../utils/format';
 import { basicPayLabel, getsPayslip, isFreelanceIn, isTradeInCar } from '../utils/generatePayments';
 import { computePayslipDraft, computeYtdForPayslip, findExistingPayslip, generatePayslipNo } from '../utils/payslip';
@@ -186,6 +187,13 @@ export default function Payroll() {
   };
   // Trade-in sourcing month, picked by the Director. Saved on the car and
   // locked with that month's payroll. Empty clears the choice.
+  // The amount on a pay line is the car's own number: editing it here saves the
+  // car (commission, sourcing or intake bonus), so both always agree.
+  const setLineAmount = async (l: PayLine, v: number) => {
+    const patch: Partial<Car> = l.kind === 'deal' ? { salesCommission: v } : l.kind === 'sourcing' ? { sourceCommission: v } : { intakeCommission: v };
+    try { await updateCar(l.carId, patch); toast.success('Saved'); return true; }
+    catch (err) { toast.error(err instanceof Error ? err.message : 'Not saved. Try again.'); return false; }
+  };
   const setSourcingMonth = async (carId: string, m: string) => {
     try { await updateCar(carId, { sourceCreditedMonth: m }); }
     catch (err) { toast.error(err instanceof Error ? err.message : 'Not saved. Try again.'); }
@@ -221,9 +229,22 @@ export default function Payroll() {
     if (!currentUser || !draft) return;
     setBusy(true); setDialogError('');
     try {
-      const bills = collectConfirmBills({ month, draft, users, cars, customers, payments });
+      // Older unpaid bills take the amount and person shown here first.
+      for (const l of draft.people.flatMap((p) => p.lines)) {
+        const car = carById.get(l.carId);
+        const fixes = car ? confirmBillFixes([l], useStore.getState().payments, users) : [];
+        if (car && fixes.length) await applyStaffPayFixes({ car, fixes, actorId: currentUser.id }, {
+          journalEntries: useStore.getState().journalEntries,
+          updatePayment: (id, p) => useStore.getState().updatePayment(id, p),
+          voidJournalEntry: (id, by, why) => useStore.getState().voidJournalEntry(id, by, why),
+          restoreJournalEntry: (id) => useStore.getState().restoreJournalEntry(id),
+          addJournalEntry: (e) => useStore.getState().addJournalEntry(e),
+        });
+      }
+      const synced = useStore.getState().payments;
+      const bills = collectConfirmBills({ month, draft, users, cars, customers, payments: synced });
       if (bills.length) await batchAddPayments(bills);
-      const allPayments = [...bills, ...payments];
+      const allPayments = [...bills, ...synced];
       const withBills = draftPayroll({ month, users, cars, customers, payments: allPayments, payslips, locked: payrollMonths });
       const ids = new Set(withBills.people.flatMap((p) => p.paymentIds));
       const entries = collectPayrollJournal({ month, bills: allPayments.filter((p) => ids.has(p.id)), users, cars, journalEntries, createdBy: currentUser.id });
@@ -515,6 +536,7 @@ export default function Payroll() {
             early={early.filter((l) => l.userId === current.userId)}
             tradeIns={tradeIns.filter((t) => t.userId === current.userId)}
             onSourcing={setSourcingMonth}
+            onAmount={setLineAmount}
             lockedMonths={lockedMonths}
             payslip={payslipOf(current)}
             staffId={staffIdOf(current)}
@@ -679,7 +701,7 @@ export default function Payroll() {
 function PersonPanel(props: {
   p: PayrollPerson; open: boolean; onClose: () => void; month: string; short: string; nextOpenShort: string; locked: boolean;
   pill: [string, string]; isDirector: boolean; carById: Map<string, Car>; customers: Customer[]; early: PayLine[];
-  tradeIns: (TradeInChoice & { bMonth: string; bLabel: string })[]; onSourcing: (carId: string, month: string) => void; lockedMonths: Set<string>;
+  tradeIns: (TradeInChoice & { bMonth: string; bLabel: string })[]; onSourcing: (carId: string, month: string) => void; lockedMonths: Set<string>; onAmount: (l: PayLine, v: number) => Promise<boolean>;
   payslip?: Payslip; staffId?: string; slipOk: boolean; freelance: boolean; slipDraft: ReturnType<typeof computePayslipDraft> | null; unpaid: number; roleLabel: string; basicLabel: string;
   onCountIn: (carId: string) => void; onCountNext: (carId: string) => void; onUndo: (carId: string) => void; onKeep: (carId: string) => void;
   onPayslip: () => void; onMakePayslip: () => void; onSettings: () => void; onPay: () => void;
@@ -742,7 +764,9 @@ function PersonPanel(props: {
                   </span>
                   <span className="pr-car-sub">{carName(car)}{lineDate(l) ? ` · ${lineDate(l)}` : ''}</span>
                 </div>
-                <span className="pr-num" style={{ fontSize: 14 }}>{formatRM(l.amount)}</span>
+                {!locked && isDirector && !l.paid
+                  ? <LineAmount line={l} onSave={props.onAmount} />
+                  : <span className="pr-num" style={{ fontSize: 14 }}>{formatRM(l.amount)}</span>}
                 {locked ? <span className="pr-lock" title="Locked"><Lock size={15} aria-hidden="true" /></span>
                   : movable && l.counted ? <button type="button" className="pr-icon" aria-label={`Undo, back to its delivery month`} title="Undo" onClick={() => props.onUndo(l.carId)}><Undo2 size={16} /></button>
                   : sourcingMove ? (
@@ -820,5 +844,26 @@ function PersonPanel(props: {
         {locked && isDirector && props.unpaid > 0 && <button type="button" className="pr-btn-gold pr-wide" onClick={props.onPay}>Pay {formatRM(props.unpaid)}</button>}
       </div>
     </aside>
+  );
+}
+
+// A pay line's amount. Tap to change it; it saves on the car.
+function LineAmount({ line, onSave }: { line: PayLine; onSave: (l: PayLine, v: number) => Promise<boolean> }) {
+  const [edit, setEdit] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const what = line.kind === 'deal' ? 'commission' : line.kind === 'sourcing' ? 'sourcing' : 'intake bonus';
+  if (edit === null) return (
+    <button type="button" className="pr-amt pr-num" aria-label={`Change ${what} ${formatRM(line.amount)}`} title="Change amount" onClick={() => setEdit(String(line.amount))}>{formatRM(line.amount)}</button>
+  );
+  const v = Number(edit);
+  const ok = edit.trim() !== '' && Number.isFinite(v) && v > 0 && v <= 100000 && Math.abs(v * 100 - Math.round(v * 100)) < 1e-6;
+  const save = async () => { if (!ok || busy) return; setBusy(true); const done = await onSave(line, Math.round(v * 100) / 100); setBusy(false); if (done) setEdit(null); };
+  return (
+    <span className="pr-amt-edit">
+      <input autoFocus type="number" inputMode="decimal" min="0" step="0.01" aria-label={`New ${what} (RM)`} value={edit} onChange={(e) => setEdit(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter') void save(); if (e.key === 'Escape') setEdit(null); }} />
+      <button type="button" className="pr-icon is-gold" aria-label="Save amount" disabled={!ok || busy} onClick={() => void save()}><Check size={16} /></button>
+      <button type="button" className="pr-icon" aria-label="Cancel" disabled={busy} onClick={() => setEdit(null)}><X size={16} /></button>
+    </span>
   );
 }

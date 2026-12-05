@@ -29,6 +29,7 @@ export interface PayLine {
   label: string;
   plate?: string;
   billId?: string;
+  paid?: boolean;         // its bill is paid (fully or partly): the amount is fixed
   late?: boolean;         // belongs to an earlier, locked month
   counted?: boolean;      // the Director chose the month ("count in month")
   kept?: boolean;         // the Director chose to keep it in its delivery month
@@ -109,9 +110,12 @@ function billFor(payments: Payment[], type: string, carId: string): Payment | un
   return bills.find(p => p.status === 'transferred') ?? bills.find(p => !p.obligationReplaced) ?? bills[0];
 }
 
-// Every pay line one car gives. With payments, an existing bill's amount and
-// person are used, since bills are never worked out again. Without payments,
-// the car's own fields are used (for the lock check).
+// Money already paid (fully or partly) on a bill fixes its amount and person.
+export const billPaid = (b: Payment) => b.status === 'transferred' || (b.bankPaidCents ?? 0) > 0;
+
+// Every pay line one car gives. The amount and person are what is keyed in on
+// the car (or its deal) until the bill is paid; Confirm brings an older unpaid
+// bill in line. A paid bill keeps its own amount and person.
 export function carPayLines(car: Car, customers: Customer[], payments: Payment[] = []): PayLine[] {
   const lines: PayLine[] = [];
   const base = { carId: car.id, label: `${car.year ?? ''} ${car.make ?? ''} ${car.model ?? ''}`.trim(), plate: car.carPlate || undefined };
@@ -120,8 +124,8 @@ export function carPayLines(car: Car, customers: Customer[], payments: Payment[]
     const month = getCommissionMonth(car, customers);
     lines.push({
       ...base, key: `deal:${car.id}`, kind: 'deal', month,
-      userId: bill?.recipientId || car.assignedSalesperson || dealCustomerOf(car, customers)?.assignedSalesId || '',
-      amount: bill ? bill.amount : salesCommission(car, customers), billId: bill?.id,
+      userId: (bill && billPaid(bill) ? bill.recipientId : '') || car.assignedSalesperson || dealCustomerOf(car, customers)?.assignedSalesId || bill?.recipientId || '',
+      amount: bill && billPaid(bill) ? bill.amount : salesCommission(car, customers), billId: bill?.id, paid: !!bill && billPaid(bill),
       counted: !!car.commissionCreditedEarly && !!car.commissionCreditedMonth,
       // "Keep in <month>": a choice only, saved with early off, so nothing else reads it.
       kept: !car.commissionCreditedEarly && car.commissionCreditedMonth === month,
@@ -130,14 +134,14 @@ export function carPayLines(car: Car, customers: Customer[], payments: Payment[]
   if ((car.intakeCommission ?? 0) > 0 && car.assignedSalesperson && car.status !== 'coming_soon' && car.carInDate) {
     const bill = billFor(payments, 'intake_bonus', car.id);
     lines.push({ ...base, key: `intake:${car.id}`, kind: 'intake', month: car.carInDate.slice(0, 7),
-      userId: bill?.recipientId || car.assignedSalesperson, amount: bill ? bill.amount : car.intakeCommission!, billId: bill?.id });
+      userId: bill && billPaid(bill) ? bill.recipientId : car.assignedSalesperson, amount: bill && billPaid(bill) ? bill.amount : car.intakeCommission!, billId: bill?.id, paid: !!bill && billPaid(bill) });
   }
   const sourceMonth = getSourcingMonth(car);
   if (car.sourceType === 'internal' && car.sourceSalesmanId && (car.sourceCommission ?? 0) > 0 && sourceMonth) {
     const bill = billFor(payments, 'source_commission', car.id);
     const carInMonth = car.status !== 'coming_soon' ? car.carInDate?.slice(0, 7) : undefined;
     lines.push({ ...base, key: `sourcing:${car.id}`, kind: 'sourcing', month: sourceMonth,
-      userId: bill?.recipientId || car.sourceSalesmanId, amount: bill ? bill.amount : car.sourceCommission!, billId: bill?.id,
+      userId: bill && billPaid(bill) ? bill.recipientId : car.sourceSalesmanId, amount: bill && billPaid(bill) ? bill.amount : car.sourceCommission!, billId: bill?.id, paid: !!bill && billPaid(bill),
       counted: !!car.sourceCreditedMonth && car.sourceCreditedMonth !== carInMonth,
       kept: !!car.sourceCreditedMonth && car.sourceCreditedMonth === carInMonth });
   }

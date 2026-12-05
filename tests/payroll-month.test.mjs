@@ -42,11 +42,14 @@ test('a draft month adds salary, allowance and each delivered car',()=>{
  assert.equal(d.total,3200+1500+3000);
 });
 
-test('an existing bill is the number used, not the live car',()=>{
+test('an unpaid bill shows the keyed-in amount; a paid bill keeps its own',()=>{
  const bill={id:'bill-a',type:'salesman_commission',carId:'a',recipientId:'sp1',amount:1000,status:'pending'};
- const d=draft({month:'2026-11',cars:[car('a')],customers:[buyer('a','2026-11-04T02:00:00Z')],payments:[bill]});
+ const d=draft({month:'2026-11',cars:[car('a',{salesCommission:1500})],customers:[buyer('a','2026-11-04T02:00:00Z')],payments:[bill]});
  const line=d.people.find(p=>p.userId==='sp1').lines[0];
- assert.equal(line.amount,1000);assert.equal(line.billId,'bill-a');
+ assert.equal(line.amount,1500);assert.equal(line.billId,'bill-a');assert.equal(line.paid,false);
+ const paid=draft({month:'2026-11',cars:[car('a',{salesCommission:1500})],customers:[buyer('a','2026-11-04T02:00:00Z')],payments:[{...bill,status:'transferred'}]});
+ const pl=paid.people.find(p=>p.userId==='sp1').lines[0];
+ assert.equal(pl.amount,1000);assert.equal(pl.paid,true);
 });
 
 test('a car found after its month is locked is paid late in the next open month, once',()=>{

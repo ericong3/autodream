@@ -147,6 +147,25 @@ try{
   await oct.page.close();
  }
 
+ // Change an amount right on Payroll: it saves on the car.
+ for(const [w,h,tag] of [[1440,1000,'pc'],[390,844,'phone']]){
+  const oct=await open(w,h,'director','#/?month=2026-10');
+  await oct.page.getByText('October 2026',{exact:true}).waitFor();
+  await oct.page.getByRole('button',{name:/Aiman Hakim/}).first().click();
+  const panel=oct.page.getByRole('complementary',{name:'Aiman Hakim pay'});
+  await panel.getByRole('button',{name:'Change sourcing RM 1,000.00'}).click();
+  const box=panel.getByLabel('New sourcing (RM)');
+  await box.fill('1200');
+  if(tag==='phone'){const b=await panel.getByRole('button',{name:'Save amount'}).boundingBox();assert.ok(b&&b.x+b.width<=w+1,'save fits the phone');}
+  await shot(oct.page,tag==='pc'?'11-pc-edit-amount.png':'12-phone-edit-amount.png');
+  await panel.getByRole('button',{name:'Save amount'}).click();
+  await box.waitFor({state:'detached'});
+  for(let i=0;i<50&&!oct.calls.some(c=>c.table==='cars');i++)await oct.page.waitForTimeout(100);
+  assert.deepEqual(oct.calls.find(c=>c.table==='cars').data,{source_commission:1200});
+  await panel.getByRole('button',{name:'Change sourcing RM 1,200.00'}).waitFor();
+  await oct.page.close();
+ }
+
  // Shareholders can look but not confirm.
  const share=await open(1440,1000,'shareholder');
  await share.page.getByText('November 2026',{exact:true}).waitFor();
