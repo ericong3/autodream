@@ -30,6 +30,8 @@ const cars=[
  car('c10','QAB 6892','Perodua','Bezza','',{status:'deal_pending',comingSoonType:'trade_in',tradeInSourceCarId:'c1',sourceType:'internal',sourceSalesmanId:'aiman',sourceCommission:500,dateAdded:'2026-11-05'}),
  // Freelance month for Jason (joined 1 Jul): a June sale.
  car('c12','JSW 1188','Perodua','Ativa','jason'),
+ // October sourcing (not a trade-in) for Aiman: can move a month back or forward.
+ car('c13','VSR 1000','Honda','City','',{status:'available',sourceType:'internal',sourceSalesmanId:'aiman',sourceCommission:1000,dateAdded:'2026-10-08',carInDate:'2026-10-10'}),
  car('c11','QAC 9691','Naza','Forte','',{status:'available',comingSoonType:'trade_in',tradeInSourceCarId:'c4',sourceType:'internal',sourceSalesmanId:'jason',sourceCommission:500,dateAdded:'2026-11-27',carInDate:'2026-12-02'}),
 ];
 const customers=[

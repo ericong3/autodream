@@ -515,6 +515,7 @@ export default function Payroll() {
             early={early.filter((l) => l.userId === current.userId)}
             tradeIns={tradeIns.filter((t) => t.userId === current.userId)}
             onSourcing={setSourcingMonth}
+            lockedMonths={lockedMonths}
             payslip={payslipOf(current)}
             staffId={staffIdOf(current)}
             slipOk={slipOk(current)}
@@ -678,7 +679,7 @@ export default function Payroll() {
 function PersonPanel(props: {
   p: PayrollPerson; open: boolean; onClose: () => void; month: string; short: string; nextOpenShort: string; locked: boolean;
   pill: [string, string]; isDirector: boolean; carById: Map<string, Car>; customers: Customer[]; early: PayLine[];
-  tradeIns: (TradeInChoice & { bMonth: string; bLabel: string })[]; onSourcing: (carId: string, month: string) => void;
+  tradeIns: (TradeInChoice & { bMonth: string; bLabel: string })[]; onSourcing: (carId: string, month: string) => void; lockedMonths: Set<string>;
   payslip?: Payslip; staffId?: string; slipOk: boolean; freelance: boolean; slipDraft: ReturnType<typeof computePayslipDraft> | null; unpaid: number; roleLabel: string; basicLabel: string;
   onCountIn: (carId: string) => void; onCountNext: (carId: string) => void; onUndo: (carId: string) => void; onKeep: (carId: string) => void;
   onPayslip: () => void; onMakePayslip: () => void; onSettings: () => void; onPay: () => void;
@@ -727,6 +728,8 @@ function PersonPanel(props: {
             const car = carById.get(l.carId);
             const movable = !locked && isDirector && l.kind === 'deal' && !l.late && !!car;
             const sourcingChosen = !locked && isDirector && l.kind === 'sourcing' && !l.late && (l.counted || l.kept);
+            const sourcingMove = !locked && isDirector && l.kind === 'sourcing' && !l.late;
+            const prevM = shiftMonth(props.month, -1), nextM = shiftMonth(props.month, 1);
             return (
               <div key={l.key} className="pr-car">
                 <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
@@ -742,6 +745,13 @@ function PersonPanel(props: {
                 <span className="pr-num" style={{ fontSize: 14 }}>{formatRM(l.amount)}</span>
                 {locked ? <span className="pr-lock" title="Locked"><Lock size={15} aria-hidden="true" /></span>
                   : movable && l.counted ? <button type="button" className="pr-icon" aria-label={`Undo, back to its delivery month`} title="Undo" onClick={() => props.onUndo(l.carId)}><Undo2 size={16} /></button>
+                  : sourcingMove ? (
+                    <span className="pr-move">
+                      <button type="button" className="pr-icon" disabled={props.lockedMonths.has(prevM)} aria-label={`Move to ${shortMonth(prevM)}`} title={props.lockedMonths.has(prevM) ? `${shortMonth(prevM)} is locked` : `Move to ${shortMonth(prevM)}`} onClick={() => props.onSourcing(l.carId, prevM)}><ChevronLeft size={16} /></button>
+                      <button type="button" className="pr-icon" disabled={props.lockedMonths.has(nextM)} aria-label={`Move to ${shortMonth(nextM)}`} title={props.lockedMonths.has(nextM) ? `${shortMonth(nextM)} is locked` : `Move to ${shortMonth(nextM)}`} onClick={() => props.onSourcing(l.carId, nextM)}><ChevronRight size={16} /></button>
+                      {sourcingChosen && <button type="button" className="pr-icon" aria-label="Undo, back to its Car In month" title="Undo" onClick={() => props.onSourcing(l.carId, '')}><Undo2 size={16} /></button>}
+                    </span>
+                  )
                   : sourcingChosen ? <button type="button" className="pr-icon" aria-label="Undo, choose the month again" title="Undo" onClick={() => props.onSourcing(l.carId, '')}><Undo2 size={16} /></button>
                   : movable ? <button type="button" className="pr-icon" aria-label={`Count in ${shortMonth(shiftMonth(props.month, 1))}`} title={`Count in ${shortMonth(shiftMonth(props.month, 1))}`} onClick={() => props.onCountNext(l.carId)}><ArrowRightLeft size={16} /></button>
                   : <span />}

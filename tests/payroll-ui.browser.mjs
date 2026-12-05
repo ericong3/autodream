@@ -131,6 +131,22 @@ try{
   await june.page.close();
  }
 
+ // Sourcing: move one month back or forward from the person's pay.
+ for(const [w,h,tag] of [[1440,1000,'pc'],[390,844,'phone']]){
+  const oct=await open(w,h,'director','#/?month=2026-10');
+  await oct.page.getByText('October 2026',{exact:true}).waitFor();
+  await oct.page.getByRole('button',{name:/Aiman Hakim/}).first().click();
+  const panel=oct.page.getByRole('complementary',{name:'Aiman Hakim pay'});
+  const back=panel.getByRole('button',{name:/^Move to Sept?$/}),fwd=panel.getByRole('button',{name:'Move to Nov',exact:true});
+  await back.waitFor();await fwd.waitFor();
+  if(tag==='phone')for(const b of [back,fwd]){const box=await b.boundingBox();assert.ok(box&&box.x>=0&&box.x+box.width<=w+1,'buttons fit the phone');}
+  await shot(oct.page,tag==='pc'?'9-pc-sourcing-move.png':'10-phone-sourcing-move.png');
+  await (tag==='pc'?fwd:back).click();
+  for(let i=0;i<50&&!oct.calls.some(c=>c.table==='cars');i++)await oct.page.waitForTimeout(100);
+  assert.deepEqual(oct.calls.find(c=>c.table==='cars').data,{source_credited_month:tag==='pc'?'2026-11':'2026-09'});
+  await oct.page.close();
+ }
+
  // Shareholders can look but not confirm.
  const share=await open(1440,1000,'shareholder');
  await share.page.getByText('November 2026',{exact:true}).waitFor();
