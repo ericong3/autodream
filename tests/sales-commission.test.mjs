@@ -34,10 +34,9 @@ test('delivery snapshot beats an unrelated earlier lead',()=>{
 test('payroll and backfill use the per-unit rate without changing existing payments',()=>{
  const unit={...car,isRecon:true,salesCommission:2000};
  const data={cars:[unit],customers:[customer],repairs:[],users:[{id:'sales',role:'salesperson',name:'Sales'}],externalSalesmen:[],dealers:[],workshops:[],merchants:[],payments:[]};
- const generated=payments.collectMissingPayments(data).filter(p=>p.type==='salesman_commission');
- assert.equal(generated.length,1);assert.equal(generated[0].amount,2000);
- const existing={...generated[0],amount:1000,status:'paid'};
- assert.equal(payments.collectMissingPayments({...data,payments:[existing]}).filter(p=>p.type==='salesman_commission').length,0);
+ // Staff commission is never billed early; Payroll Confirm makes the bill.
+ assert.equal(payments.collectMissingPayments(data).filter(p=>p.type==='salesman_commission').length,0);
+ const existing={id:'old-bill',type:'salesman_commission',carId:unit.id,recipientType:'user',recipientId:'sales',amount:1000,status:'paid'};
  assert.equal(existing.amount,1000);
  const payroll=payments.collectMonthlyPayroll({...data,month:'2026-10'}).filter(p=>p.type==='salesman_commission');
  assert.equal(payroll.length,1);assert.equal(payroll[0].amount,2000);
@@ -49,4 +48,12 @@ test('outgoing dealer sales never create a second loan receivable during backfil
  const unit={...car,status:'delivered',outgoingConsignment:{dealer:'Dealer',terms:'fixed_amount',fixedAmount:60000},finalDeal:{dealPrice:60000,bank:'Consignment — Dealer'}};
  const result=payments.collectMissingPayments({bankReceiptMode:true,cars:[unit],customers:[],repairs:[],users:[],externalSalesmen:[],dealers:[{id:'dealer',name:'Dealer'}],workshops:[],merchants:[],payments:[]});
  assert.equal(result.filter(p=>p.type==='loan_disbursement').length,0);assert.equal(result.filter(p=>p.type==='consignment_collection').length,1);
+});
+
+test('staff commission, intake bonus and internal sourcing get no early bill; an external salesman keeps his', () => {
+ const unit={...car,status:'delivered',intakeCommission:300,sourceCommission:1000,sourceType:'internal',sourceSalesmanId:'sales'};
+ const data={cars:[unit],customers:[customer],repairs:[],users:[{id:'sales',role:'salesperson',name:'Sales'}],externalSalesmen:[{id:'ext',name:'Outside'}],dealers:[],workshops:[],merchants:[],payments:[]};
+ assert.equal(payments.collectMissingPayments(data).filter(p=>['salesman_commission','intake_bonus','source_commission'].includes(p.type)).length,0);
+ const ext=payments.collectMissingPayments({...data,cars:[{...unit,sourceType:'external',externalSalesmanId:'ext',sourceSalesmanId:undefined}]}).filter(p=>p.type==='source_commission');
+ assert.equal(ext.length,1);assert.equal(ext[0].amount,1000);assert.equal(ext[0].recipientType,'external_salesman');
 });

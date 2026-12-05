@@ -179,6 +179,12 @@ function exists(
 }
 
 // ── Delivery payments ─────────────────────────────────────────────────────────
+// Our own staff's commission, intake bonus and sourcing are paid only through
+// Payroll: Confirm makes their bills with the car's latest amounts. No bill is
+// made earlier (it would keep an old amount after the car is edited).
+// External salesmen still get their own sourcing bill.
+export const STAFF_PAY_BILLS_EARLY = false;
+
 export async function generateDeliveryPayments(opts: {
   bankReceiptMode?: boolean;
   car: Car;
@@ -201,7 +207,7 @@ export async function generateDeliveryPayments(opts: {
   const dealPrice = calcDealPrice(car, customers);
 
   // Salesman commission
-  if (car.assignedSalesperson && !car.outgoingConsignment && !car.isStaffSale && !car.waiveCommission) {
+  if (STAFF_PAY_BILLS_EARLY && car.assignedSalesperson && !car.outgoingConsignment && !car.isStaffSale && !car.waiveCommission) {
     const sp = users.find(u => u.id === car.assignedSalesperson);
     if (sp && !exists(payments, 'salesman_commission', { carId: car.id })) {
       const amount = salesCommission(car, customers);
@@ -215,7 +221,7 @@ export async function generateDeliveryPayments(opts: {
   }
 
   // Intake bonus
-  if ((car.intakeCommission ?? 0) > 0 && car.assignedSalesperson) {
+  if (STAFF_PAY_BILLS_EARLY && (car.intakeCommission ?? 0) > 0 && car.assignedSalesperson) {
     const sp = users.find(u => u.id === car.assignedSalesperson);
     if (sp && !exists(payments, 'intake_bonus', { carId: car.id })) {
       await addPayment({
@@ -239,7 +245,7 @@ export async function generateDeliveryPayments(opts: {
           amount: car.sourceCommission!, description: `Source comm. — ${label}`, status: 'pending', createdAt: now,
         });
       }
-    } else if (car.sourceType === 'internal' && car.sourceSalesmanId) {
+    } else if (STAFF_PAY_BILLS_EARLY && car.sourceType === 'internal' && car.sourceSalesmanId) {
       const sp = users.find(u => u.id === car.sourceSalesmanId);
       if (sp && !exists(payments, 'source_commission', { carId: car.id })) {
         await addPayment({
@@ -495,7 +501,7 @@ export function collectMissingPayments(data: {
     const dealPrice = calcDealPrice(car, customers);
 
     // Salesman commission
-    if (car.assignedSalesperson && !car.commissionSettledOutside && !car.outgoingConsignment && !car.isStaffSale && !car.waiveCommission && !alreadyExists('salesman_commission', { carId: car.id })) {
+    if (STAFF_PAY_BILLS_EARLY && car.assignedSalesperson && !car.commissionSettledOutside && !car.outgoingConsignment && !car.isStaffSale && !car.waiveCommission && !alreadyExists('salesman_commission', { carId: car.id })) {
       const sp = users.find(u => u.id === car.assignedSalesperson);
       if (sp) {
         const amount = salesCommission(car, customers);
@@ -509,7 +515,7 @@ export function collectMissingPayments(data: {
     }
 
     // Intake bonus
-    if ((car.intakeCommission ?? 0) > 0 && car.assignedSalesperson && !car.commissionSettledOutside && !alreadyExists('intake_bonus', { carId: car.id })) {
+    if (STAFF_PAY_BILLS_EARLY && (car.intakeCommission ?? 0) > 0 && car.assignedSalesperson && !car.commissionSettledOutside && !alreadyExists('intake_bonus', { carId: car.id })) {
       const sp = users.find(u => u.id === car.assignedSalesperson);
       if (sp) result.push({
         id: generateId(), type: 'intake_bonus', carId: car.id,
@@ -529,7 +535,7 @@ export function collectMissingPayments(data: {
           bankName: ext.bank, accountNumber: ext.bankAccount,
           amount: car.sourceCommission!, description: `Source comm. — ${label}`, status: 'pending', createdAt: car.dateAdded,
         });
-      } else if (car.sourceType === 'internal' && car.sourceSalesmanId) {
+      } else if (STAFF_PAY_BILLS_EARLY && car.sourceType === 'internal' && car.sourceSalesmanId) {
         const sp = users.find(u => u.id === car.sourceSalesmanId);
         if (sp) result.push({
           id: generateId(), type: 'source_commission', carId: car.id,

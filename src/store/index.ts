@@ -8,6 +8,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { supabase } from '../lib/supabase';
 import { financeFrom } from '../lib/privateFinance';
 import { privateFinanceCacheJson } from '../utils/privateFinanceCache';
+import { applyStaffPayFixes, staffPayFixes } from '../lib/staffPayFollowsCar';
 import { payrollLockProblem, type PayrollMonth } from '../utils/payrollMonth';
 import { carInDateOnLeavingComingSoon } from '../utils/generatePayments';
 import { User, Car, RepairJob, Quotation, Instruction, Customer, TestDrive, PersonalReminder, Dealer, Workshop, Supplier, Merchant, ClaimCategory, LedgerAccount, JournalEntry, JournalLine, MiscCost, ExternalSalesman, Banker, LoanCase, LoanCaseDocument, LoanCaseActivity, Payment, AppNotification, InvestorTransaction, Shipment, CarMovement, KanbanColumn, Payslip, BankStatementUpload, BankTransaction } from '../types';
@@ -2111,6 +2112,20 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
       console.error('updateCar failed:', error.message);
       if (error.message.includes('SALESPERSON_REQUIRED')) throw new Error('Choose the salesperson for this car first. Every sold car needs one.');
       throw new Error(error.message);
+    }
+    // An unpaid staff pay bill follows the car's commission, intake bonus or sourcing.
+    const me = get().currentUser;
+    const saved = get().cars.find(c => c.id === id);
+    if (saved && me?.role === 'director') {
+      const savedBillIds = new Set((get().payrollMonths ?? []).flatMap(m => m.paymentIds ?? []));
+      const fixes = staffPayFixes({ car: saved, customers: get().customers, payments: get().payments, savedBillIds });
+      if (fixes.length) await applyStaffPayFixes({ car: saved, fixes, actorId: me.id }, {
+        journalEntries: get().journalEntries,
+        updatePayment: (pid, p) => get().updatePayment(pid, p),
+        voidJournalEntry: (jid, by, why) => get().voidJournalEntry(jid, by, why),
+        restoreJournalEntry: (jid) => get().restoreJournalEntry(jid),
+        addJournalEntry: (e) => get().addJournalEntry(e),
+      });
     }
     const dirs = dirIds(get().users);
     const carName = `${prev?.year ?? ''} ${prev?.make ?? ''} ${prev?.model ?? ''}`.trim();
