@@ -31,7 +31,7 @@ export default function CompanyBankPaymentDialog({ payments, actorId, onClose, t
   const bank = banks.data?.banks.find((b) => b.id === payment.bankAccountId);
   const beforeOpening = !!bank && /^\d{4}-\d{2}-\d{2}$/.test(payment.paidOn) && payment.paidOn < bank.openingDate;
   const openingLabel = bank ? new Date(bank.openingDate + 'T00:00:00').toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
-  const ready = (!beforeOpening || payments.length === 1) && panelReady && !busy && !mixedPayroll && !!file && !!cents && cents <= total && bankPaymentReady(payment) && !!banks.data?.banks.some((b) => b.id === payment.bankAccountId);
+  const ready = panelReady && !busy && !mixedPayroll && !!file && !!cents && cents <= total && bankPaymentReady(payment) && !!banks.data?.banks.some((b) => b.id === payment.bankAccountId);
   const save = async () => {
     setBusy(true); setError('');
     try {
@@ -50,10 +50,16 @@ export default function CompanyBankPaymentDialog({ payments, actorId, onClose, t
       }
       if (useStore.getState().currentUser?.id !== actorId) throw new Error('Your account changed. Reopen this payment.');
       const { beforeOpening: early, ...body } = intent;
-      const saved = early
-        ? await companyBankRequest<CompanyBankSave>('record_before_opening', { paymentId: body.allocations[0].paymentId, documentId: body.allocations[0].documentId, bankAccountId: body.bankAccountId, paidOn: body.paidOn, bankReference: body.bankReference, notes: body.notes, requestId: body.requestId })
-        : await companyBankRequest<CompanyBankSave>('record', body);
-      useStore.getState().applyCompanyBankPayment(actorId, saved);
+      if (early) {
+        // Before the bank's opening date each bill is recorded on its own, all with
+        // the same date, reference and slip. A retry repeats the same requests safely.
+        for (const [i, a] of body.allocations.entries()) {
+          const saved = await companyBankRequest<CompanyBankSave>('record_before_opening', { paymentId: a.paymentId, documentId: a.documentId, bankAccountId: body.bankAccountId, paidOn: body.paidOn, bankReference: body.bankReference, notes: body.notes, requestId: i ? `${body.requestId}_${i}` : body.requestId });
+          useStore.getState().applyCompanyBankPayment(actorId, saved);
+        }
+      } else {
+        useStore.getState().applyCompanyBankPayment(actorId, await companyBankRequest<CompanyBankSave>('record', body));
+      }
       sessionStorage.removeItem(key); setPending(null); if (useStore.getState().currentUser?.id === actorId) onClose();
     } catch (e) {
       if (e instanceof InvestorFinanceError && !e.retryable && e.code !== 'REQUEST_CHANGED') { sessionStorage.removeItem(key); setPending(null); }
@@ -70,7 +76,7 @@ export default function CompanyBankPaymentDialog({ payments, actorId, onClose, t
       {pending ? <div className="space-y-3"><p className="text-xs text-amber-300">An earlier payment save is waiting. Retry it before recording another payment.</p><p className="text-xs text-gray-400">{formatCents(pending.allocations.reduce((s, a) => s + a.amountCents, 0))} · {pending.paidOn} · {pending.bankReference}</p><button type="button" className="btn-gold px-4 py-2 rounded-lg text-xs" disabled={busy} onClick={() => void save()}>{busy ? 'Checking…' : 'Retry original payment'}</button></div> : <>
         <BankPaymentFields banks={banks.data?.banks ?? []} value={payment} onChange={setPayment} />
         {bank && /^\d{4}-\d{2}-\d{2}$/.test(payment.paidOn) && !beforeOpening && <p className="text-xs text-emerald-300">On your {bank.name} statement · paid out of {bank.name} on {new Date(payment.paidOn + 'T00:00:00').toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' })}</p>}
-        {beforeOpening && <div className="rounded-lg border border-amber-400/40 bg-amber-400/10 p-3 text-xs text-amber-200 space-y-1"><p className="font-semibold">Before {openingLabel} · not on your {bank?.name} statement</p><p>It is already in the starting balance, so nothing is taken from {bank?.name} again. The full bill is marked as paid with this slip and date.</p>{payments.length !== 1 && <p className="text-red-300">Record bills paid before {openingLabel} one at a time.</p>}</div>}
+        {beforeOpening && <div className="rounded-lg border border-amber-400/40 bg-amber-400/10 p-3 text-xs text-amber-200 space-y-1"><p className="font-semibold">Before {openingLabel} · not on your {bank?.name} statement</p><p>It is already in the starting balance, so nothing is taken from {bank?.name} again. The full bill is marked as paid with this slip and date.</p></div>}
         {payments.length === 1 && !beforeOpening && !['salary', 'allowance', 'campaign_bonus'].includes(payments[0].type) && <label className="block text-xs text-gray-400">Amount paid (RM)<input className="input block w-full rounded-lg px-3 py-2 mt-1 text-sm" inputMode="decimal" placeholder={(total / 100).toFixed(2)} value={amount} onChange={(e) => setAmount(e.target.value)} /></label>}
         <label className="block text-xs text-gray-400">Bank receipt (required){payments.length > 1 && <span className="block text-gray-500">The same slip is saved on all {payments.length} bills.</span>}<input type="file" accept="image/png,image/jpeg,application/pdf" className="block mt-2 text-xs" disabled={busy} onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
         <label className="block text-xs text-gray-400">Note (optional)<input className="input block w-full rounded-lg px-3 py-2 mt-1 text-sm" maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>

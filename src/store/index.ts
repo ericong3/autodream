@@ -284,6 +284,7 @@ interface StoreState {
   // Payslips — immutable once generated, no update/delete
   payslips: Payslip[];
   addPayslip: (p: Payslip) => Promise<void>;
+  updatePayslip: (p: Payslip) => Promise<void>;
 
   // Payroll months saved by "Confirm payroll". A saved month is locked.
   // Private, so never kept on the device; loaded fresh for Director and shareholders.
@@ -3201,6 +3202,16 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     set((s) => ({ payslips: [p, ...s.payslips] }));
 
     sendPush([p.userId], '🧾 Payslip issued', `${p.payslipNo} is ready to view`, '/payroll', p.id);
+  },
+
+  // A payslip brought in line with its locked payroll month.
+  updatePayslip: async (p) => {
+    const savingActor=get().currentUser?.id;
+    const { id: _id, ...row } = payslipToRow(p);
+    await confirmFinanceWrite(financeFrom('payslips').update(row).eq('id', p.id));
+    if(get().currentUser?.id!==savingActor)return;
+    set((s) => ({ payslips: s.payslips.map((x) => x.id === p.id ? p : x) }));
+    sendPush([p.userId], '🧾 Payslip updated', `${p.payslipNo} has been updated`, '/payroll', p.id);
   },
 
   loadPayrollMonths: async () => {

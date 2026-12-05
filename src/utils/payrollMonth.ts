@@ -314,6 +314,25 @@ export function collectConfirmPayslips(o: { month: string; draft: PayrollDraft; 
   return out;
 }
 
+// Payslips already made for this month take the locked numbers (pay and the
+// statutory amounts worked out from them), so a worker's payslip always matches
+// Payroll. Its number, pay date and any "other" deduction are kept.
+const SLIP_FIELDS = ['basicSalary', 'salesCommission', 'performanceBonus', 'allowance', 'epfEmployee', 'socsoEmployee', 'eisEmployee', 'pcbTax', 'epfEmployer', 'socsoEmployer', 'eisEmployer'] as const;
+export function collectPayslipRefresh(o: { month: string; draft: PayrollDraft; users: User[]; payslips: Payslip[] }): Payslip[] {
+  const out: Payslip[] = [];
+  for (const person of o.draft.people) {
+    const u = o.users.find(x => x.id === person.userId);
+    const old = u && findExistingPayslip(o.payslips, u.id, o.month);
+    if (!u || !old) continue;
+    const next = computePayslipDraft({ user: u, month: o.month, salesCommission: person.commission, campaignBonus: person.bonus });
+    if (SLIP_FIELDS.every(k => Math.round(((old as any)[k] ?? 0) * 100) === Math.round(((next as any)[k] ?? 0) * 100))) continue;
+    const fresh: Payslip = { ...old };
+    for (const k of SLIP_FIELDS) (fresh as any)[k] = (next as any)[k] ?? 0;
+    out.push(fresh);
+  }
+  return out;
+}
+
 // One payslip from saved numbers, also used after a locked month gets a staff ID.
 export function payslipFor(u: User, person: PayrollPerson, month: string, createdBy: string, now = new Date().toISOString(), year = month.slice(0, 4), mm = month.slice(5, 7)): Payslip {
   const draft = computePayslipDraft({ user: u, month, salesCommission: person.commission, campaignBonus: person.bonus });

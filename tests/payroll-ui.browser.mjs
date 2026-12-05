@@ -18,6 +18,8 @@ async function open(width,height,role='director',hash=''){
  await page.route('**/rest/v1/cars**',route=>{calls.push({table:'cars',method:route.request().method(),data:route.request().postDataJSON()});return route.fulfill({status:204,body:''});});
  await page.route('**/api/garage/sales',route=>{
   const b=route.request().postDataJSON();calls.push(b);
+  if(b.scope==='company_evidence'&&b.action==='upload')return route.fulfill({json:{document:{documentId:'00000000-0000-4000-8000-'+String(calls.length).padStart(12,'0'),paymentId:b.paymentId}}});
+  if(b.scope==='company_bank_payments'&&b.action==='record_before_opening')return route.fulfill({json:{beforeOpeningId:'00000000-0000-4000-8000-000000000999',paymentId:b.paymentId,payments:[{id:b.paymentId,status:'transferred'}],journals:[]}});
   if(b.scope==='company_bank_payments'&&b.action==='banks')return route.fulfill({json:{banks:[{id:'bank-1',name:'Sample Bank',openingDate:'2026-11-01',openingCents:0,balanceCents:0}],company:{}}});
   const rows=b.operation==='delete'?[{id:b.filters[0].value}]:Array.isArray(b.data)?b.data:b.data?[b.data]:[];
   return route.fulfill({json:{data:rows}});
@@ -163,6 +165,35 @@ try{
   for(let i=0;i<50&&!oct.calls.some(c=>c.table==='cars');i++)await oct.page.waitForTimeout(100);
   assert.deepEqual(oct.calls.find(c=>c.table==='cars').data,{source_commission:1200});
   await panel.getByRole('button',{name:'Change sourcing RM 1,200.00'}).waitFor();
+  await oct.page.close();
+ }
+
+ // An old month (before 1 Nov) can be confirmed too, then paid with one slip.
+ {
+  const oct=await open(1440,1000,'director','#/?month=2026-10');
+  await oct.page.getByText('October 2026',{exact:true}).waitFor();
+  await oct.page.getByRole('button',{name:'Confirm payroll',exact:true}).click();
+  await oct.page.getByRole('button',{name:'Confirm and lock',exact:true}).click();
+  await oct.page.getByText('Locked',{exact:true}).waitFor();
+  assert.ok(oct.calls.some(c=>c.table==='payslips'&&c.operation==='insert'),'payslips are made when October locks');
+  await oct.page.getByRole('button',{name:/Aiman Hakim/}).first().click();
+  await oct.page.locator('.pr-detail').getByRole('button',{name:/^Pay RM/}).click();
+  const dlg=oct.page;
+  const n=Number((await dlg.getByText(/unpaid · \d+ bills/).innerText()).match(/(\d+) bills/)[1]);
+  assert.ok(n>1,'more than one bill in one payment');
+  await dlg.getByLabel('Bank account').selectOption('bank-1');
+  await dlg.getByLabel('Date paid').fill('2026-10-31');
+  await dlg.getByLabel('Bank reference').fill('OCT-PAY-1');
+  await dlg.locator('input[type=file]').setInputFiles({name:'slip.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64')});
+  await dlg.getByText(/^Before /).first().waitFor();
+  await shot(oct.page,'13-pc-pay-before-opening.png');
+  await dlg.getByRole('button',{name:/^Mark as paid before/}).click();
+  await oct.page.getByRole('button',{name:'Mark as paid',exact:true}).last().click();
+  for(let i=0;i<80&&oct.calls.filter(c=>c.action==='record_before_opening').length<n;i++)await oct.page.waitForTimeout(100);
+  const rec=oct.calls.filter(c=>c.action==='record_before_opening');
+  assert.equal(rec.length,n,'every bill is recorded, one slip');
+  assert.ok(rec.every(r=>r.paidOn==='2026-10-31'&&r.bankReference==='OCT-PAY-1'));
+  assert.equal(new Set(rec.map(r=>r.requestId)).size,n,'each bill has its own request');
   await oct.page.close();
  }
 

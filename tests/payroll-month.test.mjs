@@ -309,3 +309,13 @@ test('months before the joining date are freelance: commission only, no salary, 
  const july1=july.people.find(p=>p.userId==='sp1');
  assert.equal(july1.fullTime,true);assert.equal(july1.basic,1500);assert.equal(july1.allowance,200);
 });
+
+test('a payslip already made takes the locked numbers; its number and other deduction stay',()=>{
+ const d=draft({month:'2026-11',cars:[car('a')],customers:[buyer('a','2026-11-04T02:00:00Z')]});
+ const [made]=P.collectConfirmPayslips({month:'2026-11',draft:draft({month:'2026-11'}),users,payslips:[],createdBy:'d'});
+ const old={...made,otherDeduction:50};
+ const fresh=P.collectPayslipRefresh({month:'2026-11',draft:d,users,payslips:[old]});
+ assert.equal(fresh.length,1);assert.equal(fresh[0].id,old.id);assert.equal(fresh[0].payslipNo,old.payslipNo);
+ assert.equal(fresh[0].salesCommission,1500);assert.equal(fresh[0].otherDeduction,50);
+ assert.equal(P.collectPayslipRefresh({month:'2026-11',draft:d,users,payslips:fresh}).length,0,'already the same');
+});

@@ -13,7 +13,7 @@ import { formatRM, generateId } from '../utils/format';
 import { basicPayLabel, getsPayslip, isFreelanceIn, isTradeInCar } from '../utils/generatePayments';
 import { computePayslipDraft, computeYtdForPayslip, findExistingPayslip, generatePayslipNo } from '../utils/payslip';
 import {
-  FULL_CONFIRM_FROM, carPayLines, defaultPayrollMonth, collectConfirmBills, collectConfirmPayslips, collectPayrollJournal, draftPayroll,
+  FULL_CONFIRM_FROM, carPayLines, defaultPayrollMonth, collectConfirmBills, collectConfirmPayslips, collectPayslipRefresh, collectPayrollJournal, draftPayroll,
   paidInMonth, payrollMonthLabel, payrollSnapshot, realDeliveryDate, savedLineMonths, shiftMonth,
   type PayLine, type PayrollPerson, type TradeInChoice,
 } from '../utils/payrollMonth';
@@ -169,7 +169,7 @@ export default function Payroll() {
     return { ...t, bMonth, bLabel: `${t.currentMonth ? 'Keep' : 'Count'} in ${shortMonth(bMonth)}` };
   });
 
-  const canConfirm = !saved && month >= FULL_CONFIRM_FROM && month < thisMonth();
+  const canConfirm = !saved && month < thisMonth();
   const canLockAsIs = !saved && month < FULL_CONFIRM_FROM;
 
   // ── Actions ────────────────────────────────────────────────────────
@@ -251,6 +251,7 @@ export default function Payroll() {
       if (entries.length) await batchAddJournalEntries(entries);
       const slips = collectConfirmPayslips({ month, draft: withBills, users, payslips, createdBy: currentUser.id });
       for (const slip of slips) await addPayslip(slip);
+      for (const slip of collectPayslipRefresh({ month, draft: withBills, users, payslips })) await useStore.getState().updatePayslip(slip);
       const final = draftPayroll({ month, users, cars, customers, payments: allPayments, payslips: [...slips, ...payslips], locked: payrollMonths });
       await useStore.getState().lockPayrollMonth(payrollSnapshot(final, 'confirmed', currentUser.id));
       setDialog(null);
@@ -265,6 +266,9 @@ export default function Payroll() {
     if (!currentUser || !draft) return;
     setBusy(true); setDialogError('');
     try {
+      // Workers get their payslip for the month (new, or brought in line).
+      for (const slip of collectConfirmPayslips({ month, draft, users, payslips, createdBy: currentUser.id })) await addPayslip(slip);
+      for (const slip of collectPayslipRefresh({ month, draft, users, payslips })) await useStore.getState().updatePayslip(slip);
       await useStore.getState().lockPayrollMonth(payrollSnapshot(draft, 'as_is', currentUser.id));
       setDialog(null);
       toast.success(`${label} locked`);
@@ -388,7 +392,7 @@ export default function Payroll() {
   const stepCheck = saved ? 'Done' : needs.length ? `${needs.length} to look at` : 'All clear';
   const stepConfirm = saved
     ? `Locked ${new Date(saved.lockedAt).toLocaleDateString('en-MY', { day: 'numeric', month: 'short' })}`
-    : month >= thisMonth() ? `From 1 ${shortMonth(shiftMonth(month, 1))}` : month < FULL_CONFIRM_FROM ? 'Save as it is' : 'Saves and locks';
+    : month >= thisMonth() ? `From 1 ${shortMonth(shiftMonth(month, 1))}` : 'Saves and locks';
 
   return (
     <div className="pr-page">
@@ -587,7 +591,8 @@ export default function Payroll() {
           <div className="pr-sum">
             <div className="pr-sum-row"><span>People</span><b>{people.filter((p) => p.total > 0).length}</b></div>
             <div className="pr-sum-row"><span>Total pay</span><b className="is-gold">{formatRM(total)}</b></div>
-            <div className="pr-sum-row"><span>New bills or payslips</span><b>None</b></div>
+            <div className="pr-sum-row"><span>New bills</span><b>None</b></div>
+            <div className="pr-sum-row"><span>Payslips</span><b>Made or updated</b></div>
           </div>
           {dialogError && <p className="pr-note pr-note-red" style={{ margin: 0 }}>{dialogError}</p>}
         </div>
