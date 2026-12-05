@@ -673,12 +673,12 @@ export function carToRow(c: Partial<Car>) {
   if (c.miscCosts !== undefined) row.misc_costs = c.miscCosts;
   if (c.investorId !== undefined) row.investor_id = c.investorId;
   if (c.investorSplit !== undefined) row.investor_split = c.investorSplit;
-  if (c.sourceSalesman !== undefined) row.source_salesman = c.sourceSalesman;
-  if (c.sourceType !== undefined) row.source_type = c.sourceType;
-  if (c.externalSalesmanId !== undefined) row.external_salesman_id = c.externalSalesmanId;
-  if (c.sourceSalesmanId !== undefined) row.source_salesman_id = c.sourceSalesmanId;
-  if (c.sourceCommission !== undefined) row.source_commission = c.sourceCommission;
-  if (c.intakeCommission !== undefined) row.intake_commission = c.intakeCommission;
+  if ('sourceSalesman' in c) row.source_salesman = c.sourceSalesman ?? null; // cleared in the form = cleared in the database
+  if ('sourceType' in c) row.source_type = c.sourceType ?? null; // cleared in the form = cleared in the database
+  if ('externalSalesmanId' in c) row.external_salesman_id = c.externalSalesmanId ?? null; // cleared in the form = cleared in the database
+  if ('sourceSalesmanId' in c) row.source_salesman_id = c.sourceSalesmanId ?? null; // cleared in the form = cleared in the database
+  if ('sourceCommission' in c) row.source_commission = c.sourceCommission ?? null; // cleared in the form = cleared in the database
+  if ('intakeCommission' in c) row.intake_commission = c.intakeCommission ?? null; // cleared in the form = cleared in the database
   if (c.carInDate !== undefined) row.car_in_date = c.carInDate;
   if (c.disbursementAmount !== undefined) row.disbursement_amount = c.disbursementAmount;
   if (c.disbursementDate !== undefined) row.disbursement_date = c.disbursementDate;
