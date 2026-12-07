@@ -472,6 +472,43 @@ try{
  await db.exec("insert into cars(id,make,model,status,purchase_price,assigned_salesperson) values('out-car','Honda','Civic','sold',60000,'s');update cars set outgoing_consignment='{\"dealer\":\"D\"}' where id='out-car'");
  await assert.rejects(()=>pc('s','submit_check',{carId:'out-car'}),/NO_DEAL_YET/);
  console.log('PASS payment claims from the booking fee on: booked car by its salesman only, part payments before delivery, Director confirms to money in');
+ // Undo money received (20261207000000): "Disbursed" pressed too fast.
+ await db.exec(migration('20261207000000_undo_money_received.sql'));
+ await db.exec("insert into cars(id,make,model,status,purchase_price,disbursement_status) values('undo-car','Mazda','3','delivered',50000,'pending');insert into payments(id,car_id,type,status,amount,recipient_type,recipient_id,recipient_name,description,created_at) values('loan_disbursement_undo-car','undo-car','loan_disbursement','pending',33600,'customer','undo-car','AmBank — Mazda 3','Bank loan receivable',now())");
+ const undoBefore=await position(),undoRef='qaa9365qambp2611/014';
+ const undoMoney=(await moneyIn('d','record',{carId:'undo-car',amountCents:3360000,receivedOn:day,bankAccountId:bank.id,bankReference:undoRef,note:'Bank loan · AmBank',requestId:req()})).entry;
+ await db.exec("update cars set money_received=true,disbursement_status='disbursed',disbursement_date='"+day+"' where id='undo-car'");
+ assert.equal(await position(),undoBefore+3360000);
+ const undoJournal=async()=>(await db.query("select voided,void_reason from journal_entries where id=$1",['uc:money-received:'+undoMoney.id])).rows[0];
+ assert.equal((await undoJournal()).voided,false);
+ await assert.rejects(()=>moneyIn('a','undo',{id:undoMoney.id,reason:'x'}),/NOT_ALLOWED/);
+ await assert.rejects(()=>moneyIn('d','undo',{id:undoMoney.id,reason:'  '}),/REASON_REQUIRED/);
+ await assert.rejects(()=>moneyIn('d','undo',{id:undoMoney.id}),/INVALID/);
+ await assert.rejects(()=>db.exec("delete from uc_bank_movements where source_id='"+undoMoney.id+"'"),/IMMUTABLE_HISTORY/);
+ await assert.rejects(()=>db.exec("update journal_entries set voided=true where id='uc:money-received:"+undoMoney.id+"'"),/INVESTOR_JOURNAL_IMMUTABLE|USE_COMPANY_BANK_PAYMENT/);
+ const undone=(await moneyIn('d','undo',{id:undoMoney.id,reason:'Pressed Disbursed too fast'})).undone;
+ assert.deepEqual(undone,{moneyId:undoMoney.id,carId:'undo-car',amountCents:3360000,loanLineRemoved:true,carReset:true});
+ assert.equal(await position(),undoBefore,'bank total back');
+ assert.deepEqual(await undoJournal(),{voided:true,void_reason:'Undo: Pressed Disbursed too fast'});
+ assert.equal((await moneyIn('a','list',{carId:'undo-car'})).entries.length,0);
+ assert.equal((await db.query("select count(*)::int n from payments where id='loan_disbursement_undo-car'")).rows[0].n,0);
+ const undoCar=(await db.query("select money_received,disbursement_status,disbursement_date from cars where id='undo-car'")).rows[0];
+ assert.deepEqual(undoCar,{money_received:false,disbursement_status:'pending',disbursement_date:null});
+ assert.equal((await db.query("select reason from uc_money_received_undone where money_id=$1",[undoMoney.id])).rows[0].reason,'Pressed Disbursed too fast');
+ assert.deepEqual((await moneyIn('d','undo',{id:undoMoney.id,reason:'Again'})).undone,undone,'pressed twice: same answer');
+ assert.equal((await db.query("select current_setting('autodream.money_undo',true) v")).rows[0].v,'');
+ // The same bank reference can be saved again for the real money.
+ const again=(await moneyIn('d','record',{carId:'undo-car',amountCents:3360000,receivedOn:day,bankAccountId:bank.id,bankReference:undoRef,requestId:req()})).entry;
+ assert.equal(await position(),undoBefore+3360000);assert.notEqual(again.id,undoMoney.id);
+ // Refused: loan deductions, a salesman's claim, an admin note on it, unknown money.
+ await assert.rejects(()=>moneyIn('d','undo',{id:ded.id,reason:'x'}),/MONEY_HAS_DEDUCTIONS/);
+ await assert.rejects(()=>moneyIn('d','undo',{id:bkOk.entry.id,reason:'x'}),/MONEY_FROM_CLAIM/);
+ await assert.rejects(()=>moneyIn('d','undo',{id:got.id,reason:'x'}),/MONEY_HAS_NOTES/);
+ await assert.rejects(()=>moneyIn('d','undo',{id:'00000000-0000-4000-8000-000000000000',reason:'x'}),/MONEY_NOT_FOUND/);
+ // Money on a car whose loan is also in another way: the car is left as it is.
+ const caseUndo=(await moneyIn('d','undo',{id:caseMoney.id,reason:'Test'})).undone;assert.equal(caseUndo.loanLineRemoved,false);
+ assert.equal((await db.query("select count(*)::int n from payments where id='case-loan'")).rows[0].n,1,'older loan line kept');
+ console.log('PASS undo money received: Director only, bank line removed, books entry cancelled, loan line from the same press removed, car back to waiting, reference reusable, replay-safe');
  if(db.isPostgres){
   const a=await db.connection(),b=await db.connection();try{
    await makeCase('race-receipt',{price:70000});const rr=await cf('snapshot',{carId:'race-receipt'}),rd=await evidence(rr.case.customer_payment_id,'payment');

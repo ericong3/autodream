@@ -37,6 +37,7 @@ try{
   assert.equal(await row('Deposit').getByRole('button',{name:'Mark received'}).count(),1);
   await page.getByText('RM 2,000.00 to collect').first().waitFor();
   await page.getByText('1 of 2 in').waitFor();
+  assert.equal(await page.getByRole('button',{name:'Undo'}).count(),0,'money with loan deductions has no Undo');
   // The Delivered tab is told the loan is in, with the bank date.
   await page.waitForFunction(()=>window.received.length===1);
   assert.deepEqual(await page.evaluate(()=>window.received),['2026-11-03']);
@@ -63,5 +64,29 @@ try{
   if(shots)await short.screenshot({path:join(shots,`${tag==='pc'?3:4}-${tag}-disbursed.png`)});
   await short.close();
  }
- console.log('PASS isolated real-browser Money in: loan money with a bank fee ticks the bank loan, deposit still waits, Delivered tab gets 3 Nov; Disbursed box opens in view on a short screen; phone. All outside calls blocked.');
+ // Undo: Disbursed pressed too fast. The Director says why; the money goes; the list reloads empty.
+ {
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});
+  await page.clock.install({time:new Date('2026-12-07T17:00:00+08:00')});
+  const sent=[];let gone=false;
+  const plain={...entry,id:'00000000-0000-4000-8000-0000000000aa',amountCents:3360000,loanPaymentId:null,deductionsCents:0,deductions:[],hasSlip:false};
+  await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+  await page.route('**/api/**',route=>{const body=route.request().postDataJSON()??{};
+   if(body.scope==='money_received'&&body.action==='undo'){sent.push(body);gone=true;return route.fulfill({json:{undone:{moneyId:body.id,carId:'c1',amountCents:3360000,loanLineRemoved:true,carReset:true}}});}
+   if(body.scope==='money_received'&&body.action==='list')return route.fulfill({json:{entries:gone?[]:[plain]}});
+   if(body.scope==='doc_todo'&&body.action==='cases')return route.fulfill({json:{cars:{c1:carCase}}});
+   return route.fulfill({json:{items:[],total:0,claims:[],data:[]}});});
+  await page.goto(server.resolvedUrls.local[0]+'tests/car-money-in-ui/index.html');
+  await page.getByText('Recorded in the bank for this car').waitFor();
+  await page.getByRole('button',{name:'Undo'}).click();
+  const why=page.getByLabel('Why');await why.waitFor();
+  const confirm=page.getByRole('button',{name:'Undo',exact:true});
+  assert.equal(await confirm.isDisabled(),true,'a reason is needed');
+  await why.fill('Pressed Disbursed too fast');await confirm.click();
+  await page.getByText('Recorded in the bank for this car').waitFor({state:'detached'});
+  assert.deepEqual(sent.map(b=>({id:b.id,reason:b.reason})),[{id:plain.id,reason:'Pressed Disbursed too fast'}]);
+  if(shots)await page.screenshot({path:join(shots,'5-pc-undone.png')});
+  await page.close();
+ }
+ console.log('PASS isolated real-browser Money in: loan money with a bank fee ticks the bank loan, deposit still waits, Delivered tab gets 3 Nov; Disbursed box opens in view on a short screen; Undo with a reason removes the money; phone. All outside calls blocked.');
 }finally{await browser?.close();await server.close();}

@@ -8,7 +8,7 @@ import {decodeProof,cleanFileName} from './investorActivation.mjs';
 export const SCOPE='money_received';
 const BODY_MAX=4096,RECORD_BODY_MAX=16384,UPLOAD_BODY_MAX=2_100_000;
 const GROUPS=['panel_fee','bank_fee','insurance','jpj_road_tax','runner','other'];
-export const FIELDS={record:['carId','amountCents','receivedOn','bankAccountId','bankReference','note','requestId','loanPaymentId','deductions'],list:['carId'],summary:[],slip:['id','fileName','mimeType','base64'],open_slip:['id']};
+export const FIELDS={record:['carId','amountCents','receivedOn','bankAccountId','bankReference','note','requestId','loanPaymentId','deductions'],list:['carId'],summary:[],slip:['id','fileName','mimeType','base64'],open_slip:['id'],undo:['id','reason']};
 const READ_ONLY=new Set(['list','summary','open_slip']);
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const invalid=m=>new ApiError(400,'INVALID',m);
@@ -29,6 +29,12 @@ const ERRORS={
  USE_INVESTOR_CAR_BILLS:[409,'Investor cars use investor bills for deductions.'],
  COLLECTION_WORKFLOW_REQUIRED:[409,'This car uses the dealer collection workflow.'],
  PAYMENT_WORKFLOW_REQUIRED:[409,'This panel bill must be approved before it is paid.'],
+ REASON_REQUIRED:[400,'Say why you are undoing it.'],
+ MONEY_NOT_FOUND:[404,'This money is not saved any more. Reload the car.'],
+ MONEY_ALREADY_MATCHED:[409,'This money is already matched. It cannot be undone here.'],
+ MONEY_HAS_DEDUCTIONS:[409,'This money has loan deductions. Ask the developer to undo it.'],
+ MONEY_FROM_CLAIM:[409,'This money came from a payment claim. Ask the developer to undo it.'],
+ MONEY_HAS_NOTES:[409,'The admin sent this money back with a note. Answer it first.'],
 };
 export function moneyError(error){
  const message=String(error?.message??'');
@@ -71,6 +77,12 @@ export function validateMoney(user,action,data){
    }
   }
   return data;
+ }
+ if(action==='undo'){
+  if(user.role!=='director')throw new ApiError(403,'FORBIDDEN','Only the Director can undo money received.');
+  if(!uuid(data.id))throw invalid('Open the record again.');
+  if(typeof data.reason!=='string'||!data.reason.trim()||data.reason.length>300)throw invalid(ERRORS.REASON_REQUIRED[1]);
+  return {id:data.id,reason:data.reason.trim()};
  }
  if(!['director','admin'].includes(user.role))throw new ApiError(403,'FORBIDDEN','Only the Director or admin can see this.');
  if(action==='list'&&(typeof data.carId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(data.carId)))throw invalid('Open the car again.');

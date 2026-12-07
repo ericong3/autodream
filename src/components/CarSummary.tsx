@@ -113,6 +113,9 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupError, setSetupError] = useState('');
   const synced = useRef(false);
+  // Undo money saved by mistake (Director): the record, its bank line and books entry.
+  const [undo, setUndo] = useState<{ id: string; reason: string; busy: boolean; error: string } | null>(null);
+  const loadAll = useStore((s) => s.loadAll);
   const setupRef = useRef<HTMLDivElement>(null);
   const setupOpen = setup !== null;
   useEffect(() => { if (setupOpen) setupRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [setupOpen]);
@@ -140,6 +143,15 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const admin = role === 'admin';
   const todo = useInvestorQuery<DocTodoList>(director || role === 'admin' ? `doc-todo:${actorId}` : null, () => todoRequest('list'));
   const reload = () => { void money.reload(); void cases.reload(); void todo.reload(); };
+  const runUndo = async () => {
+    if (!undo || !undo.reason.trim()) return;
+    setUndo({ ...undo, busy: true, error: '' });
+    try {
+      await moneyRequest('undo', { id: undo.id, reason: undo.reason.trim() });
+      setUndo(null); synced.current = false;
+      reload(); void loadAll(true);
+    } catch (e) { setUndo({ ...undo, busy: false, error: e instanceof Error ? e.message : 'Could not undo.' }); }
+  };
 
   const c: CarCase | undefined = cases.data?.cars[car.id];
   const tradeCarId = deal?.tradeIn?.carId;
@@ -514,9 +526,18 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
               {director && <CarClaims actorId={actorId} carId={car.id} onConfirmed={reload} />}
               {entries.length > 0 && <div className="pt-1 space-y-1.5">
                 <p className="text-xs text-gray-400">{check ? 'Recorded in the bank for this car' : 'Recorded'}</p>
-                {entries.map((e) => <div key={e.id} className="flex items-center justify-between gap-3 rounded-xl bg-emerald-500/[0.06] border border-emerald-500/20 px-4 py-2.5">
+                {entries.map((e) => <div key={e.id} className="rounded-xl bg-emerald-500/[0.06] border border-emerald-500/20 px-4 py-2.5 space-y-2"><div className="flex items-center justify-between gap-3">
                   <div className="min-w-0"><p className="text-sm text-white truncate">{new Date(e.receivedOn).toLocaleDateString('en-MY')} · {e.bankName}{e.note ? ` · ${e.note}` : ''}</p>{!!e.deductionsCents && <p className="text-xs text-gray-400 truncate" title={(e.deductions ?? []).map((d) => `${d.label} ${formatCents(d.amountCents)}`).join(', ')}>+ {formatCents(e.deductionsCents)} deducted ({(e.deductions ?? []).length} items) · loan covered {formatCents(e.amountCents + e.deductionsCents)}</p>}</div>
-                  <span className="flex items-center gap-2 flex-shrink-0"><span className={`text-[11px] px-2 py-0.5 rounded-full ${e.hasSlip ? 'bg-emerald-900/70 text-emerald-200' : 'bg-[#3A2C0E] text-[#F3C969]'}`}>{e.hasSlip ? 'Slip ✓' : 'No slip'}</span><span className="text-sm font-semibold text-emerald-300">{formatCents(e.amountCents)}</span></span>
+                  <span className="flex items-center gap-2 flex-shrink-0"><span className={`text-[11px] px-2 py-0.5 rounded-full ${e.hasSlip ? 'bg-emerald-900/70 text-emerald-200' : 'bg-[#3A2C0E] text-[#F3C969]'}`}>{e.hasSlip ? 'Slip ✓' : 'No slip'}</span><span className="text-sm font-semibold text-emerald-300">{formatCents(e.amountCents)}</span>
+                    {director && e.state === 'to_match' && !e.deductions?.length && undo?.id !== e.id && <button type="button" className={`${ghostBtn} !min-h-[32px] !px-3`} onClick={() => setUndo({ id: e.id, reason: '', busy: false, error: '' })}>Undo</button>}</span>
+                  </div>
+                  {undo?.id === e.id && <div className="space-y-2 border-t border-white/[0.08] pt-2">
+                    <p className="text-sm text-white">Undo {formatCents(e.amountCents)}? Removes it from the bank and the books.</p>
+                    <input autoFocus aria-label="Why" placeholder="Why? e.g. pressed Disbursed by mistake" className="input w-full rounded-lg px-3 py-2 text-sm" maxLength={300} value={undo.reason} onChange={(ev) => setUndo({ ...undo, reason: ev.target.value })} />
+                    {undo.error && <p role="alert" className="text-xs text-red-400">{undo.error}</p>}
+                    <div className="flex gap-2"><button type="button" className={ghostBtn} disabled={undo.busy} onClick={() => setUndo(null)}>Cancel</button>
+                      <button type="button" className={`${ghostBtn} cs-btn-danger disabled:opacity-40`} disabled={undo.busy || !undo.reason.trim()} onClick={() => void runUndo()}>{undo.busy ? 'Undoing…' : 'Undo'}</button></div>
+                  </div>}
                 </div>)}
               </div>}
               {director && <button type="button" className="text-sm text-gold-400 min-h-[40px]" onClick={() => setRecording({})}>+ Other money received</button>}

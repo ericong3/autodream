@@ -55,3 +55,13 @@ test('bank loan money can carry its deductions; bad deductions never reach the d
  assert.equal(f.calls.length,1);
  assert.equal(moneyError({message:'PAYMENT_EXCEEDS_BALANCE'}).status,409);
 });
+test('only the Director can undo money received, with a reason',async()=>{
+ const d=fixture(),dc=await d.login();d.results.undo={undone:{moneyId:entryId,carId:'car-1',amountCents:100,loanLineRemoved:true,carReset:true}};
+ const out=await d.call({scope,action:'undo',id:entryId,reason:'  Pressed too fast '},dc);
+ assert.equal(out.status,200);assert.equal(out.body.undone.moneyId,entryId);
+ assert.deepEqual(d.calls[0].args.p_data,{id:entryId,reason:'Pressed too fast'});
+ for(const bad of [{id:'x',reason:'r'},{id:entryId,reason:'  '},{id:entryId},{id:entryId,reason:'r'.repeat(301)},{id:entryId,reason:'r',extra:1}])assert.equal((await d.call({scope,action:'undo',...bad},dc)).status,400);
+ assert.equal(d.calls.length,1);
+ const a=fixture('admin'),ac=await a.login();assert.equal((await a.call({scope,action:'undo',id:entryId,reason:'r'},ac)).status,403);assert.equal(a.calls.length,0);
+ assert.equal(moneyError({message:'MONEY_ALREADY_MATCHED'}).status,409);assert.equal(moneyError({message:'MONEY_NOT_FOUND'}).status,404);
+});
