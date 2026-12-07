@@ -110,6 +110,12 @@ function billFor(payments: Payment[], type: string, carId: string): Payment | un
   return bills.find(p => p.status === 'transferred') ?? bills.find(p => !p.obligationReplaced) ?? bills[0];
 }
 
+// Staff pay (salary, allowance, bonus, and every car's commission, intake and
+// sourcing for a staff member) is paid only through the month's payslip on
+// Payroll, never one by one. Outside salesmen and agents are not staff.
+export const PAYSLIP_TYPES: ReadonlySet<string> = new Set(['salary', 'allowance', 'campaign_bonus', 'salesman_commission', 'intake_bonus', 'source_commission']);
+export const onPayslip = (p: Pick<Payment, 'type' | 'recipientType'>) => PAYSLIP_TYPES.has(p.type) && p.recipientType === 'user';
+
 // Money already paid (fully or partly) on a bill fixes its amount and person.
 export const billPaid = (b: Payment) => b.status === 'transferred' || (b.bankPaidCents ?? 0) > 0;
 

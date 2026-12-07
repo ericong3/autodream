@@ -18,6 +18,7 @@ import { bankMoves, matchLines, type BankCheckLine } from '../lib/bankCheckMatch
 import { useStore } from '../store';
 import { Payment, PaymentType, RecipientType } from '../types';
 import { formatRM, generateId } from '../utils/format';
+import { onPayslip } from '../utils/payrollMonth';
 import { collectMissingPayments, findStaleDisbursements } from '../utils/generatePayments';
 import { buildClaimConfirmedEntry, buildClaimPaidEntry, buildPayablePaidEntry, LEDGER_ACCOUNTS } from '../utils/generateJournalEntries';
 import { supabase } from '../lib/supabase';
@@ -496,7 +497,7 @@ export default function Payments({ embedded, start }: PaymentsProps) {
       if (tab === 'documents') return false;
       if (deleteOnly && !p.deleteRequestedBy) return false;
       if(p.obligationReplaced&&p.status==='pending')return false;
-      if (tab === 'to_pay'    && (p.status !== 'pending' || INBOUND_TYPES.has(p.type))) return false;
+      if (tab === 'to_pay'    && (p.status !== 'pending' || INBOUND_TYPES.has(p.type) || onPayslip(p))) return false;
       if (tab === 'to_collect'&& (p.status !== 'pending' || !INBOUND_TYPES.has(p.type))) return false;
       if (tab === 'transferred' && p.status !== 'transferred') return false;
       if (tab === 'refund_claims' && p.type !== 'customer_refund') return false;
@@ -555,7 +556,7 @@ export default function Payments({ embedded, start }: PaymentsProps) {
 
   const selectAll = () => {
     const pendingIds = filtered
-      .filter(p => p.status === 'pending' && !p.obligationReplaced && !isInvestorCommission(p) && !(p.type === 'customer_refund' && !p.bankName) && !(p.type === 'expense_claim' && (!p.claimConfirmedBy || (p.recipientType !== 'user' && !p.recipientId))))
+      .filter(p => p.status === 'pending' && !p.obligationReplaced && !onPayslip(p) && !isInvestorCommission(p) && !(p.type === 'customer_refund' && !p.bankName) && !(p.type === 'expense_claim' && (!p.claimConfirmedBy || (p.recipientType !== 'user' && !p.recipientId))))
       .map(p => p.id);
     setSelected(prev => pendingIds.length === prev.size && pendingIds.every(id => prev.has(id)) ? new Set() : new Set(pendingIds));
   };
@@ -867,7 +868,11 @@ export default function Payments({ embedded, start }: PaymentsProps) {
   const searchHit = (p: Payment) => !boardSearch || [p.recipientName, p.description, carOf(p)].some(s => s?.toLowerCase().includes(boardSearch));
   // Nothing picked: bills keyed from 1 Nov. Older ones wait behind one button until Bank check is done.
   const monthHit = (p: Payment) => inNotPaidView(p, monthPick);
-  const unpaidOut = useMemo(() => payments.filter(p => p.status === 'pending' && !p.obligationReplaced && !INBOUND_TYPES.has(p.type)), [payments]);
+  // Staff pay is paid on Payroll, so it is not listed here one by one.
+  const unpaidOut = useMemo(() => payments.filter(p => p.status === 'pending' && !p.obligationReplaced && !INBOUND_TYPES.has(p.type) && !onPayslip(p)), [payments]);
+  const staffUnpaid = useMemo(() => payments.filter(p => p.status === 'pending' && !p.obligationReplaced && onPayslip(p)), [payments]);
+  const staffUnpaidCents = staffUnpaid.reduce((s, p) => s + centsOf(p), 0);
+  const staffSinceFromCents = staffUnpaid.filter(p => myMonth(p.createdAt) >= NOT_PAID_FROM).reduce((s, p) => s + centsOf(p), 0);
   const unpaidGroups = useMemo(
     () => payeeGroups(unpaidOut, centsOf, p => (!kindPick || billKind(p.type) === kindPick) && monthHit(p) && searchHit(p)),
     [unpaidOut, kindPick, monthPick, boardSearch, carMap], // eslint-disable-line react-hooks/exhaustive-deps
@@ -921,7 +926,8 @@ export default function Payments({ embedded, start }: PaymentsProps) {
 
   const monthName = (m: string) => new Date(m + '-01T00:00:00').toLocaleDateString('en-MY', { month: 'long' });
   const tiles: Tile[] = [
-    { key: 'to_pay', title: 'Not paid', value: formatRM(sinceFromTotal), note: `${unpaidSinceFrom.length.toLocaleString('en-MY')} bills since ${fromDay}, ${payeeCount} payees`, icon: 'notyet' },
+    // The total still counts staff pay owed (paid on Payroll), so it is unchanged.
+    { key: 'to_pay', title: 'Not paid', value: formatRM(sinceFromTotal + staffSinceFromCents / 100), note:`${unpaidSinceFrom.length.toLocaleString('en-MY')} bills since ${fromDay}, ${payeeCount} payees`, icon: 'notyet' },
     { key: 'transferred', title: `Paid in ${monthName(nowMonth)}`, value: formatRM(paidNow.reduce((s, g) => s + g.cents, 0) / 100), note: `${paidNow.length} payments, ${paidNow.reduce((s, g) => s + g.bills.length, 0)} bills`, icon: 'done' },
     ...(canSeeDocs ? [{ key: 'documents' as const, title: 'Missing a document', value: missingQ.data ? `${missingQ.data.total.toLocaleString('en-MY')} bills` : missingQ.error ? 'Open list' : '…', note: 'No invoice or no slip yet', icon: 'missing' as const }] : []),
     { key: 'to_collect', title: 'Owed to us', value: formatRM(toCollectTotal), note: `${pendingInbound.length} amounts to collect`, icon: 'owed' },
@@ -1394,6 +1400,7 @@ export default function Payments({ embedded, start }: PaymentsProps) {
           <>
             <UnpaidByMonth buckets={buckets} active={monthPick} onPick={setMonthPick} currentMonth={nowMonth} from={NOT_PAID_FROM} older={olderUnpaid} />
             <KindFilters search={search} onSearch={setSearch} bills={unpaidInView} kind={kindPick} onKind={setKindPick} />
+            {staffUnpaidCents > 0 && <a href="#/payroll" className="flex items-center justify-between gap-3 rounded-2xl border border-[#EAB820]/30 bg-[#EAB820]/[0.06] px-4 py-3 mb-3 min-h-[48px]" aria-label="Staff pay is on Payroll"><span className="text-sm text-white">Staff pay <span className="text-gray-400">· on payslips</span></span><span className="flex items-center gap-3"><span className="text-sm text-white tabular-nums">{formatRM(staffUnpaidCents / 100)}</span><span className="text-sm font-semibold text-[#EAB820]">Payroll →</span></span></a>}
             <PayeeList groups={unpaidGroups} selected={selected} onSetMany={setMany} actions={billActions} h={billHelpers} />
             {selectedPending.length > 0 && <div className="h-40" aria-hidden />}
           </>

@@ -14,6 +14,7 @@ import DealerTookLoan, { type DealerLoan } from './DealerTookLoan';
 import { consignmentRequest, type ConsignmentSnapshot } from '../lib/consignmentFinance';
 import { PANEL_TBC } from '../utils/tradeIn';
 import { getCommissionMonth, getSourcingMonth } from '../utils/generatePayments';
+import { onPayslip } from '../utils/payrollMonth';
 import CompanyBankPaymentDialog from './CompanyBankPaymentDialog';
 import CompanyPaymentDocuments from './CompanyPaymentDocuments';
 import { coverMoneyOwed, moneyInCheck, phoneLink, type Buyer, type DealerSale, type MoneyDeal, type MoneyPiece, type RepairDetail } from '../lib/soldCarPage';
@@ -307,7 +308,9 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
       : !paid ? chip('gold', invoiceOk ? 'Ready to pay' : `Needs ${invoiceWord}`) : proofOk ? chip('green', 'Done ✓') : chip('gold', 'Paid · needs proof');
     const docWord = !invoiceOk ? `Upload ${invoiceWord}` : paid && !proofOk ? 'Upload proof' : 'Documents';
     const adminMain = admin && !director && (!invoiceOk || (paid && !proofOk));
-    const main = !paid && director && !needsPanel ? <button type="button" className="cs-btn-gold !min-h-[36px] !px-4" onClick={() => setPaying(p)}>Pay</button>
+    // Staff pay is paid with the month's payslip on Payroll, not from the car.
+    const main = onPayslip(p) && !paid ? <Link to="/payroll" className={`${ghostBtn} min-h-[36px] inline-flex items-center`}>On payslip</Link>
+      : !paid && director && !needsPanel ? <button type="button" className="cs-btn-gold !min-h-[36px] !px-4" onClick={() => setPaying(p)}>Pay</button>
       : adminMain ? <button type="button" className={`${ghostBtn} min-h-[36px]`} onClick={() => setDocs(p.id)}>{docWord}</button> : null;
     const items: MenuItem[] = [...((director || admin) && !adminMain ? [{ label: docWord, run: () => setDocs(p.id) }] : []), ...(x ? costMenu(x) : [])];
     const extra = needsPanel && !paid ? <div className="flex flex-wrap items-center gap-2">

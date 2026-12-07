@@ -24,8 +24,12 @@ try{
 
   // Opens on bills keyed from 1 Nov: 6 bills, RM 4,720. The 42 older ones wait behind one button.
   await page.getByText('6 bills since 1 Nov, 4 payees').waitFor();
-  await page.getByText('RM 4,720.00').first().waitFor();
+  // The Not paid total still counts the staff pay owed (4,720 + 2,500).
+  await page.getByText('RM 7,220.00').first().waitFor();
   assert.equal((await allChip(page).innerText()).trim(),'All 6');
+  // Staff car commission is not listed one by one: one line points to Payroll.
+  await page.getByRole('link',{name:'Staff pay is on Payroll'}).waitFor();
+  assert.equal(await page.getByText('Sample Salesman').count(),0,'no staff commission line on To pay');
   await page.getByText('Keyed before 1 Nov',{exact:true}).waitFor();
   await page.getByText('42 bills',{exact:true}).waitFor();
   await page.getByText('Not in the list until Bank check is done.').waitFor();

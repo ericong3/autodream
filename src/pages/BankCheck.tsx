@@ -20,6 +20,7 @@ import { extractTransactionsFromStatement } from '../utils/bankReconciliation';
 import { generateMiscCostPayment, generateRepairPayment } from '../utils/generatePayments';
 import { buildCarCostRecognizedEntry } from '../utils/generateJournalEntries';
 import { generateId } from '../utils/format';
+import { onPayslip } from '../utils/payrollMonth';
 import {
   appSaysAt, bankMoves, bankSaysAt, guessPayee, lineIds, lineState, matchLines, samePlate, toCents,
   type BankCheckDetails, type BankCheckLine, type BankMove, type LineState,
@@ -320,7 +321,7 @@ function BillsMatch({ line, bank, actorId, onChange }: { line: BankCheckLine; ba
   const payments = useStore((s) => s.payments), cars = useStore((s) => s.cars), workshops = useStore((s) => s.workshops), merchants = useStore((s) => s.merchants);
   const addPayment = useStore((s) => s.addPayment), addRepair = useStore((s) => s.addRepair), addMiscCost = useStore((s) => s.addMiscCost), addJournalEntry = useStore((s) => s.addJournalEntry);
   const amount = -line.cents;
-  const openBills = useMemo(() => payments.filter((p) => p.status === 'pending' && !SALARY.has(p.type) && p.type !== 'panel_charge' && paymentBalanceCents(p) > 0), [payments]);
+  const openBills = useMemo(() => payments.filter((p) => p.status === 'pending' && !SALARY.has(p.type) && !onPayslip(p) && p.type !== 'panel_charge' && paymentBalanceCents(p) > 0), [payments]);
   const payees = useMemo(() => { const m = new Map<string, number>(); for (const p of openBills) m.set(p.recipientName, (m.get(p.recipientName) ?? 0) + 1); return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])); }, [openBills]);
   const users = useStore((s) => s.users);
   const shopNames = useMemo(() => [...workshops.map((w) => w.name), ...merchants.map((m) => m.name), ...users.filter((u) => u.role !== 'investor').map((u) => u.name)].filter(Boolean), [workshops, merchants, users]);

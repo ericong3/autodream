@@ -27,8 +27,13 @@ const recent=[
  bill('2026-12-02','Bengkel Sinar Jaya',2380,'repair','c1','Brake pads and discs'),
  bill('2026-12-03','Puspakom runner',150,'misc_cost','c2','Inspection'),
 ];
+// Staff car commission: paid on the payslip, so not listed one by one here.
+const staff=[
+ {...bill('2026-11-20','Sample Salesman',1500,'salesman_commission','c1','Commission — 2022 Honda City'),recipientType:'user',recipientId:'sp1'},
+ {...bill('2026-11-25','Sample Salesman',1000,'source_commission','c2','Source comm. — 2021 Toyota Vios'),recipientType:'user',recipientId:'sp1'},
+];
 useStore.setState({
- currentUser:boss as any,users:[boss] as any,cars:cars as any,customers:[],payments:[...old,...recent] as any,
+ currentUser:boss as any,users:[boss] as any,cars:cars as any,customers:[],payments:[...old,...recent,...staff] as any,
  workshops:[],dealers:[],merchants:[],externalSalesmen:[],repairs:[],journalEntries:[],ledgerAccounts:[],
  financeLoaded:true,phase2Loaded:true,loaded:true,
 } as any);
