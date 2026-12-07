@@ -256,7 +256,9 @@ export function collectConfirmBills(o: { month: string; draft: PayrollDraft; use
     const sp = users.get(person.userId);
     if (!car || !sp) continue;
     // Investor and consignment cars get their bills through their own approval.
-    if (car.investorFunded || car.investorId || car.consignmentFinanceOpen || car.outgoingConsignment || car.commissionSettledOutside) continue;
+    // Every car on Payroll is paid through the payslip, including old cars once
+    // marked "commission paid outside app".
+    if (car.investorFunded || car.investorId || car.consignmentFinanceOpen || car.outgoingConsignment) continue;
     if (l.kind === 'deal' && (car.isStaffSale || car.waiveCommission)) continue;
     if ([...o.payments, ...out].some(p => p.type === type && p.carId === car.id)) continue;
     out.push({

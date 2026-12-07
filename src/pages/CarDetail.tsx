@@ -2877,7 +2877,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
                 </GField>
                 <GField label="Gearbox" group><Seg label="Gearbox" value={ef.transmission ?? 'auto'} onChange={(v) => set({ transmission: v })} options={[{ value: 'auto', label: 'Auto' }, { value: 'manual', label: 'Manual' }]} /></GField>
                 {isDirector && <GField label="Type" group><Seg label="Used or recon" value={ef.isRecon ? 'recon' : 'used'} onChange={(v) => set({ isRecon: v === 'recon' })} options={[{ value: 'used', label: 'Used' }, { value: 'recon', label: 'Recon' }]} /></GField>}
-                {isDirector && <GField label="Sales commission per unit (RM)" error={editErrors.salesCommission} help="Blank uses the deal rate already set, or the car type's default. Bills already made stay the same.">
+                {isDirector && <GField label="Sales commission per unit (RM)" error={editErrors.salesCommission} help="Blank uses the deal rate already set, or the car type's default. An unpaid bill follows this amount.">
                   <input type="number" min="0" step="0.01" className={`${gInput(editErrors.salesCommission, chg('salesCommission'))} g-num`} value={ef.salesCommission ?? ''} placeholder={ef.isRecon ? 'Default: 2000' : 'Standard commission'} onChange={e => set({ salesCommission: e.target.value === '' ? undefined : Number(e.target.value) })} />
                 </GField>}
               </GGrid>

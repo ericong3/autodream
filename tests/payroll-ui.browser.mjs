@@ -88,7 +88,7 @@ try{
  await page.locator('.pr-detail').getByRole('button',{name:/^Pay RM/}).click();
  const head=page.getByRole('heading',{name:'Jason Lim · Nov pay',exact:true});
  await head.waitFor();
- await page.getByText(/RM 6,200.00 unpaid · 5 bills/).waitFor();
+ await page.getByText(/RM 6,200.00 in this transfer · 5 of 5 items/).waitFor();
  assert.equal(await page.getByText(/Pay other bills separately/).count(),0,'salary and commission may share one slip');
  await shot(page,'6-pc-pay-person.png');
  await head.locator('xpath=following-sibling::button').click();
@@ -179,8 +179,13 @@ try{
   await oct.page.getByRole('button',{name:/Aiman Hakim/}).first().click();
   await oct.page.locator('.pr-detail').getByRole('button',{name:/^Pay RM/}).click();
   const dlg=oct.page;
-  const n=Number((await dlg.getByText(/unpaid · \d+ bills/).innerText()).match(/(\d+) bills/)[1]);
-  assert.ok(n>1,'more than one bill in one payment');
+  const all=Number((await dlg.getByText(/in this transfer · \d+ of \d+ items/).innerText()).match(/(\d+) of/)[1]);
+  assert.ok(all>2,'the whole month in one payment');
+  // This slip paid all but the first item; that one stays to pay with the next slip.
+  await dlg.getByRole('checkbox').first().uncheck();
+  await dlg.getByText(/stays to pay with the next slip/).waitFor();
+  const n=all-1;
+  await dlg.getByText(new RegExp(`in this transfer · ${n} of ${all} items`)).waitFor();
   await dlg.getByLabel('Bank account').selectOption('bank-1');
   await dlg.getByLabel('Date paid').fill('2026-10-31');
   await dlg.getByLabel('Bank reference').fill('OCT-PAY-1');

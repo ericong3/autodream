@@ -151,7 +151,7 @@ test('Confirm makes the missing bills once, with the allowance prorated in the j
  const existing=[{id:'old',type:'salesman_commission',carId:'billed',recipientId:'sp1',amount:1500,status:'pending'}];
  const d=P.draftPayroll({month:'2026-11',users:people,cars,customers,payments:existing,payslips:[],locked:[]});
  const bills=P.collectConfirmBills({month:'2026-11',draft:d,users:people,cars,customers,payments:existing});
- assert.deepEqual(plain(bills.map(b=>b.type+':'+(b.carId??'')).sort()),['allowance:','salary:','salesman_commission:a']);
+ assert.deepEqual(plain(bills.map(b=>b.type+':'+(b.carId??'')).sort()),['allowance:','salary:','salesman_commission:a','salesman_commission:out'],'a car once marked paid outside is paid through the payslip too');
  const allowance=bills.find(b=>b.type==='allowance');assert.ok(allowance.amount>0&&allowance.amount<200,'prorated');
  const again=P.draftPayroll({month:'2026-11',users:people,cars,customers,payments:[...existing,...bills],payslips:[],locked:[]});
  assert.equal(P.collectConfirmBills({month:'2026-11',draft:again,users:people,cars,customers,payments:[...existing,...bills]}).length,0,'pressing again makes nothing new');
