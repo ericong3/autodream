@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, cloneElement, isValidElement, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Camera, Car as CarIcon, Check, ChevronRight, Download, FileText } from 'lucide-react';
 import type { Car, Payment } from '../types';
@@ -115,6 +115,8 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const [setupError, setSetupError] = useState('');
   const synced = useRef(false);
   // Undo money saved by mistake (Director): the record, its bank line and books entry.
+  // Dealer deal cars: "Correct bill" on the Bills step opens the correction in the dealer deal.
+  const [fixBill, setFixBill] = useState<{ id: string; n: number } | null>(null);
   const [undo, setUndo] = useState<{ id: string; reason: string; busy: boolean; error: string } | null>(null);
   const loadAll = useStore((s) => s.loadAll);
   const setupRef = useRef<HTMLDivElement>(null);
@@ -336,7 +338,8 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
     const main = onPayslip(p) && !paid ? <Link to="/payroll" className={`${ghostBtn} min-h-[36px] inline-flex items-center`}>On payslip</Link>
       : !paid && director && !needsPanel ? <button type="button" className="cs-btn-gold !min-h-[36px] !px-4" onClick={() => setPaying(p)}>Pay</button>
       : adminMain ? <button type="button" className={`${ghostBtn} min-h-[36px]`} onClick={() => setDocs(p.id)}>{docWord}</button> : null;
-    const items: MenuItem[] = [...((director || admin) && !adminMain ? [{ label: docWord, run: () => setDocs(p.id) }] : []), ...(x ? costMenu(x) : [])];
+    const dealerFix = director && !!car.consignmentFinanceOpen && !!dealerPanel && (p.type === 'repair' || p.type === 'misc_cost');
+    const items: MenuItem[] = [...((director || admin) && !adminMain ? [{ label: docWord, run: () => setDocs(p.id) }] : []), ...(dealerFix ? [{ label: 'Correct bill', run: () => { setFixBill({ id: p.id, n: Date.now() }); setView('dealer'); } }] : []), ...(x ? costMenu(x) : [])];
     const extra = needsPanel && !paid ? <div className="flex flex-wrap items-center gap-2">
       {(director || admin) ? <select aria-label="Which panel" className="input rounded-lg px-2 py-2 text-sm min-w-0 flex-1 sm:max-w-md" value="" onChange={(e) => void choosePanel(p, e.target.value)}>
         <option value="">Choose the panel who opened the insurance…</option>
@@ -586,7 +589,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
               </div>;
             })()}
 
-            {shown === 'dealer' && dealerPanel}
+            {shown === 'dealer' && (isValidElement(dealerPanel) && fixBill ? cloneElement(dealerPanel as ReactElement<{ fixBill?: { id: string; n: number } }>, { fixBill }) : dealerPanel)}
             {shown === 'dealer' && !dealerPanel && !consignOut && <div className={row}>
               <p className="text-sm text-white">{car.consignment?.dealer || 'Dealer'} · {car.consignment?.terms === 'profit_split' ? `${car.consignment.splitPercent ?? 0}% of profit` : 'fixed amount'}</p>
               <p className="text-xs text-gray-400">{c.dealerNotApproved ? (c.agreementMissing ? 'Not approved yet · the agreement can follow later.' : 'Not approved yet · agreement uploaded.') : 'Approved.'}</p>

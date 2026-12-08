@@ -1,4 +1,4 @@
-import {useEffect,useState,type ReactNode} from 'react';
+import {useRef,useEffect,useState,type ReactNode} from 'react';
 import {Download,Paperclip} from 'lucide-react';
 import {rowToPayment,useStore} from '../store';
 import type {Car,Payment} from '../types';
@@ -30,7 +30,9 @@ export type DealTerms={terms:'profit_split'|'fixed_amount';splitPercent?:number;
  * the dealer receives, and record its money. `embedded` sits inside the sold-car
  * page's Dealer approved step; otherwise it is its own glass panel.
  */
-export default function ConsignmentFinancePanel({car,actorId,role,embedded=false,papers,onSaveTerms,costsCents,saleCents}:{car:Car;actorId:string;role:string;embedded?:boolean;
+export default function ConsignmentFinancePanel({car,actorId,role,embedded=false,papers,onSaveTerms,costsCents,saleCents,fixBill}:{car:Car;actorId:string;role:string;embedded?:boolean;
+ /** Open "Correct bill" for this bill (asked from the Bills step); n changes on every ask. */
+ fixBill?:{id:string;n:number};
  /** The car's costs known so far (repairs, misc, charges, commissions), so the box can show what the dealer gets. */
  costsCents?:number;
  /** What the car sold for (deal price plus add-ons), for the numbers shown before the deal is opened. */
@@ -73,6 +75,20 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
  const billFamily=data?.approvedBillTotals?.find(t=>t.familyPaymentIds.includes(billForm?.payment.id??''));
  const billInvoices=k?.approved_at?(data?.supplierInvoices??[]).filter(d=>d.rootPaymentId===billFamily?.rootPaymentId):(data?.billInvoices??[]).filter(d=>d.paymentId===billForm?.payment.id);
  const rows=(data?.payments??[]).map(rowToPayment);
+ // The deal amount box on the Dealer approved step starts at the current terms.
+ const currentTermsValue=k?String(k.terms==='profit_split'?(k.dealer_basis_points??0)/100:k.fixed_cents/100):'';
+ useEffect(()=>{if(embedded){setCorrectedValue(currentTermsValue);setCorrectionReason('');}},[embedded,currentTermsValue]);
+ const termsChanged=!!k&&correctedValue.trim()!==''&&correctedValue.trim()!==currentTermsValue&&(k.terms==='profit_split'?Number(correctedValue)!==Number(currentTermsValue):parseRinggit(correctedValue)!==k.fixed_cents);
+ const canFixBill=(p:Payment)=>director&&!!k&&['repair','misc_cost'].includes(p.type)&&(k.approved_at?!!data?.approvedBillTotals?.some(t=>t.familyPaymentIds.includes(p.id)):p.status==='pending'&&(p.bankPaidCents??0)===0);
+ const openBillFix=(p:Payment)=>{setBillPreview(null);setBillForm({payment:p,amount:String(k?.approved_at?(data?.approvedBillTotals?.find(t=>t.familyPaymentIds.includes(p.id))?.totalCents??p.amount*100)/100:p.amount),reason:'',invoice:''});};
+ // A bill picked on the Bills step: open its correction here once the deal has loaded.
+ const askedFix=useRef(0);
+ useEffect(()=>{
+  if(!fixBill||!data||askedFix.current===fixBill.n)return;askedFix.current=fixBill.n;
+  const p=rows.find(r=>r.id===fixBill.id);
+  if(p&&canFixBill(p))openBillFix(p);else setError(k?'This bill is paid or not part of the dealer deal, so it cannot be corrected.':'Open the dealer deal first.');
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[fixBill,data]);
  const busy=!!act.busy||pending.length>0;
 
  // Small building blocks in the sold-car page style (carSummary.css).
@@ -196,9 +212,15 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
   {k&&<>
    <div className="grid gap-2 grid-cols-2 sm:grid-cols-3">
     {cell('Dealer',<span className="block truncate">{k.dealer.name}</span>,`${k.dealer.bankName} ···${k.dealer.accountNumber?.slice(-4)}`)}
-    {cell('Deal',k.terms==='profit_split'?`${(k.dealer_basis_points??0)/100}% profit share`:`Take back ${formatCents(k.fixed_cents)}`)}
+    {embedded&&director&&!k.approved_at?<label className="cs-cell block"><span className="cs-label">{k.terms==='profit_split'?'Dealer share (%)':'Take back (RM)'}</span><input type="text" inputMode="decimal" aria-label={k.terms==='profit_split'?'Dealer share (%)':'Take back (RM)'} className="input block w-full rounded-lg px-2 py-1 mt-0.5 text-sm" value={correctedValue} onChange={e=>setCorrectedValue(e.target.value)}/></label>
+     :cell('Deal',k.terms==='profit_split'?`${(k.dealer_basis_points??0)/100}% profit share`:`Take back ${formatCents(k.fixed_cents)}`)}
     {cell('Status',k.approved_at?<span className="cs-chip cs-chip-green">Approved</span>:<span className="cs-chip cs-chip-gold">Not approved</span>)}
    </div>
+   {embedded&&director&&!k.approved_at&&termsChanged&&<div className="cs-row cs-warn flex flex-wrap items-end gap-2">
+    <label className="block flex-1 min-w-[200px]"><span className="cs-label">Why the change</span><input className="input block w-full rounded-lg px-3 py-2 mt-1 text-sm" maxLength={1000} value={correctionReason} onChange={e=>setCorrectionReason(e.target.value)}/></label>
+    <button type="button" className="cs-btn" onClick={()=>{setCorrectedValue(currentTermsValue);setCorrectionReason('');}}>Cancel</button>
+    <button type="button" className="cs-btn-gold" disabled={busy||correctionReason.trim().length<5||!data?.termsRevision||!correctionValid} onClick={()=>setConfirm('correct_terms')}>Save change</button>
+   </div>}
    {data?.reviewIssue&&<p className="text-sm text-[#F3C969]">{consignmentReviewMessage(data.reviewIssue)}</p>}
    {review&&<div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
     {cell('Car costs',formatCents(review.costCents))}
@@ -223,12 +245,12 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
     {canUpload&&(!k.approved_at||!!data?.agreementToFollow)&&<label className={`${small} cursor-pointer focus-within:ring-2 focus-within:ring-[#F7D96A] ${uploading?'opacity-50 pointer-events-none':''}`}><input type="file" accept="image/png,image/jpeg,application/pdf" className="sr-only" disabled={uploading} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void upload(f);}}/>{uploading?'Uploading…':'Upload agreement'}</label>}
    </div>
 
-   {rows.length>0&&<div className="space-y-2">
-    <p className="text-sm font-semibold text-white pt-1">Money & bills</p>
-    {rows.map(p=>{
+   {(embedded?rows.filter(p=>p.type==='consignment_payout'):rows).length>0&&<div className="space-y-2">
+    {!embedded&&<p className="text-sm font-semibold text-white pt-1">Money & bills</p>}
+    {(embedded?rows.filter(p=>p.type==='consignment_payout'):rows).map(p=>{
      const inbound=INBOUND.includes(p.type),left=paymentBalanceCents(p),amountCents=Math.round(p.amount*100);
      const canPay=director&&!p.obligationReplaced&&p.status==='pending'&&left>0&&(inbound||!!k.approved_at||p.id===k.lender_payment_id||p.type==='customer_refund');
-     const canFix=director&&['repair','misc_cost'].includes(p.type)&&(k.approved_at?data?.approvedBillTotals?.some(t=>t.familyPaymentIds.includes(p.id)):p.status==='pending'&&(p.bankPaidCents??0)===0);
+     const canFix=canFixBill(p);
      return <div key={p.id} className="cs-row flex flex-wrap items-center gap-x-3 gap-y-2">
       <div className="min-w-0 flex-1 basis-40"><p className="text-sm text-white truncate">{PAY_LABEL[p.type]??p.type.split('_').join(' ')}</p><p className="text-xs text-gray-400 truncate">{p.recipientName}</p></div>
       <span className="cs-num text-sm font-semibold text-white">{formatCents(amountCents)}</span>
@@ -237,7 +259,7 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
        :<span className="cs-chip cs-chip-gold">{left<amountCents?`${formatCents(left)} left`:inbound?'Waiting':'Unpaid'}</span>}
       <span className="flex gap-1.5 ml-auto">
        {canPay&&<button type="button" className="cs-btn-gold !min-h-[34px] !px-3 !text-[13px]" onClick={()=>inbound?setReceipt(p):setPayment(p)}>{inbound?'Mark received':'Pay'}</button>}
-       {canFix&&<button type="button" className={small} onClick={()=>{setBillPreview(null);setBillForm({payment:p,amount:String(k.approved_at?(data?.approvedBillTotals?.find(t=>t.familyPaymentIds.includes(p.id))?.totalCents??p.amount*100)/100:p.amount),reason:'',invoice:''});}}>{k.approved_at?'Adjust bill':'Correct bill'}</button>}
+       {canFix&&<button type="button" className={small} onClick={()=>openBillFix(p)}>{k.approved_at?'Adjust bill':'Correct bill'}</button>}
        <button type="button" className={small} aria-label="Invoices and receipts" title="Invoices and receipts" onClick={()=>setDocumentPayment(p.id)}><Paperclip size={15}/></button>
       </span>
      </div>;})}
@@ -245,7 +267,7 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
 
    {paperRow(lockedDeal)}
    {director&&<div className="flex flex-wrap gap-x-5">
-    {!k.approved_at&&<button type="button" className={linkBtn} onClick={()=>{setCorrecting(!correcting);setCorrectedValue(String(k.terms==='profit_split'?(k.dealer_basis_points??0)/100:k.fixed_cents/100));}}>{correcting?'Close':'Correct terms'}</button>}
+    {!k.approved_at&&!embedded&&<button type="button" className={linkBtn} onClick={()=>{setCorrecting(!correcting);setCorrectedValue(String(k.terms==='profit_split'?(k.dealer_basis_points??0)/100:k.fixed_cents/100));}}>{correcting?'Close':'Correct terms'}</button>}
     {!!k.approved_at&&<button type="button" className={linkBtn} onClick={()=>setAmending(!amending)}>{amending?'Close':'Change amount'}</button>}
    </div>}
    {director&&!k.approved_at&&correcting&&<div className="cs-row space-y-2">
