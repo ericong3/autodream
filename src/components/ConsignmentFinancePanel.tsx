@@ -47,6 +47,7 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
  const [amending,setAmending]=useState(false);
  const [billPreview,setBillPreview]=useState<ConsignmentAdjustmentPreview|null>(null),[billReviewBusy,setBillReviewBusy]=useState(false);
  const [billForm,setBillForm]=useState<{payment:Payment;amount:string;reason:string;invoice:string}|null>(null);
+ const [pickTerms,setPickTerms]=useState<'fixed_amount'|'profit_split'|null>(null);
  const [correcting,setCorrecting]=useState(false),[correctedValue,setCorrectedValue]=useState(''),[correctionReason,setCorrectionReason]=useState('');
  // The deal review matches the dealer by id or name (case-insensitive), same as the server.
  const dealerKey=car.consignment?.dealer?.trim().toLowerCase()??'',dealer=useStore(s=>s.dealers.find(d=>d.id===car.consignment?.dealer||d.name.trim().toLowerCase()===dealerKey));
@@ -55,7 +56,7 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
  useEffect(()=>{setCostsConfirmed(false);setAgreementLater(false);setConfirm(current=>current==='approve'?null:current);},[data?.review?.sourceRevision]);
  const noAgreement=!data?.documents?.length||data.agreementReviewRequired===true;
  useEffect(()=>{setConfirm(current=>current==='correct_terms'?null:current);setCorrecting(false);},[data?.termsRevision]);
- let correctionValid=false;try{correctionValid=correctedValue.trim()!==''&&(k?.terms==='profit_split'?Number.isFinite(consignmentBasisPoints(Number(correctedValue))):parseRinggit(correctedValue)!==null);}catch{/* Invalid input remains unsaveable. */}
+ let correctionValid=false;try{correctionValid=correctedValue.trim()!==''&&((pickTerms??k?.terms)==='profit_split'?Number.isFinite(consignmentBasisPoints(Number(correctedValue))):parseRinggit(correctedValue)!==null);}catch{/* Invalid input remains unsaveable. */}
  useEffect(()=>{setBillPreview(null);setBillForm(null);setConfirm(current=>current==='correct_bill'?null:current);},[data?.billRevision]);
  const slotPrefix=`consignment:${car.id}:`,pending=act.pending.filter(p=>p.slot.startsWith(slotPrefix));
  const apply=async(saved:ConsignmentSnapshot|null)=>{
@@ -65,7 +66,7 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
  const check=async()=>{setError('');try{const dealerBasisPoints=car.consignment?.terms==='profit_split'?consignmentBasisPoints(Number(share)):undefined;const r=await consignmentRequest<{preview:ConsignmentOpenPreview}>('preview_open',{carId:car.id,...(dealerBasisPoints!==undefined?{dealerBasisPoints}:{})});if(useStore.getState().currentUser?.id===actorId){setPreview(r.preview);return true;}return false;}catch(e){setError(e instanceof Error?e.message:'Could not load this deal.');return false;}};
  const mutate=async(action:'open'|'approve'|'correct_terms'|'correct_bill')=>{
   if(action==='correct_bill'&&billForm&&data?.billRevision){if(k?.approved_at&&!billPreview)return;const billAction=k?.approved_at?'adjust_approved_bill':'correct_bill';const saved=await act.run<ConsignmentSnapshot>(slotPrefix+billAction,billAction,{scope:'consignment_finance',carId:car.id,paymentId:billForm.payment.id,amountCents:parseRinggit(billForm.amount),invoiceDocumentId:billForm.invoice,reason:billForm.reason,expectedRevision:k?.approved_at?billPreview?.sourceRevision:data.billRevision},'Correct unpaid car bill');await apply(saved);if(saved)setBillForm(null);}
-  if(action==='correct_terms'&&k&&data?.termsRevision){const corrected=k.terms==='profit_split'?{dealerBasisPoints:consignmentBasisPoints(Number(correctedValue))}:{fixedAmountCents:parseRinggit(correctedValue)};const saved=await act.run<ConsignmentSnapshot>(slotPrefix+'correct_terms','correct_terms',{scope:'consignment_finance',carId:car.id,expectedRevision:data.termsRevision,reason:correctionReason,...corrected},'Correct dealer terms');await apply(saved);if(saved){setCorrecting(false);setCorrectionReason('');}}
+  if(action==='correct_terms'&&k&&data?.termsRevision){const t=pickTerms??k.terms,corrected={...(t==='profit_split'?{dealerBasisPoints:consignmentBasisPoints(Number(correctedValue))}:{fixedAmountCents:parseRinggit(correctedValue)}),...(t!==k.terms?{terms:t}:{})};const saved=await act.run<ConsignmentSnapshot>(slotPrefix+'correct_terms','correct_terms',{scope:'consignment_finance',carId:car.id,expectedRevision:data.termsRevision,reason:correctionReason,...corrected},'Correct dealer terms');await apply(saved);if(saved){setCorrecting(false);setCorrectionReason('');setPickTerms(null);}}
   if(action==='open'&&!preview){await openFromProjection();return;}
   if(action==='open'&&preview)await apply(await act.run<ConsignmentSnapshot>(slotPrefix+'open','open',{scope:'consignment_finance',carId:car.id,...(preview.dealerBasisPoints!==null?{dealerBasisPoints:preview.dealerBasisPoints}:{}),expectedRevision:preview.sourceRevision},'Open consignment deal'));
   if(action==='approve'&&data?.review&&costsConfirmed)await apply(await act.run<ConsignmentSnapshot>(slotPrefix+'approve','approve',{scope:'consignment_finance',carId:car.id,expectedRevision:data.review.sourceRevision,costsConfirmed:true,...(noAgreement&&agreementLater?{documentsToFollow:true}:{})},'Approve dealer settlement'));
@@ -77,8 +78,10 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
  const rows=(data?.payments??[]).map(rowToPayment);
  // The deal amount box on the Dealer approved step starts at the current terms.
  const currentTermsValue=k?String(k.terms==='profit_split'?(k.dealer_basis_points??0)/100:k.fixed_cents/100):'';
- useEffect(()=>{if(embedded){setCorrectedValue(currentTermsValue);setCorrectionReason('');}},[embedded,currentTermsValue]);
- const termsChanged=!!k&&correctedValue.trim()!==''&&correctedValue.trim()!==currentTermsValue&&(k.terms==='profit_split'?Number(correctedValue)!==Number(currentTermsValue):parseRinggit(correctedValue)!==k.fixed_cents);
+ useEffect(()=>{if(embedded){setCorrectedValue(currentTermsValue);setCorrectionReason('');setPickTerms(null);}},[embedded,currentTermsValue,k?.terms]);
+ const editTerms=pickTerms??k?.terms,switching=!!k&&editTerms!==k.terms;
+ const pickDeal=(t:'fixed_amount'|'profit_split')=>{if(!k)return;if(t===k.terms){setPickTerms(null);setCorrectedValue(currentTermsValue);return;}setPickTerms(t);setCorrectedValue(t==='profit_split'?String(car.consignment?.splitPercent??50):String(k.fixed_cents/100));};
+ const termsChanged=!!k&&correctedValue.trim()!==''&&(switching||correctedValue.trim()!==currentTermsValue&&(k.terms==='profit_split'?Number(correctedValue)!==Number(currentTermsValue):parseRinggit(correctedValue)!==k.fixed_cents));
  const canFixBill=(p:Payment)=>director&&!!k&&['repair','misc_cost'].includes(p.type)&&(k.approved_at?!!data?.approvedBillTotals?.some(t=>t.familyPaymentIds.includes(p.id)):p.status==='pending'&&(p.bankPaidCents??0)===0);
  const openBillFix=(p:Payment)=>{setBillPreview(null);setBillForm({payment:p,amount:String(k?.approved_at?(data?.approvedBillTotals?.find(t=>t.familyPaymentIds.includes(p.id))?.totalCents??p.amount*100)/100:p.amount),reason:'',invoice:''});};
  // A bill picked on the Bills step: open its correction here once the deal has loaded.
@@ -99,7 +102,7 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
  const history=[
   ...(k?[<div key="opened" className="text-sm text-gray-300 border-l-2 border-white/10 pl-3"><p className="text-white">Deal opened</p><p className="text-xs text-gray-500">{data?.openedByName||'Director'} · {when(k.opened_at)}</p></div>]:[]),
   ...(k?.approved_at?[<div key="approved" className="text-sm text-gray-300 border-l-2 border-white/10 pl-3"><p className="text-white">Dealer amount approved{data?.agreementToFollow?' · agreement to follow':''}</p><p className="text-xs text-gray-500">{data?.approvedByName||'Director'} · {when(k.approved_at)}</p></div>]:[]),
-  ...(k?(data?.corrections??[]).map(entry=><div key={'t'+entry.id} className="text-sm text-gray-300 border-l-2 border-white/10 pl-3"><p className="text-white">Dealer terms changed</p><p>{k.terms==='profit_split'?`Dealer share ${(entry.before_terms.dealerBasisPoints??0)/100}% → ${(entry.after_terms.dealerBasisPoints??0)/100}%`:`Fixed amount ${formatCents(entry.before_terms.fixedAmountCents)} → ${formatCents(entry.after_terms.fixedAmountCents)}`}</p><p className="text-gray-400">{entry.reason}</p><p className="text-xs text-gray-500">{entry.actorName} · {when(entry.created_at)}</p></div>):[]),
+  ...(k?(data?.corrections??[]).map(entry=><div key={'t'+entry.id} className="text-sm text-gray-300 border-l-2 border-white/10 pl-3"><p className="text-white">Dealer terms changed</p><p>{entry.before_terms.terms&&entry.before_terms.terms!==entry.after_terms.terms?(entry.after_terms.terms==='profit_split'?`Profit sharing ${(entry.after_terms.dealerBasisPoints??0)/100}%`:`Take back ${formatCents(entry.after_terms.fixedAmountCents)}`):k.terms==='profit_split'?`Dealer share ${(entry.before_terms.dealerBasisPoints??0)/100}% → ${(entry.after_terms.dealerBasisPoints??0)/100}%`:`Fixed amount ${formatCents(entry.before_terms.fixedAmountCents)} → ${formatCents(entry.after_terms.fixedAmountCents)}`}</p><p className="text-gray-400">{entry.reason}</p><p className="text-xs text-gray-500">{entry.actorName} · {when(entry.created_at)}</p></div>):[]),
   ...(data?.settlementAdjustments??[]).map(a=><div key={'s'+a.id} className="text-sm text-gray-300 border-l-2 border-white/10 pl-3"><p className="text-white">Approved amount changed</p><p className="text-gray-400">{a.reason}</p><p className="text-xs text-gray-500">{a.actorName} · {when(a.created_at)}</p></div>),
   ...(data?.billCorrections??[]).map(entry=><div key={'b'+entry.id} className="text-sm text-gray-300 border-l-2 border-white/10 pl-3"><p className="text-white">Bill corrected: {formatCents(entry.before_payment.amount*100)} → {formatCents(entry.after_payment.amount*100)}</p><p className="text-gray-400">{entry.reason}</p><p className="text-xs text-gray-500">{entry.actorName} · {when(entry.created_at)}</p></div>),
  ];
@@ -216,18 +219,20 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
     {cell('Status',k.approved_at?<span className="cs-chip cs-chip-green">Approved</span>:<span className="cs-chip cs-chip-gold">Not approved</span>)}
    </div>
    {embedded&&director&&!k.approved_at&&<div className="space-y-2">
-    <div className="cs-tabs w-fit max-w-full"><span className="cs-tab" aria-checked="true" role="radio">{k.terms==='profit_split'?'Profit sharing':'Take back'}</span></div>
+    <div role="tablist" aria-label="Dealer deal" className="cs-tabs w-fit max-w-full">
+     {([['profit_split','Profit sharing'],['fixed_amount','Take back']] as const).map(([t,label])=><button key={t} type="button" role="tab" aria-selected={editTerms===t} className="cs-tab" disabled={busy} onClick={()=>pickDeal(t)}>{label}</button>)}
+    </div>
     <div className="flex flex-wrap items-end gap-2">
-     <label className="block w-48"><span className="cs-label">{k.terms==='profit_split'?'Dealer share':'Take back'}</span><span className="relative block mt-1">
-      {k.terms!=='profit_split'&&<span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400 pointer-events-none">RM</span>}
-      <input type="text" inputMode="decimal" aria-label={k.terms==='profit_split'?'Dealer share (%)':'Take back (RM)'} className={`input block w-full rounded-xl py-2 text-sm ${k.terms==='profit_split'?'pl-3 !pr-8':'!pl-11 pr-3'}`} value={correctedValue} onChange={e=>setCorrectedValue(e.target.value)}/>
-      {k.terms==='profit_split'&&<span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-gray-400 pointer-events-none">%</span>}
+     <label className="block w-48"><span className="cs-label">{editTerms==='profit_split'?'Dealer share':'Take back'}</span><span className="relative block mt-1">
+      {editTerms!=='profit_split'&&<span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400 pointer-events-none">RM</span>}
+      <input type="text" inputMode="decimal" aria-label={editTerms==='profit_split'?'Dealer share (%)':'Take back (RM)'} className={`input block w-full rounded-xl py-2 text-sm ${editTerms==='profit_split'?'pl-3 !pr-8':'!pl-11 pr-3'}`} value={correctedValue} onChange={e=>setCorrectedValue(e.target.value)}/>
+      {editTerms==='profit_split'&&<span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-gray-400 pointer-events-none">%</span>}
      </span></label>
      {termsChanged&&<label className="block flex-1 min-w-[200px]"><span className="cs-label">Why the change</span><input className="input block w-full rounded-xl px-3 py-2 mt-1 text-sm" maxLength={1000} value={correctionReason} onChange={e=>setCorrectionReason(e.target.value)}/></label>}
     </div>
     {termsChanged&&<div className="flex flex-wrap gap-2">
      <button type="button" className="cs-btn-gold" disabled={busy||correctionReason.trim().length<5||!data?.termsRevision||!correctionValid} onClick={()=>setConfirm('correct_terms')}>Save change</button>
-     <button type="button" className="cs-btn" onClick={()=>{setCorrectedValue(currentTermsValue);setCorrectionReason('');}}>Cancel</button>
+     <button type="button" className="cs-btn" onClick={()=>{setPickTerms(null);setCorrectedValue(currentTermsValue);setCorrectionReason('');}}>Cancel</button>
     </div>}
    </div>}
    {data?.reviewIssue&&<p className="text-sm text-[#F3C969]">{consignmentReviewMessage(data.reviewIssue)}</p>}

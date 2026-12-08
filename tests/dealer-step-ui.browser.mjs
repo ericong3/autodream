@@ -36,9 +36,20 @@ try{
  await save.click();await page.getByRole('button',{name:'Save correction'}).click();
  await page.waitForFunction(()=>true);await new Promise(r=>setTimeout(r,800));
  const sent=calls.find(c=>c.action==='correct_terms');assert.ok(sent,'correction sent');assert.equal(sent.fixedAmountCents,2404478);assert.equal(sent.reason,'Dealer kept the RM 900 deposit');assert.equal(sent.expectedRevision,'d'.repeat(32));
+ assert.equal(sent.terms,undefined,'same deal type: no switch sent');
+ // Switch to Profit sharing: the box becomes a %, a reason is needed, the type is sent.
+ calls.length=0;
+ const shareTab=page.getByRole('tab',{name:'Profit sharing'});assert.equal(await shareTab.getAttribute('aria-selected'),'false');await shareTab.click();
+ const share=page.getByLabel('Dealer share (%)',{exact:true});await share.waitFor();await share.fill('40');
+ if(process.env.DEALER_SHOT)await page.screenshot({path:process.env.DEALER_SHOT.replace(/.png$/,'-share.png'),fullPage:true});
+ await page.getByLabel('Why the change').fill('Dealer wants profit sharing');await page.getByRole('button',{name:'Save change'}).click();await page.getByRole('button',{name:'Save correction'}).click();
+ await new Promise(r=>setTimeout(r,800));
+ const sw=calls.find(c=>c.action==='correct_terms');assert.ok(sw,'switch sent');assert.equal(sw.terms,'profit_split');assert.equal(sw.dealerBasisPoints,4000);assert.equal(sw.fixedAmountCents,undefined);
+ // Back to Take back puts the saved amount back and nothing to save.
+ await page.getByRole('tab',{name:'Take back'}).click();
  await page.close();
  // "Correct bill" picked on the Bills step opens the correction here; a paid bill is refused.
  const fix=await open('&fix=bill');await fix.page.getByText('Correct unpaid bill',{exact:true}).waitFor();await fix.page.close();
  const paid=await open('&fix=paid-bill');await paid.page.getByText(/cannot be corrected/).waitFor();await paid.page.close();
- console.log('PASS dealer step: only the deal and dealer payout (no repeated bills or bank loan), take back changed in place with a reason, Correct bill from the Bills step opens here, paid bill refused. All outside calls blocked.');
+ console.log('PASS dealer step: only the deal and dealer payout (no repeated bills or bank loan), take back changed in place with a reason, switch to Profit sharing sends the type, Correct bill from the Bills step opens here, paid bill refused. All outside calls blocked.');
 }finally{await browser?.close();await server.close();}

@@ -508,6 +508,33 @@ try{
  // Money on a car whose loan is also in another way: the car is left as it is.
  const caseUndo=(await moneyIn('d','undo',{id:caseMoney.id,reason:'Test'})).undone;assert.equal(caseUndo.loanLineRemoved,false);
  assert.equal((await db.query("select count(*)::int n from payments where id='case-loan'")).rows[0].n,1,'older loan line kept');
+ // Switch Take back <-> Profit sharing before approval (20261208000000).
+ await db.exec(migration('20261208000000_consignment_switch_terms.sql'));
+ await makeCase('switch-case',{terms:'fixed_amount',price:70000,purchase:50000});
+ let sw=await cf('snapshot',{carId:'switch-case'});assert.equal(sw.case.terms,'fixed_amount');
+ const swBody=(extra)=>({carId:'switch-case',expectedRevision:sw.termsRevision,reason:'Dealer agreed to share profit instead',requestId:req(),...extra});
+ await assert.rejects(()=>call('uc_consignment_finance','a','correct_terms',swBody({terms:'profit_split',dealerBasisPoints:4000})),/NOT_ALLOWED/);
+ await assert.rejects(()=>cf('correct_terms',swBody({terms:'profit_split'})),/CONSIGNMENT_PERCENT_REQUIRED/);
+ await assert.rejects(()=>cf('correct_terms',swBody({terms:'profit_split',dealerBasisPoints:4000,reason:'no'})),/CORRECTION_REASON_REQUIRED/);
+ await assert.rejects(()=>cf('correct_terms',swBody({terms:'nope',dealerBasisPoints:4000})),/INVALID/);
+ const toShare=swBody({terms:'profit_split',dealerBasisPoints:4000});
+ sw=await cf('correct_terms',toShare);assert.equal(sw.case.terms,'profit_split');assert.equal(sw.case.dealer_basis_points,4000);
+ assert.equal(sw.car.consignment.terms,'profit_split');assert.equal(Number(sw.car.consignment.splitPercent),40);
+ assert.equal((await cf('correct_terms',toShare)).case.terms,'profit_split','replay: same answer');
+ assert.ok(sw.review,'the dealer amount is worked out on the new terms');
+ await assert.rejects(()=>cf('correct_terms',toShare.requestId?{...toShare,dealerBasisPoints:3000}:toShare),/REQUEST_CHANGED/);
+ // Back to Take back with a new amount, then an ordinary amount correction still works.
+ sw=await cf('correct_terms',{carId:'switch-case',expectedRevision:sw.termsRevision,reason:'Back to the take back deal',requestId:req(),terms:'fixed_amount',fixedAmountCents:4800000});
+ assert.equal(sw.case.terms,'fixed_amount');assert.equal(sw.case.dealer_basis_points,null);assert.equal(Number(sw.case.fixed_cents),4800000);assert.equal(Number(sw.car.consignment.fixedAmount),48000);
+ sw=await cf('correct_terms',{carId:'switch-case',expectedRevision:sw.termsRevision,reason:'Same type, new amount',requestId:req(),terms:'fixed_amount',fixedAmountCents:4700000});
+ assert.equal(Number(sw.case.fixed_cents),4700000);
+ assert.equal((await db.query("select count(*)::int n from uc_consignment_corrections where car_id='switch-case'")).rows[0].n,3);
+ await assert.rejects(()=>db.exec("update uc_consignment_cases set terms='profit_split',dealer_basis_points=1 where car_id='switch-case'"),/IMMUTABLE_HISTORY/);
+ // Old agreement no longer counts; after a new one and approval, switching is refused.
+ const swDoc=await cf('proof_prepare',{carId:'switch-case',fileName:'agreement.pdf',mimeType:'application/pdf',sizeBytes:100,sha256:(++n).toString(16).padStart(64,'0')});await db.query("insert into storage.objects values('finance-evidence',$1)",[swDoc.path]);await cf('proof_confirm',{documentId:swDoc.documentId});
+ await approve('switch-case');sw=await cf('snapshot',{carId:'switch-case'});
+ await assert.rejects(()=>cf('correct_terms',{carId:'switch-case',expectedRevision:sw.termsRevision,reason:'Too late to switch',requestId:req(),terms:'profit_split',dealerBasisPoints:4000}),/CONSIGNMENT_APPROVED_CORRECTION_REQUIRED/);
+ console.log('PASS switch dealer terms before approval: Director only, reason needed, take back <-> profit sharing both ways, replay-safe, refused after approval');
  console.log('PASS undo money received: Director only, bank line removed, books entry cancelled, loan line from the same press removed, car back to waiting, reference reusable, replay-safe');
  if(db.isPostgres){
   const a=await db.connection(),b=await db.connection();try{
