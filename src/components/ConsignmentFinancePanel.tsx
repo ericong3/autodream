@@ -278,7 +278,7 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
    {director&&!!k.approved_at&&amending&&data&&<ConsignmentSettlementAdjustment data={data} actorId={actorId} onDocumentsChanged={()=>void query.reload()} busy={busy} onSave={async body=>{const saved=await act.run<ConsignmentSnapshot>(slotPrefix+'adjust_settlement','adjust_settlement',{scope:'consignment_finance',...body},'Amend approved settlement');await apply(saved);if(saved)setAmending(false);return !!saved;}}/>}
   </>}
 
-  {history.length>0&&<details className="cs-row">
+  {!embedded&&history.length>0&&<details className="cs-row">
    <summary className="text-sm text-gray-300 cursor-pointer min-h-[28px]">History ({history.length})</summary>
    <div className="space-y-3 mt-2">{history}</div>
   </details>}

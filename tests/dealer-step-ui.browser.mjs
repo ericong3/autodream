@@ -24,7 +24,7 @@ try{
  const {page,calls}=await open('');
  await page.getByText('2TN',{exact:true}).first().waitFor();
  assert.equal(await page.getByText('Payout',{exact:false}).count()>0||await page.getByText('Dealer payout',{exact:true}).count()>0,true);
- for(const gone of ['Money & bills','Tai Hon','Correct bill','Correct terms'])assert.equal(await page.getByText(gone,{exact:true}).count(),0,gone+' is not on the dealer step');
+ for(const gone of ['Money & bills','Tai Hon','Correct bill','Correct terms','History (1)'])assert.equal(await page.getByText(gone,{exact:true}).count(),0,gone+' is not on the dealer step');
  assert.equal(await page.getByRole('button',{name:'Mark received'}).count(),0,'no second Mark received for the bank loan');
  if(process.env.DEALER_SHOT)await page.screenshot({path:process.env.DEALER_SHOT,fullPage:true});
  // The take back amount is right in the deal box: change it, say why, save.
