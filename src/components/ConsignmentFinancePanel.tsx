@@ -212,14 +212,23 @@ export default function ConsignmentFinancePanel({car,actorId,role,embedded=false
   {k&&<>
    <div className="grid gap-2 grid-cols-2 sm:grid-cols-3">
     {cell('Dealer',<span className="block truncate">{k.dealer.name}</span>,`${k.dealer.bankName} ···${k.dealer.accountNumber?.slice(-4)}`)}
-    {embedded&&director&&!k.approved_at?<label className="cs-cell block"><span className="cs-label">{k.terms==='profit_split'?'Dealer share (%)':'Take back (RM)'}</span><input type="text" inputMode="decimal" aria-label={k.terms==='profit_split'?'Dealer share (%)':'Take back (RM)'} className="input block w-full rounded-lg px-2 py-1 mt-0.5 text-sm" value={correctedValue} onChange={e=>setCorrectedValue(e.target.value)}/></label>
-     :cell('Deal',k.terms==='profit_split'?`${(k.dealer_basis_points??0)/100}% profit share`:`Take back ${formatCents(k.fixed_cents)}`)}
+    {!(embedded&&director&&!k.approved_at)&&cell('Deal',k.terms==='profit_split'?`${(k.dealer_basis_points??0)/100}% profit share`:`Take back ${formatCents(k.fixed_cents)}`)}
     {cell('Status',k.approved_at?<span className="cs-chip cs-chip-green">Approved</span>:<span className="cs-chip cs-chip-gold">Not approved</span>)}
    </div>
-   {embedded&&director&&!k.approved_at&&termsChanged&&<div className="cs-row cs-warn flex flex-wrap items-end gap-2">
-    <label className="block flex-1 min-w-[200px]"><span className="cs-label">Why the change</span><input className="input block w-full rounded-lg px-3 py-2 mt-1 text-sm" maxLength={1000} value={correctionReason} onChange={e=>setCorrectionReason(e.target.value)}/></label>
-    <button type="button" className="cs-btn" onClick={()=>{setCorrectedValue(currentTermsValue);setCorrectionReason('');}}>Cancel</button>
-    <button type="button" className="cs-btn-gold" disabled={busy||correctionReason.trim().length<5||!data?.termsRevision||!correctionValid} onClick={()=>setConfirm('correct_terms')}>Save change</button>
+   {embedded&&director&&!k.approved_at&&<div className="space-y-2">
+    <div className="cs-tabs w-fit max-w-full"><span className="cs-tab" aria-checked="true" role="radio">{k.terms==='profit_split'?'Profit sharing':'Take back'}</span></div>
+    <div className="flex flex-wrap items-end gap-2">
+     <label className="block w-48"><span className="cs-label">{k.terms==='profit_split'?'Dealer share':'Take back'}</span><span className="relative block mt-1">
+      {k.terms!=='profit_split'&&<span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400 pointer-events-none">RM</span>}
+      <input type="text" inputMode="decimal" aria-label={k.terms==='profit_split'?'Dealer share (%)':'Take back (RM)'} className={`input block w-full rounded-xl py-2 text-sm ${k.terms==='profit_split'?'pl-3 !pr-8':'!pl-11 pr-3'}`} value={correctedValue} onChange={e=>setCorrectedValue(e.target.value)}/>
+      {k.terms==='profit_split'&&<span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-gray-400 pointer-events-none">%</span>}
+     </span></label>
+     {termsChanged&&<label className="block flex-1 min-w-[200px]"><span className="cs-label">Why the change</span><input className="input block w-full rounded-xl px-3 py-2 mt-1 text-sm" maxLength={1000} value={correctionReason} onChange={e=>setCorrectionReason(e.target.value)}/></label>}
+    </div>
+    {termsChanged&&<div className="flex flex-wrap gap-2">
+     <button type="button" className="cs-btn-gold" disabled={busy||correctionReason.trim().length<5||!data?.termsRevision||!correctionValid} onClick={()=>setConfirm('correct_terms')}>Save change</button>
+     <button type="button" className="cs-btn" onClick={()=>{setCorrectedValue(currentTermsValue);setCorrectionReason('');}}>Cancel</button>
+    </div>}
    </div>}
    {data?.reviewIssue&&<p className="text-sm text-[#F3C969]">{consignmentReviewMessage(data.reviewIssue)}</p>}
    {review&&<div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
