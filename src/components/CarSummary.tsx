@@ -6,6 +6,7 @@ import { useStore } from '../store';
 import { thumbUrl } from '../utils/photoUrl';
 import { formatCents, parseRinggit, useInvestorQuery } from '../lib/investorFinance';
 import { paymentBalanceCents } from '../lib/companyBankPayments';
+import { financeFrom } from '../lib/privateFinance';
 import { moneyRequest, type MoneyEntry } from '../lib/moneyReceived';
 import { loadCarCases, todoRequest, type CarCase, type DocTodoList } from '../lib/docTodo';
 import { RecordMoney, type LoanContext } from './MoneyReceivedPanel';
@@ -225,7 +226,18 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
       await addPayment({ id, type: 'loan_disbursement', carId: car.id, recipientType: 'customer', recipientId: car.id, recipientName: `${moneyPlan?.bank ?? 'Bank'} — ${car.make} ${car.model}`, amount: setupCents / 100, description: 'Bank loan receivable', status: 'pending', createdAt: new Date().toISOString() });
       setSetup(null);
       setRecording({ amountCents: setupCents, note: `Bank loan · ${moneyPlan?.bank ?? ''}`, loan: loanContext(id, setupCents) });
-    } catch (e) { setSetupError(e instanceof Error ? e.message : 'Could not set up the bank loan.'); }
+    } catch (e) {
+      // Already saved elsewhere (e.g. the Delivered tab) or an interrupted save:
+      // use the saved loan line, never a second one.
+      const saved = await financeFrom('payments').select('*').eq('id', id);
+      const row = !saved.error && Array.isArray(saved.data) ? saved.data[0] as Record<string, unknown> | undefined : undefined;
+      if (row && row.status === 'pending') {
+        useStore.getState().applyCompanyBankPayment(actorId, { payments: [row], journals: [] });
+        const savedCents = cents(Number(row.amount));
+        setSetup(null);
+        setRecording({ amountCents: savedCents, note: `Bank loan · ${moneyPlan?.bank ?? ''}`, loan: loanContext(id, savedCents) });
+      } else setSetupError(e instanceof Error ? e.message : 'Could not set up the bank loan.');
+    }
     finally { setSetupBusy(false); }
   };
   const unpaid = bills.filter((p) => p.status === 'pending' && paymentBalanceCents(p) > 0).sort((a, b) => b.amount - a.amount);

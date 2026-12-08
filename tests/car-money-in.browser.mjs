@@ -64,6 +64,30 @@ try{
   if(shots)await short.screenshot({path:join(shots,`${tag==='pc'?3:4}-${tag}-disbursed.png`)});
   await short.close();
  }
+ // Disbursed after the loan line was already saved on the Delivered tab: use the saved line, no error.
+ {
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});
+  await page.clock.install({time:new Date('2026-12-08T15:30:00+08:00')});
+  const saved={id:'loan_disbursement_c1',type:'loan_disbursement',car_id:'c1',recipient_type:'customer',recipient_id:'c1',recipient_name:'Bank — Honda City',amount:53200,description:'Bank loan receivable',status:'pending',created_at:'2026-12-08T07:29:45Z'};
+  // The loan line insert is refused as a duplicate (direct or private-finance route); reading it back finds the saved one.
+  await page.route('**/*',route=>{const u=new URL(route.request().url());if(u.hostname==='127.0.0.1')return route.continue();
+   if(u.pathname.endsWith('/rest/v1/payments'))return route.request().method()==='POST'?route.fulfill({status:409,json:{code:'23505',message:'duplicate key value violates unique constraint "payments_pkey"'}}):route.fulfill({json:[saved]});
+   return route.abort();});
+  await page.route('**/api/**',route=>{const body=route.request().postDataJSON()??{};
+   if(body.scope==='private_finance'&&body.table==='payments'&&body.operation==='insert')return route.fulfill({status:503,json:{error:'Could not confirm this finance change. Refresh before trying again.'}});
+   if(body.scope==='private_finance'&&body.table==='payments')return route.fulfill({json:{data:[saved]}});
+   if(body.scope==='doc_todo'&&body.action==='cases')return route.fulfill({json:{cars:{c1:carCase}}});
+   if(body.scope==='money_received'&&body.action==='list')return route.fulfill({json:{entries:[]}});
+   return route.fulfill({json:{items:[],total:0,claims:[],data:[]}});});
+  await page.goto(server.resolvedUrls.local[0]+'tests/car-money-in-ui/index.html?case=waiting');
+  await page.getByRole('button',{name:'Disbursed'}).click();
+  await page.getByRole('button',{name:'Continue'}).click();
+  await page.getByLabel('Loan approved by the bank (RM)').waitFor({state:'detached'});
+  assert.equal(await page.getByText('Could not confirm this finance change').count(),0,'no error');
+  assert.equal(await page.getByRole('button',{name:'Disbursed'}).count(),0,'the saved loan line is used');
+  if(shots)await page.screenshot({path:join(shots,'6-pc-loan-already-saved.png')});
+  await page.close();
+ }
  // Undo: Disbursed pressed too fast. The Director says why; the money goes; the list reloads empty.
  {
   const page=await browser.newPage({viewport:{width:1440,height:1000}});
@@ -88,5 +112,5 @@ try{
   if(shots)await page.screenshot({path:join(shots,'5-pc-undone.png')});
   await page.close();
  }
- console.log('PASS isolated real-browser Money in: loan money with a bank fee ticks the bank loan, deposit still waits, Delivered tab gets 3 Nov; Disbursed box opens in view on a short screen; Undo with a reason removes the money; phone. All outside calls blocked.');
+ console.log('PASS isolated real-browser Money in: loan money with a bank fee ticks the bank loan, deposit still waits, Delivered tab gets 3 Nov; Disbursed box opens in view on a short screen; Undo with a reason removes the money; Disbursed reuses a loan line saved elsewhere; phone. All outside calls blocked.');
 }finally{await browser?.close();await server.close();}
