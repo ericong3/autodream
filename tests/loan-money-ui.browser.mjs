@@ -24,29 +24,54 @@ try{
    return route.fulfill({json:{data:[]}});
   });
   await page.goto(server.resolvedUrls.local[0]+'tests/loan-money-ui/index.html');
-  const save=page.getByRole('button',{name:'Save money received'});
-  await page.getByText('On your Sample Bank statement · goes into Sample Bank.').waitFor();
+  const amount=page.getByLabel('Amount received');
+  const save=page.getByRole('button',{name:/^Save/});
+  // Opens on the whole loan, the only bank picked: one press saves.
+  await page.getByText('RM 53,200.00').first().waitFor();
+  assert.equal(await amount.inputValue(),'53200.00');
+  assert.equal(await page.getByLabel('Bank').inputValue(),'bank-1');
+  assert.ok(await save.isEnabled(),'full loan saves as is');
+  await save.getByText('Save · RM 53,200.00').waitFor();
+  if(shots)await page.screenshot({path:join(shots,`${tag}-1-full.png`),fullPage:true});
 
-  // The case that got stuck: the whole loan keyed, plus a RM 170 bank fee with no name.
-  await page.getByLabel(/Bank or panel transferred to us/).fill('53200.00');
-  await page.getByLabel('Date received').fill('2026-11-03');
-  await page.getByRole('button',{name:'+ Add deduction'}).click();
-  await page.getByLabel('Deduction amount').fill('170');
-  await page.getByLabel('Group').selectOption('bank_fee');
-  // The name box has room again, and the group name stands in for a blank name.
-  const nameBox=await page.getByLabel('Deduction name').boundingBox();
-  assert.ok(nameBox.width>=100,`name box is ${nameBox.width}px wide`);
-  assert.equal(await page.getByLabel('Deduction name').getAttribute('placeholder'),'Bank fee');
-  // It says why it can't save, and offers the right amount.
+  // Less came in: it must be explained, or left to come later.
+  await amount.fill('53100.00');
+  await page.getByText('RM 100.00 less than the loan').waitFor();
+  await page.getByText('Not explained yet').waitFor();
+  assert.ok(await save.isDisabled(),'gap not explained');
+  await page.getByText('Explain the RM 100.00, or tap “rest comes later”').waitFor();
+  // A chip fills the rest; the amount can be changed.
+  await page.getByRole('button',{name:'+ Bank fee'}).click();
+  assert.equal(await page.getByLabel('Amount for Bank fee').inputValue(),'100.00');
+  await page.getByText('All explained ✓').waitFor();
+  await page.getByLabel('Amount for Bank fee').fill('170');
+  await page.getByText('RM 70.00 too much').waitFor();
+  // The whole loan was keyed by mistake: it offers what the bank really sent.
   await page.getByText('RM 170.00 taken off, so the bank sent RM 53,030.00.').waitFor();
-  assert.ok(await save.isDisabled(),'whole loan + a deduction does not add up');
-  if(shots)await page.screenshot({path:join(shots,`${tag==='pc'?1:3}-${tag}-stuck.png`),fullPage:true});
   await page.getByRole('button',{name:'Use RM 53,030.00'}).click();
-  assert.equal(await page.getByLabel(/Bank or panel transferred to us/).inputValue(),'53030.00');
-  await page.getByText('All RM 170.00 explained ✓').waitFor();
+  assert.equal(await amount.inputValue(),'53030.00');
+  await page.getByText('All explained ✓').waitFor();
   assert.ok(await save.isEnabled(),'now it adds up');
+  // Slip and More are optional, tucked away.
+  await page.getByText('Optional · you can add it later').waitFor();
+  await page.getByRole('button',{name:'More · reference, note'}).click();
+  assert.equal(await page.getByLabel('Note').inputValue(),'Bank loan · Sample Bank');
   if(tag==='phone')assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'no sideways scroll');
-  if(shots)await page.screenshot({path:join(shots,`${tag==='pc'?2:4}-${tag}-ready.png`),fullPage:true});
+  if(shots)await page.screenshot({path:join(shots,`${tag}-2-taken-off.png`),fullPage:true});
+
+  // "Rest comes later" drops the lines and saves only the money in.
+  await page.getByRole('button',{name:'Not taken off · rest comes later'}).click();
+  await page.getByText('RM 170.00 stays to receive later.').waitFor();
+  assert.ok(await save.isEnabled());
+  await page.getByRole('button',{name:'Undo'}).click();
+  await page.getByText('Not explained yet').waitFor();
+  await page.getByRole('button',{name:'+ Bank fee'}).click();
+
+  // More than the loan is stopped.
+  await amount.fill('53300');
+  await page.getByText('More than the loan still to receive. Check the amount.').waitFor();
+  assert.ok(await save.isDisabled());
+  await amount.fill('53030.00');
   await save.click();
   await page.waitForFunction(()=>window.didClose===true);
   assert.equal(sent.length,1);
@@ -54,5 +79,5 @@ try{
   assert.deepEqual(sent[0].deductions,[{label:'Bank fee',group:'bank_fee',amountCents:17000}]);
   await page.close();
  }
- console.log('PASS isolated real-browser Loan money received: name box has room, blank name takes the group name, whole-loan amount shows what the bank sent, saves 53,030 + 170 bank fee, phone. All outside calls blocked.');
+ console.log('PASS isolated real-browser Loan money received: opens on the full loan, gap must be explained or left for later, chip fills the rest, whole-loan mistake offers what the bank sent, more than the loan stopped, saves 53,030 + 170 bank fee, phone. All outside calls blocked.');
 }finally{await browser?.close();await server.close();}

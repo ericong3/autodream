@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
-import { CheckCircle2 } from 'lucide-react';
-import type { Car } from '../types';
+import { CheckCircle2, ChevronRight, Paperclip } from 'lucide-react';
+import type { Car, Payment } from '../types';
 import Modal from './Modal';
 import { useStore } from '../store';
-import { companyBankRequest } from '../lib/companyBankPayments';
+import { companyBankRequest, paymentBalanceCents } from '../lib/companyBankPayments';
 import { formatCents, parseRinggit, useInvestorQuery, type Bank } from '../lib/investorFinance';
 import { DEDUCTION_GROUPS, moneyRequest, uploadMoneySlip, type DeductionGroup, type MoneyEntry } from '../lib/moneyReceived';
 
@@ -15,7 +15,6 @@ export type LoanContext = {
 };
 type DedLine = { key: string; label: string; group: DeductionGroup; amount: string; billId: string };
 let lineKey = 0;
-const blankLine = (): DedLine => ({ key: 'l' + (++lineKey), label: '', group: 'other', amount: '', billId: '' });
 
 const today = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 
@@ -71,10 +70,19 @@ export default function MoneyReceivedPanel({ car, actorId, role }: { car: Car; a
   );
 }
 
+/** Unpaid repair / misc / panel bills on a car: a loan deduction can pay one of them. */
+export const loanBills = (payments: Payment[], carId: string): LoanContext['bills'] =>
+  payments.filter((b) => b.carId === carId && !b.obligationReplaced && ['repair', 'misc_cost', 'panel_charge'].includes(b.type) && b.status === 'pending' && paymentBalanceCents(b) > 0)
+    .map((b) => ({ id: b.id, label: [b.recipientName, b.description].filter(Boolean).join(' · ') || b.type.split('_').join(' '), leftCents: paymentBalanceCents(b) }));
+
+const field = 'input w-full rounded-xl px-3 text-[15px] h-12';
+
+/** One form for money received, from the car page, the Sales card and To pay. */
 export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents, defaultNote, loan }: { car: Car; actorId: string; onClose: () => void; onSaved: () => void; defaultAmountCents?: number; defaultNote?: string; loan?: LoanContext }) {
   const banks = useInvestorQuery<{ banks: Bank[] }>(`company-banks:${actorId}`, () => companyBankRequest('banks'));
   const [amount, setAmount] = useState(defaultAmountCents ? (defaultAmountCents / 100).toFixed(2) : ''), [day, setDay] = useState(today()), [bankId, setBankId] = useState(''), [reference, setReference] = useState(''), [note, setNote] = useState(defaultNote ?? '');
   const [file, setFile] = useState<File | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [savedId, setSavedId] = useState<string | null>(null);
+  const [later, setLater] = useState(false), [more, setMore] = useState(false);
   // One reference per form: a retry after a network error never records the money twice.
   const requestId = useRef('money_' + crypto.randomUUID().replace(/-/g, ''));
   const list = banks.data?.banks ?? [];
@@ -87,21 +95,44 @@ export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents
   const lineCents = lines.map((l) => parseRinggit(l.amount) ?? 0);
   const dedTotal = lineCents.reduce((s, n) => s + n, 0);
   const toExplain = loan && cents ? loan.leftCents - cents : 0;
+  const less = !!loan && !!cents && toExplain > 0;
+  const over = !!loan && !!cents && toExplain < 0;
   // A blank name takes the group's name ("Bank fee"); only "Other" needs one typed.
   const nameOf = (l: DedLine) => l.label.trim() || (l.group !== 'other' ? DEDUCTION_GROUPS.find((g) => g.id === l.group)?.label ?? '' : '');
   const linesOk = lines.every((l, i) => nameOf(l) && lineCents[i] > 0 && (!l.billId || lineCents[i] <= (loan?.bills.find((b) => b.id === l.billId)?.leftCents ?? 0)));
+  const explained = less && !later && lines.length > 0 && linesOk && dedTotal === toExplain;
+  const sendLines = less && !later && lines.length > 0;
   // Deductions bigger than the gap: the amount keyed is likely the whole loan, not what reached the bank.
-  const sentCents = loan && lines.length && cents && dedTotal > toExplain && loan.leftCents - dedTotal > 0 ? loan.leftCents - dedTotal : 0;
-  const dedOk = !loan || lines.length === 0 ? (!loan || !cents || cents <= loan.leftCents) : linesOk && dedTotal === toExplain;
+  const sentCents = less && !later && lines.length && dedTotal > toExplain && loan!.leftCents - dedTotal > 0 ? loan!.leftCents - dedTotal : 0;
   const usedBills = new Set(lines.map((l) => l.billId).filter(Boolean));
-  const ready = !!cents && cents > 0 && !!day && day <= today() && !!bank && !busy && dedOk;
+  const matchBill = (c: number | null, skip: Set<string>) => c && loan ? loan.bills.find((b) => b.leftCents === c && !skip.has(b.id))?.id ?? '' : '';
+  const addLine = (group: DeductionGroup) => setLines((ls) => {
+    const used = ls.reduce((s, l) => s + (parseRinggit(l.amount) ?? 0), 0);
+    const rest = toExplain - used;
+    return [...ls, { key: 'l' + (++lineKey), label: '', group, amount: rest > 0 ? (rest / 100).toFixed(2) : '', billId: matchBill(rest > 0 ? rest : null, new Set(ls.map((l) => l.billId).filter(Boolean))) }];
+  });
+  const why = !cents || cents <= 0 ? 'Type the amount received'
+    : over ? 'More than the loan still to receive. Check the amount.'
+    : less && !later && !explained ? `Explain the ${formatCents(toExplain)}, or tap “rest comes later”`
+    : !day || day > today() ? 'The date can’t be after today'
+    : !bank ? 'Choose the bank' : '';
+  const ready = !why && !busy;
+  let pill: { text: string; cls: string } | null = null;
+  if (less && !later) {
+    const left = toExplain - dedTotal;
+    pill = !lines.length ? { text: 'Not explained yet', cls: 'bg-[#2A2210] text-[#F3C969]' }
+      : left > 0 ? { text: `${formatCents(left)} still to explain`, cls: 'bg-[#2A2210] text-[#F3C969]' }
+      : left < 0 ? { text: `${formatCents(-left)} too much`, cls: 'bg-red-950 text-red-300' }
+      : !linesOk ? { text: 'Check each line', cls: 'bg-[#2A2210] text-[#F3C969]' }
+      : { text: 'All explained ✓', cls: 'bg-emerald-950 text-emerald-300' };
+  }
   const same = () => useStore.getState().currentUser?.id === actorId;
   const save = async () => {
     setBusy(true); setError('');
     try {
       let id = savedId;
       if (!id) {
-        const deductions = loan && lines.length ? { loanPaymentId: loan.paymentId, deductions: lines.map((l, i) => ({ label: nameOf(l), group: l.group, amountCents: lineCents[i], ...(l.billId ? { paymentId: l.billId } : {}) })) } : {};
+        const deductions = loan && sendLines ? { loanPaymentId: loan.paymentId, deductions: lines.map((l, i) => ({ label: nameOf(l), group: l.group, amountCents: lineCents[i], ...(l.billId ? { paymentId: l.billId } : {}) })) } : {};
         const r = await moneyRequest<{ entry: MoneyEntry }>('record', { carId: car.id, amountCents: cents, receivedOn: day, bankAccountId: bank, ...(reference.trim() ? { bankReference: reference.trim() } : {}), ...(note.trim() ? { note: note.trim() } : {}), ...deductions, requestId: requestId.current });
         id = r.entry.id; setSavedId(id); onSaved();
         // Deductions add or pay bills on the car: refresh them for the profit and bills.
@@ -115,57 +146,105 @@ export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not save. Try again.'); }
     finally { setBusy(false); }
   };
+  const locked = !!savedId;
   return (
     <Modal isOpen onClose={onClose} title={loan ? 'Loan money received' : 'Money received'}>
-      <div className="space-y-3">
-        <p className="text-sm text-gray-300">{car.make} {car.model} {car.carPlate ?? ''}</p>
-        {(error || banks.error) && <p role="alert" className="text-xs text-red-400">{error || banks.error?.message}</p>}
-        {loan && <div className="rounded-lg bg-white/[0.04] px-3 py-2"><p className="text-xs text-gray-400">Loan still to receive</p><p className="text-white font-semibold">{formatCents(loan.leftCents)}</p></div>}
-        <label className="block text-xs text-gray-400">{loan ? 'Bank or panel transferred to us (RM)' : 'Amount received (RM)'}<input className="input w-full rounded-lg px-3 py-2 mt-1 text-sm" inputMode="decimal" value={amount} disabled={!!savedId} onChange={(e) => setAmount(e.target.value)} /></label>
-        <label className="block text-xs text-gray-400">Date received<input type="date" max={today()} className="input w-full rounded-lg px-3 py-2 mt-1 text-sm" value={day} disabled={!!savedId} onChange={(e) => setDay(e.target.value)} /></label>
-        <label className="block text-xs text-gray-400">Bank<select className="input w-full rounded-lg px-3 py-2 mt-1 text-sm" value={bank} disabled={!!savedId} onChange={(e) => setBankId(e.target.value)}><option value="">Choose bank</option>{list.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
-        {chosen && day && (day < chosen.openingDate
-          ? <p className="text-xs text-sky-300">Before {new Date(chosen.openingDate + 'T00:00:00').toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' })} · not on your {chosen.name} statement. It is already in the starting balance, so nothing is added to {chosen.name}. The car is marked as received.</p>
-          : <p className="text-xs text-emerald-300">On your {chosen.name} statement · goes into {chosen.name}.</p>)}
-        <label className="block text-xs text-gray-400">Bank reference (optional)<input className="input w-full rounded-lg px-3 py-2 mt-1 text-sm" maxLength={200} value={reference} disabled={!!savedId} onChange={(e) => setReference(e.target.value)} /></label>
-        <label className="block text-xs text-gray-400">Note (optional)<input className="input w-full rounded-lg px-3 py-2 mt-1 text-sm" maxLength={500} placeholder="e.g. Maybank loan disbursement" value={note} disabled={!!savedId} onChange={(e) => setNote(e.target.value)} /></label>
-        {loan && <div className="space-y-2 border-t border-white/10 pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-white font-semibold">What was deducted?</p>
-            {!!cents && toExplain > 0 && dedTotal <= toExplain && <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${dedTotal === toExplain && linesOk ? 'bg-emerald-950 text-emerald-300' : 'bg-[#2A2210] text-[#F3C969]'}`}>{dedTotal === toExplain && linesOk ? `All ${formatCents(toExplain)} explained ✓` : `${formatCents(toExplain - dedTotal)} still to explain`}</span>}
-          </div>
-          {!!cents && toExplain < 0 && <p className="text-xs text-red-400">This is more than the loan still to receive.</p>}
-          {lines.length === 0 && <p className="text-xs text-gray-400">{!!cents && toExplain > 0 ? 'Add each charge from the bank or panel statement (panel fee, processing fee, insurance, road tax, runner). Leave empty if the rest will come later.' : 'If the bank or panel took charges out, add each one here.'}</p>}
-          {lines.map((l, i) => {
-            const addOn = loan.addOns.find((a) => a.amountCents === lineCents[i]);
-            const bill = loan.bills.find((b) => b.id === l.billId);
-            return <div key={l.key} className="rounded-lg bg-black/20 p-2.5 space-y-2">
-              <div className="flex gap-2">
-                <input aria-label="Deduction name" className="input flex-1 min-w-0 rounded-lg px-2.5 py-2 text-sm" placeholder={nameOf(l) || 'Name, e.g. Processing fee'} maxLength={120} value={l.label} disabled={!!savedId} onChange={(e) => setLine(l.key, { label: e.target.value })} />
-                <input aria-label="Deduction amount" className="input shrink-0 rounded-lg px-2.5 py-2 text-sm text-right" style={{ width: '7rem' }} inputMode="decimal" placeholder="0.00" value={l.amount} disabled={!!savedId}
-                  onChange={(e) => { const v = e.target.value; const c = parseRinggit(v); const match = !l.billId && c ? loan.bills.find((b) => b.leftCents === c && !usedBills.has(b.id)) : undefined; setLine(l.key, { amount: v, ...(match ? { billId: match.id } : {}) }); }} />
-                <button type="button" aria-label="Remove deduction" className="w-9 rounded-lg text-gray-400 hover:text-white" disabled={!!savedId} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}>×</button>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <select aria-label="Group" className="input rounded-lg px-2 py-1.5 text-xs" value={l.group} disabled={!!savedId} onChange={(e) => setLine(l.key, { group: e.target.value as DeductionGroup })}>{DEDUCTION_GROUPS.map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}</select>
-                {loan.bills.length > 0 && <select aria-label="Pays a bill" className="input flex-1 min-w-0 rounded-lg px-2 py-1.5 text-xs" value={l.billId} disabled={!!savedId} onChange={(e) => setLine(l.key, { billId: e.target.value })}>
-                  <option value="">New cost on this car</option>
-                  {loan.bills.filter((b) => b.id === l.billId || !usedBills.has(b.id)).map((b) => <option key={b.id} value={b.id}>Pays bill: {b.label} · {formatCents(b.leftCents)}</option>)}
-                </select>}
-              </div>
-              {bill && <p className="text-xs text-emerald-300">Pays the bill {bill.label} {formatCents(bill.leftCents)}{lineCents[i] < bill.leftCents ? ' (part of it)' : ''} ✓</p>}
-              {bill && lineCents[i] > bill.leftCents && <p className="text-xs text-red-400">More than the bill still to pay.</p>}
-              {!bill && addOn && <p className="text-xs text-emerald-300">Matches the deal: + {addOn.label} {formatCents(addOn.amountCents)}. The customer paid for it, so the profit is not lower.</p>}
-            </div>;
-          })}
-          {!savedId && sentCents > 0 && <div role="alert" className="rounded-lg border border-[#F3C969]/40 bg-[#2A2210] p-2.5 space-y-2">
-            <p className="text-xs text-[#F3C969]">{formatCents(dedTotal)} taken off, so the bank sent {formatCents(sentCents)}.</p>
-            <button type="button" className="btn-gold w-full rounded-lg px-3 py-2 text-xs" onClick={() => setAmount((sentCents / 100).toFixed(2))}>Use {formatCents(sentCents)}</button>
-          </div>}
-          {!savedId && <button type="button" className="w-full min-h-[40px] rounded-lg border border-dashed border-white/15 text-sm text-gold-400" onClick={() => setLines((ls) => [...ls, blankLine()])}>+ Add deduction</button>}
+      <div className="space-y-[18px]">
+        <p className="text-sm text-gray-400 -mt-1">{car.make} {car.model}{car.carPlate ? ` · ${car.carPlate}` : ''}</p>
+        {(error || banks.error) && <p role="alert" className="text-sm text-red-400">{error || banks.error?.message}</p>}
+        {loan && <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#EAB820]/35 bg-[#1C1A12] px-4 py-3.5">
+          <span className="text-[13px] text-[#D6CFB8]">Loan still to receive</span>
+          <span className="text-xl font-bold text-[#EAB820] whitespace-nowrap">{formatCents(loan.leftCents)}</span>
         </div>}
-        <label className="block text-xs text-gray-400">{loan ? 'Bank or panel statement / slip (add it now if you have it; admin can upload it later)' : 'Bank slip (add it now if you have it; admin can upload it later)'}<input type="file" accept="image/png,image/jpeg,application/pdf" className="block mt-2 text-sm" disabled={busy} onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
-        <button type="button" className="btn-gold w-full rounded-lg px-4 py-2 text-sm disabled:opacity-40" disabled={savedId ? busy || !file : !ready} onClick={() => void save()}>{busy ? 'Saving…' : savedId ? 'Retry slip upload' : 'Save money received'}</button>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2 min-h-[32px]">
+            <label htmlFor="money-amount" className="text-[13px] text-gray-400">Amount received</label>
+            {loan && cents !== loan.leftCents && !locked && <button type="button" className="h-8 rounded-full border border-[#EAB820]/45 px-3 text-[13px] text-[#EAB820]" onClick={() => { setAmount((loan.leftCents / 100).toFixed(2)); setLater(false); }}>Use full {formatCents(loan.leftCents)}</button>}
+          </div>
+          <div className={`flex items-center gap-2.5 h-[62px] px-4 rounded-2xl bg-black/40 border ${less ? 'border-[#F3C969]/60' : over ? 'border-red-400/60' : 'border-white/10'}`}>
+            <span className="text-lg font-semibold text-gray-400">RM</span>
+            <input id="money-amount" inputMode="decimal" className="flex-1 min-w-0 bg-transparent border-0 outline-none text-right text-[26px] font-semibold text-white" value={amount} disabled={locked} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <label className="flex flex-col gap-2 text-[13px] text-gray-400">Date<input type="date" max={today()} className={field} style={{ colorScheme: 'dark' }} value={day} disabled={locked} onChange={(e) => setDay(e.target.value)} /></label>
+          <label className="flex flex-col gap-2 text-[13px] text-gray-400">Bank<select className={field} value={bank} disabled={locked} onChange={(e) => setBankId(e.target.value)}><option value="">Choose bank</option>{list.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
+        </div>
+        {chosen && day && day < chosen.openingDate && <p className="text-xs text-sky-300 -mt-2">Before {new Date(chosen.openingDate + 'T00:00:00').toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' })} · already in the starting balance. Only the car is marked received.</p>}
+
+        {less && loan && <div className="space-y-3 rounded-2xl border border-[#F3C969]/35 bg-[#17140B] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-base font-semibold text-white">{formatCents(toExplain)} less than the loan</p>
+            {pill && <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${pill.cls}`}>{pill.text}</span>}
+          </div>
+          {later ? <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-[#D6CFB8]">{formatCents(toExplain)} stays to receive later.</p>
+            {!locked && <button type="button" className="h-9 rounded-full border border-white/15 px-3 text-[13px] text-white" onClick={() => setLater(false)}>Undo</button>}
+          </div> : <>
+            <p className="text-[13px] text-[#D6CFB8]">What did the bank take off? Tap one.</p>
+            {!locked && <div className="flex flex-wrap gap-2">
+              {DEDUCTION_GROUPS.map((g) => <button key={g.id} type="button" className="h-10 rounded-full border border-white/15 bg-white/[0.04] px-3.5 text-sm text-white hover:border-[#EAB820]/60" onClick={() => addLine(g.id)}>+ {g.label}</button>)}
+            </div>}
+            {lines.map((l, i) => {
+              const bill = loan.bills.find((b) => b.id === l.billId);
+              const addOn = loan.addOns.find((a) => a.amountCents === lineCents[i]);
+              return <div key={l.key} className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  {l.group === 'other'
+                    ? <input aria-label="What was it" className="input flex-1 min-w-0 rounded-xl px-3 h-11 text-[15px]" placeholder="What was it?" maxLength={120} value={l.label} disabled={locked} onChange={(e) => setLine(l.key, { label: e.target.value })} />
+                    : <span className="flex-1 min-w-0 text-[15px] text-white truncate">{nameOf(l)}</span>}
+                  <input aria-label={`Amount for ${nameOf(l) || 'deduction'}`} inputMode="decimal" className="input shrink-0 rounded-xl px-3 h-11 text-[15px] font-semibold text-right" style={{ width: '7.25rem' }} placeholder="0.00" value={l.amount} disabled={locked}
+                    onChange={(e) => { const v = e.target.value; const c = parseRinggit(v); setLine(l.key, { amount: v, ...(!l.billId && c ? { billId: matchBill(c, usedBills) } : {}) }); }} />
+                  {!locked && <button type="button" aria-label="Remove" className="w-11 h-11 shrink-0 rounded-xl text-gray-400 hover:text-white" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}>×</button>}
+                </div>
+                {loan.bills.length > 0 && <select aria-label="Pays a bill" className="input w-full rounded-lg px-2 py-1.5 text-xs" value={l.billId} disabled={locked} onChange={(e) => setLine(l.key, { billId: e.target.value })}>
+                  <option value="">New cost on this car</option>
+                  {loan.bills.filter((b) => b.id === l.billId || !usedBills.has(b.id)).map((b) => <option key={b.id} value={b.id}>Pays: {b.label} · {formatCents(b.leftCents)}</option>)}
+                </select>}
+                {bill && lineCents[i] > bill.leftCents && <p className="text-xs text-red-400">More than the bill still to pay.</p>}
+                {!bill && addOn && <p className="text-xs text-emerald-300">Matches the deal: + {addOn.label}. Profit is not lower.</p>}
+              </div>;
+            })}
+            {!locked && sentCents > 0 && <div role="alert" className="rounded-xl border border-[#F3C969]/40 bg-[#2A2210] p-3 space-y-2">
+              <p className="text-xs text-[#F3C969]">{formatCents(dedTotal)} taken off, so the bank sent {formatCents(sentCents)}.</p>
+              <button type="button" className="btn-gold w-full rounded-lg px-3 py-2 text-xs" onClick={() => setAmount((sentCents / 100).toFixed(2))}>Use {formatCents(sentCents)}</button>
+            </div>}
+            {!locked && <button type="button" className="min-h-[40px] text-sm text-[#D6CFB8] underline underline-offset-4" onClick={() => { setLater(true); setLines([]); }}>Not taken off · rest comes later</button>}
+          </>}
+        </div>}
+
+        {file
+          ? <div className="flex items-center gap-3 h-14 pl-4 pr-2 rounded-2xl border border-emerald-400/40 bg-emerald-950/60">
+              <CheckCircle2 size={20} className="text-emerald-400 shrink-0" />
+              <span className="flex-1 min-w-0 truncate text-[15px] text-emerald-100">{file.name}</span>
+              {!busy && <button type="button" className="h-10 px-3 rounded-lg text-[13px] text-emerald-200" onClick={() => setFile(null)}>Remove</button>}
+            </div>
+          : <div className="space-y-1.5">
+              <label className={`flex items-center justify-center gap-2.5 h-14 rounded-2xl border-[1.5px] border-dashed border-[#EAB820]/55 bg-[#EAB820]/[0.06] text-[15px] font-semibold text-[#EAB820] ${busy ? 'opacity-40 pointer-events-none' : 'cursor-pointer'}`}>
+                <Paperclip size={20} aria-hidden="true" />Add slip · photo or PDF
+                <input type="file" accept="image/png,image/jpeg,application/pdf" className="hidden" disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] ?? null); e.target.value = ''; }} />
+              </label>
+              <p className="text-xs text-gray-400 text-center">Optional · you can add it later</p>
+            </div>}
+
+        <div className="space-y-3">
+          <button type="button" className="flex items-center gap-1.5 min-h-[40px] text-sm text-gray-400" onClick={() => setMore((m) => !m)} aria-expanded={more}>
+            <ChevronRight size={16} className={more ? 'rotate-90 transition-transform' : 'transition-transform'} aria-hidden="true" />More · reference, note
+          </button>
+          {more && <div className="space-y-3">
+            <label className="flex flex-col gap-2 text-[13px] text-gray-400">Bank reference<input className={field} maxLength={200} value={reference} disabled={locked} onChange={(e) => setReference(e.target.value)} /></label>
+            <label className="flex flex-col gap-2 text-[13px] text-gray-400">Note<input className={field} maxLength={500} value={note} disabled={locked} onChange={(e) => setNote(e.target.value)} /></label>
+          </div>}
+        </div>
+
+        <div className="space-y-2">
+          <button type="button" className="btn-gold w-full h-[54px] rounded-2xl text-[17px] font-bold disabled:opacity-40" disabled={locked ? busy || !file : !ready} onClick={() => void save()}>
+            {busy ? 'Saving…' : locked ? 'Retry slip upload' : cents && cents > 0 ? `Save · ${formatCents(cents)}` : 'Save'}
+          </button>
+          {!locked && why && <p className="text-[13px] text-[#F3C969] text-center">{why}</p>}
+        </div>
       </div>
     </Modal>
   );

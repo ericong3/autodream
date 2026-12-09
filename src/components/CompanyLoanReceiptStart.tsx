@@ -5,6 +5,7 @@ import { parseRinggit } from '../lib/investorFinance';
 import type { Car, Payment } from '../types';
 import CompanyBankReceiptDialog from './CompanyBankReceiptDialog';
 import Modal from './Modal';
+import LoanMoneyStart from './LoanMoneyStart';
 
 export default function CompanyLoanReceiptStart({ car, actorId, expectedAmount, onClose }: { car: Car; actorId: string; expectedAmount?: number; onClose: () => void }) {
   const payments = useStore((s) => s.payments);
@@ -12,6 +13,8 @@ export default function CompanyLoanReceiptStart({ car, actorId, expectedAmount, 
   const addPayment = useStore((s) => s.addPayment);
   const [amount, setAmount] = useState(expectedAmount ? expectedAmount.toFixed(2) : ''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const cents = parseRinggit(amount);
+  // Own-stock car: the same Loan money received form as the car page.
+  if (rows.length === 1 && !car.consignment && rows[0].status === 'pending') return <LoanMoneyStart key={actorId + ':' + rows[0].id} car={car} loan={rows[0]} actorId={actorId} onClose={onClose} />;
   if (rows.length === 1) return <CompanyBankReceiptDialog key={actorId + ':' + rows[0].id} payment={rows[0]} actorId={actorId} onClose={onClose} />;
   if(car.consignmentFinanceOpen&&rows.length===0)return <Modal isOpen title="Consignment bank receipt" onClose={onClose}><p className="text-sm text-gray-300">Open Consignment money on the car page and choose its recorded customer or bank receivable. No new receivable was created.</p></Modal>;
   const historical = car.moneyReceived || car.disbursementStatus === 'disbursed';

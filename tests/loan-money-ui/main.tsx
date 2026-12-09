@@ -10,5 +10,5 @@ const car={id:'c1',carPlate:'WQK 4471',make:'Honda',model:'City',year:2022,statu
 const loan={paymentId:'loan_disbursement_c1',leftCents:5320000,bills:[],addOns:[]};
 (window as any).saved=[];
 createRoot(document.getElementById('root')!).render(<main className="min-h-screen bg-obsidian-950">
- <RecordMoney car={car as any} actorId="dir" loan={loan} defaultNote="Bank loan · Sample Bank" onClose={()=>(window as any).didClose=true} onSaved={()=>(window as any).saved.push(1)}/>
+ <RecordMoney car={car as any} actorId="dir" loan={loan} defaultAmountCents={5320000} defaultNote="Bank loan · Sample Bank" onClose={()=>(window as any).didClose=true} onSaved={()=>(window as any).saved.push(1)}/>
 </main>);
