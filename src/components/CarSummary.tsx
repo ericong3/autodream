@@ -279,7 +279,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
     bills: [!financeLoaded ? 'Loading…' : billsLeft ? `${billsLeft} bill${billsLeft > 1 ? 's' : ''} to finish` : 'All bills paid', ''],
     dealer: consignOut
       ? [!consignOut.finished ? `Finish the sale to ${consignOut.dealer}` : consignOut.paid ? `${consignOut.dealer} has paid` : `Waiting for ${consignOut.dealer} to pay`, '']
-      : [!car.consignmentFinanceOpen ? 'Dealer deal' : c?.dealerNotApproved ? 'Approve the dealer amount' : 'Dealer approved', car.consignment?.dealer || ''],
+      : [!car.consignmentFinanceOpen ? 'Dealer deal' : c?.dealerNotApproved ? 'Dealer deal' : 'Dealer approved', car.consignment?.dealer || ''],
     paper: [paperwork ? `${paperwork} paper${paperwork > 1 ? 's' : ''} missing` : 'Paperwork done', ''],
     closed: [c?.state === 'closed' ? 'Closed' : 'Not closed yet', ''],
   };
