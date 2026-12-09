@@ -16,10 +16,10 @@ let browser;
 try{
  await server.listen();const base=server.resolvedUrls.local[0];
  browser=await chromium.launch({headless:true,...(process.env.CONSIGNMENT_BROWSER_PATH?{executablePath:process.env.CONSIGNMENT_BROWSER_PATH}:existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe')?{executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe'}:{})});
- const open=async(query)=>{const page=await browser.newPage({viewport:{width:1280,height:900}});const calls=[];
+ const open=async(query,snap=snapshot,ready='Not approved')=>{const page=await browser.newPage({viewport:{width:1280,height:900}});const calls=[];
   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
-  await page.route('**/api/**',async route=>{const body=route.request().postDataJSON();calls.push(body);await route.fulfill({json:snapshot});});
-  await page.goto(base+'tests/consignment-ui/index.html?role=director&embedded=1'+query);await page.getByText('Not approved',{exact:true}).waitFor();return {page,calls};};
+  await page.route('**/api/**',async route=>{const body=route.request().postDataJSON();calls.push(body);await route.fulfill({json:snap});});
+  await page.goto(base+'tests/consignment-ui/index.html?role=director&embedded=1'+query);await page.getByText(ready,{exact:true}).first().waitFor();return {page,calls};};
  // Only the dealer payout is listed; the bank loan and car bills are not repeated here.
  const {page,calls}=await open('');
  await page.getByText('2TN',{exact:true}).first().waitFor();
@@ -27,29 +27,34 @@ try{
  for(const gone of ['Money & bills','Tai Hon','Correct bill','Correct terms','History (1)'])assert.equal(await page.getByText(gone,{exact:true}).count(),0,gone+' is not on the dealer step');
  assert.equal(await page.getByRole('button',{name:'Mark received'}).count(),0,'no second Mark received for the bank loan');
  if(process.env.DEALER_SHOT)await page.screenshot({path:process.env.DEALER_SHOT,fullPage:true});
- // The take back amount is right in the deal box: change it, say why, save.
+ // The take back amount is right in the deal box: change it and Save deal, no reason asked.
  const amount=page.getByLabel('Take back (RM)',{exact:true});assert.equal(await amount.inputValue(),'24944.78');
- assert.equal(await page.getByRole('button',{name:'Save change'}).count(),0,'nothing to save until it changes');
+ assert.equal(await page.getByRole('button',{name:'Save deal'}).count(),0,'nothing to save until it changes');
  await amount.fill('24044.78');
- const save=page.getByRole('button',{name:'Save change'});await save.waitFor();assert.equal(await save.isDisabled(),true,'a reason is needed');
- await page.getByLabel('Why the change').fill('Dealer kept the RM 900 deposit');assert.equal(await save.isDisabled(),false);
- await save.click();await page.getByRole('button',{name:'Save correction'}).click();
- await page.waitForFunction(()=>true);await new Promise(r=>setTimeout(r,800));
- const sent=calls.find(c=>c.action==='correct_terms');assert.ok(sent,'correction sent');assert.equal(sent.fixedAmountCents,2404478);assert.equal(sent.reason,'Dealer kept the RM 900 deposit');assert.equal(sent.expectedRevision,'d'.repeat(32));
- assert.equal(sent.terms,undefined,'same deal type: no switch sent');
- // Switch to Profit sharing: the box becomes a %, a reason is needed, the type is sent.
+ assert.equal(await page.getByLabel('Why the change').count(),0,'no reason box');
+ await page.getByRole('button',{name:'Save deal'}).click();await new Promise(r=>setTimeout(r,800));
+ const sent=calls.find(c=>c.action==='set_terms');assert.ok(sent,'deal saved');assert.equal(sent.terms,'fixed_amount');assert.equal(sent.fixedAmountCents,2404478);assert.equal(sent.reason,undefined);assert.equal(sent.expectedRevision,'d'.repeat(32));
+ // Switch to Profit sharing: the box becomes a %.
  calls.length=0;
  const shareTab=page.getByRole('tab',{name:'Profit sharing'});assert.equal(await shareTab.getAttribute('aria-selected'),'false');await shareTab.click();
  const share=page.getByLabel('Dealer share (%)',{exact:true});await share.waitFor();await share.fill('40');
  if(process.env.DEALER_SHOT)await page.screenshot({path:process.env.DEALER_SHOT.replace(/.png$/,'-share.png'),fullPage:true});
- await page.getByLabel('Why the change').fill('Dealer wants profit sharing');await page.getByRole('button',{name:'Save change'}).click();await page.getByRole('button',{name:'Save correction'}).click();
- await new Promise(r=>setTimeout(r,800));
- const sw=calls.find(c=>c.action==='correct_terms');assert.ok(sw,'switch sent');assert.equal(sw.terms,'profit_split');assert.equal(sw.dealerBasisPoints,4000);assert.equal(sw.fixedAmountCents,undefined);
- // Back to Take back puts the saved amount back and nothing to save.
- await page.getByRole('tab',{name:'Take back'}).click();
+ await page.getByRole('button',{name:'Save deal'}).click();await new Promise(r=>setTimeout(r,800));
+ const sw=calls.find(c=>c.action==='set_terms');assert.ok(sw,'switch sent');assert.equal(sw.terms,'profit_split');assert.equal(sw.dealerBasisPoints,4000);assert.equal(sw.fixedAmountCents,undefined);
  await page.close();
+ // Approved, dealer not paid: Undo deal, confirmed once.
+ const approvedSnap={...snapshot,case:{...snapshot.case,approved_at:'2026-12-09T00:00:00Z',settlement:snapshot.review,dealer_payment_id:'payout'}};
+ const un=await open('',approvedSnap,'Approved');
+ const undo=un.page.getByRole('button',{name:'Undo deal'});await undo.click();
+ if(process.env.DEALER_SHOT)await un.page.screenshot({path:process.env.DEALER_SHOT.replace(/.png$/,'-undo.png'),fullPage:true});
+ await un.page.getByRole('button',{name:'Undo deal'}).last().click();await new Promise(r=>setTimeout(r,800));
+ const u=un.calls.find(c=>c.action==='undo_approve');assert.ok(u,'undo sent');assert.equal(u.carId,'test-car');assert.equal(u.reason,undefined);
+ await un.page.close();
+ // Dealer already paid: no Undo deal.
+ const paidSnap={...approvedSnap,payments:approvedSnap.payments.map(p=>p.id==='payout'?{...p,status:'transferred'}:p)};
+ const pd=await open('',paidSnap,'Approved');assert.equal(await pd.page.getByRole('button',{name:'Undo deal'}).count(),0,'no undo once the dealer is paid');await pd.page.close();
  // "Correct bill" picked on the Bills step opens the correction here; a paid bill is refused.
  const fix=await open('&fix=bill');await fix.page.getByText('Correct unpaid bill',{exact:true}).waitFor();await fix.page.close();
  const paid=await open('&fix=paid-bill');await paid.page.getByText(/cannot be corrected/).waitFor();await paid.page.close();
- console.log('PASS dealer step: only the deal and dealer payout (no repeated bills or bank loan), take back changed in place with a reason, switch to Profit sharing sends the type, Correct bill from the Bills step opens here, paid bill refused. All outside calls blocked.');
+ console.log('PASS dealer step: only the deal and dealer payout (no repeated bills or bank loan), Save deal with no reason, switch to Profit sharing, Undo deal while the dealer is unpaid (hidden once paid), Correct bill from the Bills step opens here, paid bill refused. All outside calls blocked.');
 }finally{await browser?.close();await server.close();}

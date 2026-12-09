@@ -535,6 +535,44 @@ try{
  await approve('switch-case');sw=await cf('snapshot',{carId:'switch-case'});
  await assert.rejects(()=>cf('correct_terms',{carId:'switch-case',expectedRevision:sw.termsRevision,reason:'Too late to switch',requestId:req(),terms:'profit_split',dealerBasisPoints:4000}),/CONSIGNMENT_APPROVED_CORRECTION_REQUIRED/);
  console.log('PASS switch dealer terms before approval: Director only, reason needed, take back <-> profit sharing both ways, replay-safe, refused after approval');
+ // Undo deal + Save deal, no reason, no history (20261209000000).
+ await db.exec(migration('20261209000000_undo_dealer_deal.sql'));
+ await makeCase('undo-deal',{terms:'fixed_amount',price:70000,purchase:50000});
+ let ud=await cf('snapshot',{carId:'undo-deal'});
+ // Save deal before approval: switch and change amount, no reason, nothing in corrections.
+ await assert.rejects(()=>call('uc_consignment_finance','a','set_terms',{carId:'undo-deal',expectedRevision:ud.termsRevision,terms:'profit_split',dealerBasisPoints:4000,requestId:req()}),/NOT_ALLOWED/);
+ ud=await cf('set_terms',{carId:'undo-deal',expectedRevision:ud.termsRevision,terms:'profit_split',dealerBasisPoints:4000,requestId:req()});
+ assert.equal(ud.case.terms,'profit_split');assert.equal(ud.case.dealer_basis_points,4000);assert.equal(Number(ud.car.consignment.splitPercent),40);
+ ud=await cf('set_terms',{carId:'undo-deal',expectedRevision:ud.termsRevision,terms:'fixed_amount',fixedAmountCents:4900000,requestId:req()});
+ assert.equal(ud.case.terms,'fixed_amount');assert.equal(Number(ud.case.fixed_cents),4900000);
+ assert.equal((await db.query("select count(*)::int n from uc_consignment_corrections where car_id='undo-deal'")).rows[0].n,0,'no history');
+ await assert.rejects(()=>cf('set_terms',{carId:'undo-deal',expectedRevision:ud.termsRevision,terms:'fixed_amount',fixedAmountCents:4900000,requestId:req()}),/NO_CORRECTION_CHANGE/);
+ await assert.rejects(()=>cf('undo_approve',{carId:'undo-deal',requestId:req()}),/CONSIGNMENT_NOT_APPROVED/);
+ // Agreement for these terms, approve, then undo.
+ const udDoc=await cf('proof_prepare',{carId:'undo-deal',fileName:'agreement.pdf',mimeType:'application/pdf',sizeBytes:100,sha256:(++n).toString(16).padStart(64,'0')});await db.query("insert into storage.objects values('finance-evidence',$1)",[udDoc.path]);await cf('proof_confirm',{documentId:udDoc.documentId});
+ const ap1=await approve('undo-deal');const payId=ap1.case.dealer_payment_id;assert.ok(payId);
+ assert.equal((await db.query("select count(*)::int n from journal_entries where id='uc:consign-close:undo-deal'")).rows[0].n,1);
+ {const tr=(await cf('snapshot',{carId:'undo-deal'})).termsRevision;await assert.rejects(()=>cf('set_terms',{carId:'undo-deal',expectedRevision:tr,terms:'fixed_amount',fixedAmountCents:4800000,requestId:req()}),/CONSIGNMENT_ALREADY_APPROVED/);}
+ await assert.rejects(()=>call('uc_consignment_finance','a','undo_approve',{carId:'undo-deal',requestId:req()}),/NOT_ALLOWED/);
+ const undoBody={carId:'undo-deal',requestId:req()};
+ ud=await cf('undo_approve',undoBody);
+ assert.equal(ud.case.approved_at,null);assert.equal(ud.case.settlement,null);assert.equal(ud.case.dealer_payment_id,null);assert.ok(ud.review,'back to the review');
+ assert.equal((await db.query("select count(*)::int n from journal_entries where id='uc:consign-close:undo-deal'")).rows[0].n,0,'books entry removed');
+ assert.equal((await db.query('select count(*)::int n from payments where id=$1',[payId])).rows[0].n,0,'dealer payout bill removed');
+ assert.equal((await db.query("select count(*)::int n from uc_consignment_bill_sources where source_journal_id='uc:consign-close:undo-deal'")).rows[0].n,0);
+ assert.equal((await db.query("select consignment_settlement from cars where id='undo-deal'")).rows[0].consignment_settlement,null);
+ assert.equal((await cf('undo_approve',undoBody)).case.approved_at,null,'pressed twice: same answer');
+ // Change the deal and approve again: a fresh books entry and payout.
+ ud=await cf('set_terms',{carId:'undo-deal',expectedRevision:ud.termsRevision,terms:'fixed_amount',fixedAmountCents:4800000,requestId:req()});
+ const udDoc2=await cf('proof_prepare',{carId:'undo-deal',fileName:'agreement.pdf',mimeType:'application/pdf',sizeBytes:100,sha256:(++n).toString(16).padStart(64,'0')});await db.query("insert into storage.objects values('finance-evidence',$1)",[udDoc2.path]);await cf('proof_confirm',{documentId:udDoc2.documentId});
+ const ap2=await approve('undo-deal');assert.ok(ap2.case.approved_at);
+ assert.equal((await db.query("select count(*)::int n from journal_entries where id='uc:consign-close:undo-deal' and not voided")).rows[0].n,1);
+ const bal=(await db.query("select sum((l->>'debit')::numeric)-sum((l->>'credit')::numeric) d from journal_entries j,jsonb_array_elements(j.lines) l where j.car_id='undo-deal' and not j.voided")).rows[0].d;assert.equal(Number(bal),0,'books balance');
+ // Dealer already paid (consign-one has a part payment): refused.
+ await assert.rejects(()=>cf('undo_approve',{carId:'consign-one',requestId:req()}),/DEALER_ALREADY_PAID|DEAL_ADJUSTED_AFTER_APPROVE/);
+ await assert.rejects(()=>db.exec("delete from journal_entries where id='uc:consign-close:undo-deal'"),/IMMUTABLE|INVESTOR_JOURNAL|HISTORY_LOCKED/);
+ await assert.rejects(()=>db.exec("delete from uc_consignment_bill_sources where car_id='undo-deal'"),/IMMUTABLE|INVESTOR_JOURNAL|HISTORY_LOCKED/);
+ console.log('PASS undo dealer deal: Save deal with no reason and no history, Undo removes the approve books entry and unpaid payout, approve again works, refused once the dealer is paid');
  console.log('PASS undo money received: Director only, bank line removed, books entry cancelled, loan line from the same press removed, car back to waiting, reference reusable, replay-safe');
  if(db.isPostgres){
   const a=await db.connection(),b=await db.connection();try{
