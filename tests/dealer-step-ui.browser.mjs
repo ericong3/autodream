@@ -43,9 +43,11 @@ try{
  await page.getByRole('button',{name:'Undo this deal'}).click();
  await page.getByRole('tab',{name:'Profit sharing'}).click();
  const share=page.getByLabel('Dealer share (%)',{exact:true});await share.fill('40');
- await page.getByText('Purchase price',{exact:true}).first().waitFor();await page.getByText('Loss',{exact:true}).waitFor();
+ const price=page.getByLabel('Purchase price (RM)',{exact:true});assert.equal(await price.inputValue(),'24944.78','same number as the take back');
+ await price.fill('21000');await page.getByText('Dealer 40%',{exact:true}).waitFor();
+ if(process.env.DEALER_SHOT)await page.screenshot({path:process.env.DEALER_SHOT.replace(/.png$/,'-share.png'),fullPage:true});
  await page.getByRole('button',{name:'Open this deal'}).click();await new Promise(r=>setTimeout(r,800));
- const sw=calls.find(c=>c.action==='set_terms');assert.ok(sw,'switch sent');assert.equal(sw.terms,'profit_split');assert.equal(sw.dealerBasisPoints,4000);
+ const sw=calls.find(c=>c.action==='set_terms');assert.ok(sw,'switch sent');assert.equal(sw.terms,'profit_split');assert.equal(sw.dealerBasisPoints,4000);assert.equal(sw.capitalCents,2100000);
  // Cancel puts it back and sends nothing.
  calls.length=0;await page.getByRole('button',{name:'Undo this deal'}).click();await page.getByRole('button',{name:'Cancel'}).click();assert.equal(calls.filter(c=>c.action==='set_terms').length,0);
  await page.close();

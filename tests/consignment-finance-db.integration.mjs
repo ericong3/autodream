@@ -574,12 +574,17 @@ try{
  await assert.rejects(()=>db.exec("delete from uc_consignment_bill_sources where car_id='undo-deal'"),/IMMUTABLE|INVESTOR_JOURNAL|HISTORY_LOCKED/);
  // Save deal also sets "Bought for"; the old unpaid payout can be removed before approval.
  await db.exec(migration('20261209010000_save_deal_purchase_price.sql'));
+ await db.exec(migration('20261209020000_save_deal_price.sql'));
  await makeCase('price-deal',{terms:'fixed_amount',price:70000,purchase:50000});
  let pd=await cf('snapshot',{carId:'price-deal'});
  pd=await cf('set_terms',{carId:'price-deal',expectedRevision:pd.termsRevision,terms:'fixed_amount',fixedAmountCents:4200000,requestId:req()});
  assert.equal(Number(pd.car.purchase_price),42000,'take back is the bought-for price');
  pd=await cf('set_terms',{carId:'price-deal',expectedRevision:pd.termsRevision,terms:'profit_split',dealerBasisPoints:5000,requestId:req()});
- assert.equal(Number(pd.car.purchase_price),50000,'profit sharing: back to the price at opening');
+ assert.equal(Number(pd.car.purchase_price),42000,'profit sharing keeps the same purchase price');assert.equal(Number(pd.case.capital_cents),4200000);
+ pd=await cf('set_terms',{carId:'price-deal',expectedRevision:pd.termsRevision,terms:'profit_split',dealerBasisPoints:4000,capitalCents:2100000,requestId:req()});
+ assert.equal(Number(pd.case.capital_cents),2100000);assert.equal(Number(pd.car.purchase_price),21000);assert.equal(pd.case.dealer_basis_points,4000);
+ assert.equal(pd.review.companyResultCents+pd.review.dealerPayableCents+pd.review.costCents,7000000,'review uses the new purchase price');
+ await assert.rejects(()=>cf('set_terms',{carId:'price-deal',expectedRevision:pd.termsRevision,terms:'fixed_amount',fixedAmountCents:2100000,capitalCents:1,requestId:req()}),/INVALID/);
  await db.query("insert into payments(id,car_id,type,status,amount,recipient_type,recipient_name) values('old-payout','price-deal','consignment_payout','pending',24044.78,'dealer','2TN')");
  const delSql=readFileSync(new URL('./fixtures-delete-old-payout.sql',import.meta.url),'utf8').replace("'1785125634276-pdfy8xhxh'","'price-deal'");
  await assert.rejects(()=>db.exec("delete from payments where id='old-payout'"),/HISTORY_LOCKED|IMMUTABLE/);
