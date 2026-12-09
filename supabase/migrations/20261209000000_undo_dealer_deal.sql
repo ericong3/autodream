@@ -11,8 +11,7 @@
 begin;
 do $$ begin
  if to_regprocedure('public.uc_consignment_finance(text,text,jsonb)') is null or to_regclass('public.uc_consignment_documents_to_follow') is null
-  or to_regclass('public.uc_consignment_settlement_adjustments') is null
-  or to_regprocedure('public.uc_consignment_finance_before_switch(text,text,jsonb)') is null then raise exception 'PREREQUISITE_MIGRATIONS_MISSING';end if;
+  or to_regclass('public.uc_consignment_settlement_adjustments') is null then raise exception 'PREREQUISITE_MIGRATIONS_MISSING';end if;
 end $$;
 
 -- The case row: earlier changes, plus Undo deal and Save deal.
