@@ -572,6 +572,21 @@ try{
  await assert.rejects(()=>cf('undo_approve',{carId:'consign-one',requestId:req()}),/DEALER_ALREADY_PAID|DEAL_ADJUSTED_AFTER_APPROVE/);
  await assert.rejects(()=>db.exec("delete from journal_entries where id='uc:consign-close:undo-deal'"),/IMMUTABLE|INVESTOR_JOURNAL|HISTORY_LOCKED/);
  await assert.rejects(()=>db.exec("delete from uc_consignment_bill_sources where car_id='undo-deal'"),/IMMUTABLE|INVESTOR_JOURNAL|HISTORY_LOCKED/);
+ // Save deal also sets "Bought for"; the old unpaid payout can be removed before approval.
+ await db.exec(migration('20261209010000_save_deal_purchase_price.sql'));
+ await makeCase('price-deal',{terms:'fixed_amount',price:70000,purchase:50000});
+ let pd=await cf('snapshot',{carId:'price-deal'});
+ pd=await cf('set_terms',{carId:'price-deal',expectedRevision:pd.termsRevision,terms:'fixed_amount',fixedAmountCents:4200000,requestId:req()});
+ assert.equal(Number(pd.car.purchase_price),42000,'take back is the bought-for price');
+ pd=await cf('set_terms',{carId:'price-deal',expectedRevision:pd.termsRevision,terms:'profit_split',dealerBasisPoints:5000,requestId:req()});
+ assert.equal(Number(pd.car.purchase_price),50000,'profit sharing: back to the price at opening');
+ await db.query("insert into payments(id,car_id,type,status,amount,recipient_type,recipient_name) values('old-payout','price-deal','consignment_payout','pending',24044.78,'dealer','2TN')");
+ const delSql=readFileSync(new URL('./fixtures-delete-old-payout.sql',import.meta.url),'utf8').replace("'1785125634276-pdfy8xhxh'","'price-deal'");
+ await assert.rejects(()=>db.exec("delete from payments where id='old-payout'"),/HISTORY_LOCKED|IMMUTABLE/);
+ await db.exec(delSql);
+ assert.equal((await db.query("select count(*)::int n from payments where id='old-payout'")).rows[0].n,0,'old payout removed');
+ await assert.rejects(()=>db.exec(delSql),/EXPECTED_ONE_DEALER_PAYOUT_FOUND_0/,'second run changes nothing');
+ console.log('PASS save deal sets bought-for; old unpaid dealer payout removed safely');
  console.log('PASS undo dealer deal: Save deal with no reason and no history, Undo removes the approve books entry and unpaid payout, approve again works, refused once the dealer is paid');
  console.log('PASS undo money received: Director only, bank line removed, books entry cancelled, loan line from the same press removed, car back to waiting, reference reusable, replay-safe');
  if(db.isPostgres){

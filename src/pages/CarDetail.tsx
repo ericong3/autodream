@@ -71,6 +71,7 @@ import DeleteConfirmModal from '../components/DeleteConfirmModal';
 import { formatRM, formatMileage, generateId, shortName } from '../utils/format';
 import { generateDeliveryPayments, generateMiscCostPayment, generatePanelChargePayment, generateRepairPayment, calcCarNetProfitBreakdown, calcConsignmentSettlement } from '../utils/generatePayments';
 import { consignmentBasisPoints } from '../../shared/consignmentRules.mjs';
+import { consignmentRequest } from '../lib/consignmentFinance';
 import { completeRepairJob } from '../utils/completeRepair';
 import { recordInvestorMiscCost } from '../utils/completeInvestorMisc';
 import TradeInFundingChoice from '../components/TradeInFundingChoice';
@@ -724,6 +725,8 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
   const netProfit = car.consignment ? calcCarNetProfitBreakdown(car,customers,repairs).netProfit : car.isStaffSale ? 0 : _profitBeforeComm - _commission - _intakeCommission - _sourceCommission;
   const consignmentResult = car.consignment ? calcConsignmentSettlement(car,customers,repairs) : null;
   const consignmentTermsLocked = car.consignmentFinanceOpen || payments.some(p=>p.carId===car.id&&p.type==='consignment_payout'&&(p.status==='transferred'||(p.bankPaidCents??0)>0));
+  // Deal open but not approved: Edit car changes the deal through Save deal (Director).
+  const dealEditable = isDirector && !!car.consignmentFinanceOpen && !car.consignmentSettlement && !payments.some(p=>p.carId===car.id&&p.type==='consignment_payout'&&(p.status==='transferred'||(p.bankPaidCents??0)>0));
 
   // Checklist helpers
   const checklist: ChecklistItem[] = car.checklistItems ?? DEFAULT_CHECKLIST_LABELS.map((label, i) => ({
@@ -757,7 +760,8 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
     if (!editForm.consignment && !priceFromRecordPurchase && (!editForm.purchasePrice || editForm.purchasePrice <= 0)) e.purchasePrice = 'Required';
     if (editForm.salesCommission != null && (!Number.isFinite(editForm.salesCommission) || editForm.salesCommission < 0 || editForm.salesCommission > 100000 || Math.abs(editForm.salesCommission * 100 - Math.round(editForm.salesCommission * 100)) > 0.00001)) e.salesCommission = 'Enter an amount from 0 to 100,000 with at most 2 decimal places.';
     if(editForm.consignment?.terms==='profit_split'){try{consignmentBasisPoints(editForm.consignment.splitPercent??50);}catch{e.consignment='Enter a dealer percentage from 0 to 100, with at most two decimal places.';}}
-    if(consignmentTermsLocked && (JSON.stringify(editForm.consignment)!==JSON.stringify(car.consignment)||editForm.purchasePrice!==car.purchasePrice||editForm.settlementAmount!==car.settlementAmount))e.consignment='This dealer settlement has payments. Review a correction before changing its agreed terms.';
+    if(dealEditable && (editForm.settlementAmount!==car.settlementAmount||editForm.consignment?.dealer!==car.consignment?.dealer||!editForm.consignment))e.consignment='The dealer and the loan are fixed once the deal is open.';
+    else if(!dealEditable && consignmentTermsLocked && (JSON.stringify(editForm.consignment)!==JSON.stringify(car.consignment)||editForm.purchasePrice!==car.purchasePrice||editForm.settlementAmount!==car.settlementAmount))e.consignment='This dealer settlement has payments. Review a correction before changing its agreed terms.';
     setEditErrors(e);
     if (Object.keys(e).length > 0) return;
     setShowEditModal(false);
@@ -767,6 +771,21 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
     const savedConsignment = editForm.consignment?.terms === 'fixed_amount' && (editForm.purchasePrice!==car.purchasePrice || car.consignment?.terms!=='fixed_amount' || editForm.consignment.fixedAmount==null)
       ? { ...editForm.consignment, fixedAmount: editForm.purchasePrice || 0 }
       : editForm.consignment;
+    if (dealEditable && savedConsignment) {
+      const t = savedConsignment.terms === 'profit_split' ? 'profit_split' : 'fixed_amount';
+      const changed = t !== car.consignment?.terms || (t === 'fixed_amount' ? Math.round((editForm.purchasePrice || 0) * 100) !== Math.round(car.purchasePrice * 100) : (savedConsignment.splitPercent ?? 50) !== (car.consignment?.splitPercent ?? 50));
+      try {
+        if (changed) {
+          const snap = await consignmentRequest<{ termsRevision?: string }>('snapshot', { carId: car.id });
+          const saved = await consignmentRequest<{ payments?: Record<string, unknown>[]; car?: Record<string, unknown> }>('set_terms', { carId: car.id, expectedRevision: snap.termsRevision, terms: t, requestId: crypto.randomUUID(), ...(t === 'profit_split' ? { dealerBasisPoints: consignmentBasisPoints(savedConsignment.splitPercent ?? 50) } : { fixedAmountCents: Math.round((editForm.purchasePrice || 0) * 100) }) });
+          if (currentUser) useStore.getState().applyCompanyBankPayment(currentUser.id, { payments: saved.payments ?? [], journals: [], ...(saved.car ? { car: saved.car } : {}) });
+        }
+        const { consignment: _c, purchasePrice: _p, settlementAmount: _s, ...rest } = editForm;
+        await updateCar(car.id, rest);
+      } catch (err) { setShowEditModal(true); toast.error('Car not saved: ' + (err instanceof Error ? err.message : 'please try again.')); return; }
+      toast.success('Car saved.');
+      return;
+    }
     try { await updateCar(car.id, { ...editForm, consignment: savedConsignment }); }
     catch (err) { setShowEditModal(true); toast.error('Car not saved: ' + (err instanceof Error ? err.message : 'please try again.')); return; }
     // A calculation change must not silently rewrite an existing dealer bill.
@@ -2935,7 +2954,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
                   </GField>
                   {priceField(ef.consignment.terms === 'fixed_amount' ? 'Amount we pay them (RM)' : 'Purchase price (RM)')}
                   {ef.consignment.terms === 'profit_split' && <GField label="Dealer's share of profit (%)">
-                    <input type="number" min={0} max={100} step="0.01" disabled={!isDirector || consignmentTermsLocked} className={`${gInput(editErrors.consignment)} g-num`} value={ef.consignment.splitPercent ?? 50} onChange={(e) => set({ consignment: { ...ef.consignment!, splitPercent: Number(e.target.value) } })} />
+                    <input type="number" min={0} max={100} step="0.01" disabled={!isDirector || (consignmentTermsLocked && !dealEditable)} className={`${gInput(editErrors.consignment)} g-num`} value={ef.consignment.splitPercent ?? 50} onChange={(e) => set({ consignment: { ...ef.consignment!, splitPercent: Number(e.target.value) } })} />
                   </GField>}
                 </GGrid>
               </div>}
