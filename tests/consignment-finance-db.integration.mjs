@@ -592,6 +592,35 @@ try{
  assert.equal((await db.query("select count(*)::int n from payments where id='old-payout'")).rows[0].n,0,'old payout removed');
  await assert.rejects(()=>db.exec(delSql),/EXPECTED_ONE_DEALER_PAYOUT_FOUND_0/,'second run changes nothing');
  console.log('PASS save deal sets bought-for; old unpaid dealer payout removed safely');
+ // Dealer took PART of the loan, the rest came to us (20261209030000). Loan 87,000:
+ // dealer took 80,000, bank kept 500, 6,500 came into our account.
+ const tookOld=(await db.query("select car_id,loan_cents,charge_cents,dealer_cents from uc_consignment_dealer_loans order by car_id")).rows;
+ await db.exec(migration('20261209030000_dealer_took_part.sql'));
+ assert.deepEqual((await db.query("select car_id,loan_cents,charge_cents,dealer_cents,us_cents from uc_consignment_dealer_loans order by car_id")).rows,tookOld.map(r=>({...r,us_cents:0})),'rows saved before keep us = 0');
+ assert.equal((await cf('snapshot',{carId:'took-case'})).dealerLoan.usCents,0);
+ await makeCase('took-part',{terms:'fixed_amount',price:97000,booking:10000,loan:87000,purchase:82000});
+ const tp0=await cf('snapshot',{carId:'took-part'});const tpLine=tp0.case.loan_cents;assert.equal(tpLine,8700000);
+ const tpData=(extra={})=>({carId:'took-part',loanCents:8700000,chargeCents:50000,chargeLabel:'Loan charge · Sample Bank',usCents:650000,takenOn:'2026-11-08',requestId:req(),...extra});
+ await assert.rejects(()=>cf('dealer_took_loan',tpData({usCents:8700000})),/INVALID/,'dealer must take something');
+ await assert.rejects(()=>cf('dealer_took_loan',tpData({usCents:-1})),/INVALID/);
+ await assert.rejects(()=>cf('dealer_took_loan',tpData({usCents:'650000'})),/INVALID/);
+ const tpSum=async acct=>Number((await db.query("select coalesce(sum(((l->>'debit')::numeric-(l->>'credit')::numeric)*100),0) s from journal_entries j cross join lateral jsonb_array_elements(j.lines) l where j.car_id='took-part' and not coalesce(j.voided,false) and l->>'accountId'=$1",[acct])).rows[0].s);
+ const tpBefore={clr:await tpSum('acct-consign-clearing'),inv:await tpSum('acct-inv-own'),ar:await tpSum('acct-ar')};
+ const tpSaved=tpData(),tp=await cf('dealer_took_loan',tpSaved);
+ assert.equal(tp.dealerLoan.dealerCents,8000000);assert.equal(tp.dealerLoan.usCents,650000);assert.equal(tp.dealerLoan.chargeCents,50000);
+ assert.equal(tp.car.money_received,false,'our part is not in yet');assert.equal(tp.car.disbursement_status,'processing');
+ const tpLoan=tp.payments.find(p=>p.id===tp.case.loan_payment_id);assert.equal(tpLoan.status,'pending');assert.equal(tpLoan.bank_paid_cents,8700000-650000,'only our 6,500 still to receive');
+ assert.equal((await cf('dealer_took_loan',tpSaved)).dealerLoan.usCents,650000,'replay-safe');
+ assert.equal(await tpSum('acct-consign-clearing')-tpBefore.clr,8000000);assert.equal(await tpSum('acct-inv-own')-tpBefore.inv,50000);
+ assert.equal(await tpSum('acct-ar')-tpBefore.ar,-(8700000-650000),'loan line cleared except our 6,500');
+ // Our 6,500 is recorded like any money received; more than that is refused.
+ const tpBody={carId:'took-part',amountCents:650000,receivedOn:'2026-11-09',bankAccountId:bankData().bankAccountId,requestId:req()};
+ await assert.rejects(()=>moneyIn('d','record',{...tpBody,requestId:req(),amountCents:650001,loanPaymentId:tpLoan.id,deductions:[{label:'Bank fee',group:'bank_fee',amountCents:1}]}),/PAYMENT_EXCEEDS_BALANCE/);
+ const tpIn=(await moneyIn('d','record',tpBody)).entry;assert.equal(tpIn.amountCents,650000);
+ const tpReview=(await cf('snapshot',{carId:'took-part'})).review;assert.equal(tpReview.dealerHeldCents,8000000);assert.equal(tpReview.dealerPayableCents,200000,'dealer is owed only 82,000 - 80,000');
+ for(const j of (await db.query("select id,lines from journal_entries where car_id='took-part' and not coalesce(voided,false)")).rows){const d=j.lines.reduce((s,l)=>s+Math.round(Number(l.debit)*100),0),c=j.lines.reduce((s,l)=>s+Math.round(Number(l.credit)*100),0);assert.equal(d,c,j.id);}
+ await db.exec('set role service_role');try{assert.ok((await db.query("select * from uc_private_payment_rows where car_id='took-part'")).rows.length>=2);}finally{await db.exec('reset role');}
+ console.log('PASS dealer took part of the loan: rest stays on the loan line for our bank, car processing until it comes, dealer payout less what it took, balanced books, older rows unchanged');
  console.log('PASS undo dealer deal: Save deal with no reason and no history, Undo removes the approve books entry and unpaid payout, approve again works, refused once the dealer is paid');
  console.log('PASS undo money received: Director only, bank line removed, books entry cancelled, loan line from the same press removed, car back to waiting, reference reusable, replay-safe');
  if(db.isPostgres){

@@ -39,34 +39,34 @@ try{
    return route.fulfill({json:{data:[]}});
   });
 
-  // Deal not open yet: the button asks to open the dealer deal first.
+  // Deal not open yet: no "Dealer took" in the loan form (the deal must be open first).
   await page.goto(server.resolvedUrls.local[0]+'tests/dealer-took-loan-ui/index.html?deal=closed');
   const row=name=>page.locator('.cs-row').filter({has:page.getByText(name,{exact:true})});
-  await row('Bank loan · Sample Capital').getByRole('button',{name:'Dealer took it'}).click();
-  await page.getByText('Open the deal with Sample Motor first.').waitFor();
-  assert.equal(await page.getByRole('button',{name:'Go to Dealer deal'}).count(),1);
+  assert.equal(await page.getByRole('button',{name:'Dealer took it'}).count(),0,'no separate Dealer took it button');
 
-  // Deal open: key the loan, the charge and the date.
+  // Deal open: Mark received → the loan form → "Sample Motor took" chip.
+  // Sample Capital lent 74,800 (8.48 above the deal), kept 1,500; Sample Motor got 73,300; nothing came to us.
   await page.goto(server.resolvedUrls.local[0]+'tests/dealer-took-loan-ui/index.html');
   const loanRow=row('Bank loan · Sample Capital');
-  await loanRow.getByRole('button',{name:'Dealer took it'}).click();
-  const form=page.getByRole('group',{name:'Dealer took the loan'});
-  assert.equal(await form.getByLabel('Loan from Sample Capital (RM)').inputValue(),'74800.00');
-  await form.getByLabel('Sample Capital took off (RM)').fill('1,500');
-  await form.getByLabel('Paid to Sample Motor on').fill('2026-11-08');
-  await form.getByText('RM 73,300.00').waitFor();
+  await loanRow.getByRole('button',{name:'Mark received'}).click();
+  await page.getByLabel('Amount received').fill('0');
+  await page.getByRole('button',{name:'+ Sample Motor took'}).click();
+  await page.getByLabel('Amount for Sample Motor took').fill('73300');
+  await page.getByRole('button',{name:'+ Bank fee'}).click();
+  await page.getByLabel('Amount for Bank fee').fill('1500');
+  await page.getByText('RM 8.48 above the deal · customer refund').waitFor();
   if(tag==='phone')assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'no sideways scroll');
   if(shots)await page.screenshot({path:join(shots,`${tag==='pc'?1:3}-${tag}-dealer-took-form.png`),fullPage:tag==='phone'});
-  await form.getByRole('button',{name:'Save'}).click();
+  await page.getByRole('button',{name:/^Save/}).click();
   await loanRow.getByText('Taken by Sample Motor · 8 Nov 2026').waitFor();
   await loanRow.getByText('Sample Motor got RM 73,300.00 · bank took RM 1,500.00').waitFor();
   assert.equal(await loanRow.getByRole('button').count(),0,'no more loan buttons');
   assert.equal(sent.length,1);
-  const {requestId,...rest}=sent[0];
-  assert.match(requestId,/^[0-9a-f-]{36}$/);
-  assert.deepEqual(rest,{scope:'consignment_finance',action:'dealer_took_loan',carId:'c1',loanCents:7480000,chargeCents:150000,takenOn:'2026-11-08',chargeLabel:'Loan charge · Sample Capital'});
+  const {requestId,takenOn,...rest}=sent[0];
+  assert.match(requestId,/^dealer_took_[0-9a-f]{32}$/);
+  assert.deepEqual(rest,{scope:'consignment_finance',action:'dealer_took_loan',carId:'c1',loanCents:7480000,chargeCents:150000,usCents:0,chargeLabel:'Bank fee'});
   if(shots)await page.screenshot({path:join(shots,`${tag==='pc'?2:4}-${tag}-dealer-took-saved.png`),fullPage:tag==='phone'});
   await page.close();
  }
- console.log('PASS isolated real-browser dealer took the loan: asks to open the deal first; sends loan 74,800, charge 1,500 and the date; the loan line shows Taken by the dealer with what it got; PC and phone. All outside calls blocked.');
+ console.log('PASS isolated real-browser dealer took the loan: no separate button; Mark received form has the dealer chip; sends loan 74,800 (8.48 refund), charge 1,500, nothing to us; the loan line shows Taken by the dealer with what it got; PC and phone. All outside calls blocked.');
 }finally{await browser?.close();await server.close();}

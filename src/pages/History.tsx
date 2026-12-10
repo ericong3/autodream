@@ -352,7 +352,10 @@ export default function History() {
   };
 
   const handleMoneyStatusClick = (car: typeof cars[0]) => {
-    if(companyBankPaymentsEnabled && car.consignment){navigate(`/inventory/${car.id}`);return;}
+    // Company bank on: one window for every loan car (own or dealer). Mark processing is a button
+    // inside it, never a silent change on the card.
+    if (companyBankPaymentsEnabled && !car.moneyReceived && !(car.investorFunded || car.investorId) && getPaymentType(car).type !== 'cash') { openDisbursalModal(car); return; }
+    if (companyBankPaymentsEnabled && car.consignment) { navigate(`/inventory/${car.id}`); return; }
     if (car.moneyReceived) { navigate(`/history/${car.id}`); return; }
     const { type } = getPaymentType(car);
     if (type === 'loan' || type === 'consignment') {
@@ -869,7 +872,7 @@ export default function History() {
       </div>
       {/* ── Disbursement Modal ── */}
       {(() => {
-        if (companyBankPaymentsEnabled) { const selected = cars.find(c => c.id === disbursalCarId); if(selected?.outgoingConsignment&&currentUser?.role==='director'){const dealerBill=payments.find(p=>p.carId===selected.id&&p.type==='consignment_collection'&&p.status==='pending'&&!p.obligationReplaced);if(dealerBill)return <CompanyBankReceiptDialog key={currentUser.id+':'+dealerBill.id} payment={dealerBill} actorId={currentUser.id} onClose={()=>setDisbursalCarId(null)}/>;} if(selected&&((selected.consignment&&!selected.consignmentFinanceOpen)||selected.outgoingConsignment||selected.investorFunded||selected.investorId))return <Modal isOpen title="Record money received" onClose={()=>setDisbursalCarId(null)}><p className="text-sm text-gray-300">Open this car’s investor or consignment settlement workflow to record the bank receipt. No collection has been recorded.</p></Modal>; return selected && currentUser ? <CompanyLoanReceiptStart key={currentUser.id + ':' + selected.id} car={selected} actorId={currentUser.id} expectedAmount={Number(disbursalForm.expected) || undefined} onClose={() => { setDisbursalCarId(null); setDisbursalDealInfo(null); }} /> : null; }
+        if (companyBankPaymentsEnabled) { const selected = cars.find(c => c.id === disbursalCarId); if(selected?.outgoingConsignment&&currentUser?.role==='director'){const dealerBill=payments.find(p=>p.carId===selected.id&&p.type==='consignment_collection'&&p.status==='pending'&&!p.obligationReplaced);if(dealerBill)return <CompanyBankReceiptDialog key={currentUser.id+':'+dealerBill.id} payment={dealerBill} actorId={currentUser.id} onClose={()=>setDisbursalCarId(null)}/>;} if(selected&&(selected.outgoingConsignment||selected.investorFunded||selected.investorId))return <Modal isOpen title="Record money received" onClose={()=>setDisbursalCarId(null)}><p className="text-sm text-gray-300">Open this car’s investor or consignment settlement workflow to record the bank receipt. No collection has been recorded.</p></Modal>; return selected && currentUser ? <CompanyLoanReceiptStart key={currentUser.id + ':' + selected.id} car={selected} actorId={currentUser.id} expectedAmount={Number(disbursalForm.expected) || undefined} onClose={() => { setDisbursalCarId(null); setDisbursalDealInfo(null); }} /> : null; }
         const expectedNum = Number(disbursalForm.expected || 0);
         const actualNum = Number(disbursalForm.actual || 0);
         const remaining = expectedNum > 0 ? expectedNum - actualNum : 0;

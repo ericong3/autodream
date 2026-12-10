@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, ChevronRight, Paperclip } from 'lucide-react';
 import type { Car, Payment } from '../types';
 import Modal from './Modal';
 import { useStore } from '../store';
 import { companyBankRequest, paymentBalanceCents } from '../lib/companyBankPayments';
 import { formatCents, parseRinggit, useInvestorQuery, type Bank } from '../lib/investorFinance';
+import { consignmentRequest } from '../lib/consignmentFinance';
 import { DEDUCTION_GROUPS, moneyRequest, uploadMoneySlip, type DeductionGroup, type MoneyEntry } from '../lib/moneyReceived';
 
 /** A bank loan being marked received: what is still owed, and what a deduction can pay or match. */
@@ -12,8 +13,10 @@ export type LoanContext = {
   paymentId: string; leftCents: number;
   bills: { id: string; label: string; leftCents: number }[];
   addOns: { label: string; amountCents: number }[];
+  /** Dealer deal still open and the loan untouched: the dealer may have taken some or all of it. */
+  dealer?: { name: string; onSaved: () => void };
 };
-type DedLine = { key: string; label: string; group: DeductionGroup; amount: string; billId: string };
+type DedLine = { key: string; label: string; group: DeductionGroup; amount: string; billId: string; dealer?: boolean };
 let lineKey = 0;
 
 const today = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
@@ -78,7 +81,7 @@ export const loanBills = (payments: Payment[], carId: string): LoanContext['bill
 const field = 'input w-full rounded-xl px-3 text-[15px] h-12';
 
 /** One form for money received, from the car page, the Sales card and To pay. */
-export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents, defaultNote, loan }: { car: Car; actorId: string; onClose: () => void; onSaved: () => void; defaultAmountCents?: number; defaultNote?: string; loan?: LoanContext }) {
+export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents, defaultNote, loan, top }: { car: Car; actorId: string; onClose: () => void; onSaved: () => void; defaultAmountCents?: number; defaultNote?: string; loan?: LoanContext; top?: ReactNode }) {
   const banks = useInvestorQuery<{ banks: Bank[] }>(`company-banks:${actorId}`, () => companyBankRequest('banks'));
   const [amount, setAmount] = useState(defaultAmountCents ? (defaultAmountCents / 100).toFixed(2) : ''), [day, setDay] = useState(today()), [bankId, setBankId] = useState(''), [reference, setReference] = useState(''), [note, setNote] = useState(defaultNote ?? '');
   const [file, setFile] = useState<File | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [savedId, setSavedId] = useState<string | null>(null);
@@ -88,40 +91,49 @@ export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents
   const list = banks.data?.banks ?? [];
   const bank = bankId || (list.length === 1 ? list[0].id : '');
   const chosen = list.find((b) => b.id === bank);
-  const cents = parseRinggit(amount);
   // Bank loan: what was taken out before the money reached us.
   const [lines, setLines] = useState<DedLine[]>([]);
   const setLine = (key: string, patch: Partial<DedLine>) => setLines((ls) => ls.map((l) => l.key === key ? { ...l, ...patch } : l));
+  const dealerLine = loan?.dealer ? lines.find((l) => l.dealer) : undefined;
+  // The dealer may have taken all of it: then nothing came to us and the amount is RM 0.
+  const cents = /^\s*0*(\.0*)?\s*$/.test(amount) ? (loan ? 0 : null) : parseRinggit(amount);
   const lineCents = lines.map((l) => parseRinggit(l.amount) ?? 0);
   const dedTotal = lineCents.reduce((s, n) => s + n, 0);
-  const toExplain = loan && cents ? loan.leftCents - cents : 0;
-  const less = !!loan && !!cents && toExplain > 0;
-  const over = !!loan && !!cents && toExplain < 0;
+  const toExplain = loan && cents !== null ? loan.leftCents - cents : 0;
+  const less = !!loan && cents !== null && toExplain > 0;
+  const over = !!loan && cents !== null && toExplain < 0;
+  const [dealerDone, setDealerDone] = useState(false);
+  const dealerRequest = useRef('dealer_took_' + crypto.randomUUID().replace(/-/g, ''));
   // A blank name takes the group's name ("Bank fee"); only "Other" needs one typed.
   const nameOf = (l: DedLine) => l.label.trim() || (l.group !== 'other' ? DEDUCTION_GROUPS.find((g) => g.id === l.group)?.label ?? '' : '');
   const linesOk = lines.every((l, i) => nameOf(l) && lineCents[i] > 0 && (!l.billId || lineCents[i] <= (loan?.bills.find((b) => b.id === l.billId)?.leftCents ?? 0)));
-  const explained = less && !later && lines.length > 0 && linesOk && dedTotal === toExplain;
+  // With the dealer, the bank may have lent a little more than the deal: that part is the customer's refund.
+  const explained = less && !later && lines.length > 0 && linesOk && (dedTotal === toExplain || (!!dealerLine && dedTotal > toExplain));
   const sendLines = less && !later && lines.length > 0;
   // Deductions bigger than the gap: the amount keyed is likely the whole loan, not what reached the bank.
-  const sentCents = less && !later && lines.length && dedTotal > toExplain && loan!.leftCents - dedTotal > 0 ? loan!.leftCents - dedTotal : 0;
+  const sentCents = less && !later && !dealerLine && lines.length && dedTotal > toExplain && loan!.leftCents - dedTotal > 0 ? loan!.leftCents - dedTotal : 0;
   const usedBills = new Set(lines.map((l) => l.billId).filter(Boolean));
-  const matchBill = (c: number | null, skip: Set<string>) => c && loan ? loan.bills.find((b) => b.leftCents === c && !skip.has(b.id))?.id ?? '' : '';
-  const addLine = (group: DeductionGroup) => setLines((ls) => {
+  // With the dealer's share in the lines, charges are one cost on the car (no bill to pay from them).
+  const matchBill = (c: number | null, skip: Set<string>) => c && loan && !dealerLine ? loan.bills.find((b) => b.leftCents === c && !skip.has(b.id))?.id ?? '' : '';
+  const addLine = (group: DeductionGroup, dealer?: boolean) => setLines((ls) => {
     const used = ls.reduce((s, l) => s + (parseRinggit(l.amount) ?? 0), 0);
     const rest = toExplain - used;
-    return [...ls, { key: 'l' + (++lineKey), label: '', group, amount: rest > 0 ? (rest / 100).toFixed(2) : '', billId: matchBill(rest > 0 ? rest : null, new Set(ls.map((l) => l.billId).filter(Boolean))) }];
+    const fresh = { key: 'l' + (++lineKey), label: dealer ? `${loan?.dealer?.name ?? 'Dealer'} took` : '', group, amount: rest > 0 ? (rest / 100).toFixed(2) : '', billId: dealer ? '' : matchBill(rest > 0 ? rest : null, new Set(ls.map((l) => l.billId).filter(Boolean))), dealer };
+    return dealer ? [fresh, ...ls.map((l) => ({ ...l, billId: '' }))] : [...ls, fresh];
   });
-  const why = !cents || cents <= 0 ? 'Type the amount received'
+  const why = cents === null || (cents <= 0 && !less) ? 'Type the amount received'
     : over ? 'More than the loan still to receive. Check the amount.'
-    : less && !later && !explained ? `Explain the ${formatCents(toExplain)}, or tap “rest comes later”`
+    : less && !later && !explained ? (cents === 0 && !dealerLine ? (loan?.dealer ? `Tap “${loan.dealer.name} took”, or type the amount received` : 'Type the amount received') : `Explain the ${formatCents(toExplain)}, or tap “rest comes later”`)
+    : cents === 0 && !dealerLine ? 'Type the amount received'
     : !day || day > today() ? 'The date can’t be after today'
-    : !bank ? 'Choose the bank' : '';
+    : cents > 0 && !bank ? 'Choose the bank' : '';
   const ready = !why && !busy;
   let pill: { text: string; cls: string } | null = null;
   if (less && !later) {
     const left = toExplain - dedTotal;
     pill = !lines.length ? { text: 'Not explained yet', cls: 'bg-[#2A2210] text-[#F3C969]' }
       : left > 0 ? { text: `${formatCents(left)} still to explain`, cls: 'bg-[#2A2210] text-[#F3C969]' }
+      : left < 0 && dealerLine && linesOk ? { text: `${formatCents(-left)} above the deal · customer refund`, cls: 'bg-sky-950 text-sky-300' }
       : left < 0 ? { text: `${formatCents(-left)} too much`, cls: 'bg-red-950 text-red-300' }
       : !linesOk ? { text: 'Check each line', cls: 'bg-[#2A2210] text-[#F3C969]' }
       : { text: 'All explained ✓', cls: 'bg-emerald-950 text-emerald-300' };
@@ -130,9 +142,23 @@ export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents
   const save = async () => {
     setBusy(true); setError('');
     try {
+      // The dealer's share first (with the charges); then only what came to us is money in.
+      if (loan?.dealer && dealerLine && sendLines && !dealerDone) {
+        const charges = lines.filter((l) => !l.dealer);
+        const chargeCents = charges.reduce((s, l) => s + (parseRinggit(l.amount) ?? 0), 0);
+        const label = charges.map(nameOf).join(' + ').slice(0, 120);
+        const saved = await consignmentRequest<{ payments?: unknown[]; journals?: unknown[]; car?: Record<string, unknown> }>('dealer_took_loan', {
+          carId: car.id, loanCents: (cents ?? 0) + lineCents.reduce((s, n) => s + n, 0), chargeCents, ...(chargeCents > 0 ? { chargeLabel: label || 'Loan charge' } : {}),
+          usCents: cents ?? 0, takenOn: day, requestId: dealerRequest.current,
+        });
+        if (!same()) return;
+        useStore.getState().applyCompanyBankPayment(actorId, { payments: (saved.payments ?? []) as never, journals: (saved.journals ?? []) as never, ...(saved.car ? { car: saved.car } : {}) });
+        setDealerDone(true); loan.dealer.onSaved();
+        if (!cents) { onSaved(); onClose(); return; }
+      }
       let id = savedId;
       if (!id) {
-        const deductions = loan && sendLines ? { loanPaymentId: loan.paymentId, deductions: lines.map((l, i) => ({ label: nameOf(l), group: l.group, amountCents: lineCents[i], ...(l.billId ? { paymentId: l.billId } : {}) })) } : {};
+        const deductions = loan && sendLines && !dealerLine ? { loanPaymentId: loan.paymentId, deductions: lines.map((l, i) => ({ label: nameOf(l), group: l.group, amountCents: lineCents[i], ...(l.billId ? { paymentId: l.billId } : {}) })) } : {};
         const r = await moneyRequest<{ entry: MoneyEntry }>('record', { carId: car.id, amountCents: cents, receivedOn: day, bankAccountId: bank, ...(reference.trim() ? { bankReference: reference.trim() } : {}), ...(note.trim() ? { note: note.trim() } : {}), ...deductions, requestId: requestId.current });
         id = r.entry.id; setSavedId(id); onSaved();
         // Deductions add or pay bills on the car: refresh them for the profit and bills.
@@ -146,11 +172,13 @@ export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not save. Try again.'); }
     finally { setBusy(false); }
   };
-  const locked = !!savedId;
+  const locked = !!savedId || dealerDone;
+  const retryMoney = dealerDone && !savedId;
   return (
     <Modal isOpen onClose={onClose} title={loan ? 'Loan money received' : 'Money received'}>
       <div className="space-y-[18px]">
         <p className="text-sm text-gray-400 -mt-1">{car.make} {car.model}{car.carPlate ? ` · ${car.carPlate}` : ''}</p>
+        {top}
         {(error || banks.error) && <p role="alert" className="text-sm text-red-400">{error || banks.error?.message}</p>}
         {loan && <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#EAB820]/35 bg-[#1C1A12] px-4 py-3.5">
           <span className="text-[13px] text-[#D6CFB8]">Loan still to receive</span>
@@ -183,8 +211,9 @@ export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents
             <p className="text-sm text-[#D6CFB8]">{formatCents(toExplain)} stays to receive later.</p>
             {!locked && <button type="button" className="h-9 rounded-full border border-white/15 px-3 text-[13px] text-white" onClick={() => setLater(false)}>Undo</button>}
           </div> : <>
-            <p className="text-[13px] text-[#D6CFB8]">What did the bank take off? Tap one.</p>
+            <p className="text-[13px] text-[#D6CFB8]">{loan.dealer && !dealerLine ? 'Where did the rest go? Tap one.' : 'What did the bank take off? Tap one.'}</p>
             {!locked && <div className="flex flex-wrap gap-2">
+              {loan.dealer && !dealerLine && <button type="button" className="h-10 rounded-full border border-[#EAB820]/50 bg-[#EAB820]/10 px-3.5 text-sm font-semibold text-[#EAB820]" onClick={() => addLine('other', true)}>+ {loan.dealer.name} took</button>}
               {DEDUCTION_GROUPS.map((g) => <button key={g.id} type="button" className="h-10 rounded-full border border-white/15 bg-white/[0.04] px-3.5 text-sm text-white hover:border-[#EAB820]/60" onClick={() => addLine(g.id)}>+ {g.label}</button>)}
             </div>}
             {lines.map((l, i) => {
@@ -192,14 +221,14 @@ export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents
               const addOn = loan.addOns.find((a) => a.amountCents === lineCents[i]);
               return <div key={l.key} className="space-y-1.5">
                 <div className="flex items-center gap-2">
-                  {l.group === 'other'
+                  {l.group === 'other' && !l.dealer
                     ? <input aria-label="What was it" className="input flex-1 min-w-0 rounded-xl px-3 h-11 text-[15px]" placeholder="What was it?" maxLength={120} value={l.label} disabled={locked} onChange={(e) => setLine(l.key, { label: e.target.value })} />
                     : <span className="flex-1 min-w-0 text-[15px] text-white truncate">{nameOf(l)}</span>}
                   <input aria-label={`Amount for ${nameOf(l) || 'deduction'}`} inputMode="decimal" className="input shrink-0 rounded-xl px-3 h-11 text-[15px] font-semibold text-right" style={{ width: '7.25rem' }} placeholder="0.00" value={l.amount} disabled={locked}
                     onChange={(e) => { const v = e.target.value; const c = parseRinggit(v); setLine(l.key, { amount: v, ...(!l.billId && c ? { billId: matchBill(c, usedBills) } : {}) }); }} />
                   {!locked && <button type="button" aria-label="Remove" className="w-11 h-11 shrink-0 rounded-xl text-gray-400 hover:text-white" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}>×</button>}
                 </div>
-                {loan.bills.length > 0 && <select aria-label="Pays a bill" className="input w-full rounded-lg px-2 py-1.5 text-xs" value={l.billId} disabled={locked} onChange={(e) => setLine(l.key, { billId: e.target.value })}>
+                {loan.bills.length > 0 && !dealerLine && <select aria-label="Pays a bill" className="input w-full rounded-lg px-2 py-1.5 text-xs" value={l.billId} disabled={locked} onChange={(e) => setLine(l.key, { billId: e.target.value })}>
                   <option value="">New cost on this car</option>
                   {loan.bills.filter((b) => b.id === l.billId || !usedBills.has(b.id)).map((b) => <option key={b.id} value={b.id}>Pays: {b.label} · {formatCents(b.leftCents)}</option>)}
                 </select>}
@@ -215,7 +244,7 @@ export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents
           </>}
         </div>}
 
-        {file
+        {cents === 0 && loan ? null : file
           ? <div className="flex items-center gap-3 h-14 pl-4 pr-2 rounded-2xl border border-emerald-400/40 bg-emerald-950/60">
               <CheckCircle2 size={20} className="text-emerald-400 shrink-0" />
               <span className="flex-1 min-w-0 truncate text-[15px] text-emerald-100">{file.name}</span>
@@ -240,8 +269,8 @@ export function RecordMoney({ car, actorId, onClose, onSaved, defaultAmountCents
         </div>
 
         <div className="space-y-2">
-          <button type="button" className="btn-gold w-full h-[54px] rounded-2xl text-[17px] font-bold disabled:opacity-40" disabled={locked ? busy || !file : !ready} onClick={() => void save()}>
-            {busy ? 'Saving…' : locked ? 'Retry slip upload' : cents && cents > 0 ? `Save · ${formatCents(cents)}` : 'Save'}
+          <button type="button" className="btn-gold w-full h-[54px] rounded-2xl text-[17px] font-bold disabled:opacity-40" disabled={retryMoney ? busy : locked ? busy || !file : !ready} onClick={() => void save()}>
+            {busy ? 'Saving…' : locked && !retryMoney ? 'Retry slip upload' : cents && cents > 0 ? `Save · ${formatCents(cents)}` : 'Save'}
           </button>
           {!locked && why && <p className="text-[13px] text-[#F3C969] text-center">{why}</p>}
         </div>

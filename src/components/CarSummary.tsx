@@ -11,7 +11,8 @@ import { moneyRequest, type MoneyEntry } from '../lib/moneyReceived';
 import { loadCarCases, todoRequest, type CarCase, type DocTodoList } from '../lib/docTodo';
 import { RecordMoney, type LoanContext } from './MoneyReceivedPanel';
 import { CarClaims } from './ClaimReview';
-import DealerTookLoan, { type DealerLoan } from './DealerTookLoan';
+import type { DealerLoan } from './DealerTookLoan';
+import { dealerTookFor } from '../lib/dealerTook';
 import { consignmentRequest, type ConsignmentSnapshot } from '../lib/consignmentFinance';
 import { PANEL_TBC } from '../utils/tradeIn';
 import { getCommissionMonth, getSourcingMonth } from '../utils/generatePayments';
@@ -179,7 +180,6 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const entries = money.data?.entries ?? [];
   const consignmentIn = !!car.consignment && !car.outgoingConsignment;
   // Dealer deal: was the bank loan paid straight to the dealer?
-  const [dealerTook, setDealerTook] = useState(false);
   const dealerDeal = useInvestorQuery<ConsignmentSnapshot & { dealerLoan?: DealerLoan | null }>(
     consignmentIn && car.consignmentFinanceOpen && (director || admin) ? `consignment:${actorId}:${role}:${car.id}` : null,
     () => consignmentRequest('snapshot', { carId: car.id }));
@@ -218,6 +218,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
     paymentId, leftCents,
     bills: mine.filter((b) => ['repair', 'misc_cost', 'panel_charge'].includes(b.type) && b.status === 'pending' && paymentBalanceCents(b) > 0).map((b) => ({ id: b.id, label: [b.recipientName, b.description].filter(Boolean).join(' · ') || words(b.type), leftCents: paymentBalanceCents(b) })),
     addOns: (deal?.plus ?? []).map((a) => ({ label: a.label, amountCents: cents(a.amount) })),
+    dealer: dealerTookFor(car, dealerDeal.data, mine.find((p) => p.id === paymentId), () => { void dealerDeal.reload(); reload(); }),
   });
   const setupCents = setup === null ? null : parseRinggit(setup);
   const setupLoan = async () => {
@@ -362,15 +363,11 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const pieceAction = (piece: MoneyPiece): ReactNode => {
     if (piece.state !== 'waiting' && piece.state !== 'part') return null;
     if (piece.id === 'loan') {
-      // Dealer deal: the bank may pay the loan straight to the dealer.
-      const took = consignmentIn && !dealerLoan && (!loanItem || loanItem.left === cents(loanItem.p.amount))
-        ? <button type="button" className={ghostBtn} onClick={() => { setSetup(null); setDealerTook(true); }}>Dealer took it</button> : null;
       if (loanWaiting && moneyPlan) return <span className="flex flex-wrap gap-2">
         {moneyPlan.status === 'pending' && moneyPlan.onProcessing && <button type="button" className={ghostBtn} onClick={moneyPlan.onProcessing}>Mark processing</button>}
-        {took}
-        <button type="button" className={goldBtn} onClick={() => { setDealerTook(false); setSetupError(''); setSetup(moneyPlan.expected > 0 ? moneyPlan.expected.toFixed(2) : (piece.cents / 100).toFixed(2)); }}>Disbursed</button>
+        <button type="button" className={goldBtn} onClick={() => { setSetupError(''); setSetup(moneyPlan.expected > 0 ? moneyPlan.expected.toFixed(2) : (piece.cents / 100).toFixed(2)); }}>Disbursed</button>
       </span>;
-      if (loanItem && !loanItem.covered) return <span className="flex flex-wrap gap-2">{took}
+      if (loanItem && !loanItem.covered) return <span className="flex flex-wrap gap-2">
         <button type="button" className={goldBtn} onClick={() => setRecording({ amountCents: loanItem.left, note: piece.label, loan: loanContext(loanItem.p.id, loanItem.left) })}>Mark received</button></span>;
       return null;
     }
@@ -505,9 +502,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                   <p className={`cs-num text-sm font-semibold whitespace-nowrap ${piece.state === 'not_money' ? 'text-gray-400' : 'text-white'}`}>{piece.state === 'pay_back' || piece.state === 'paid_back' ? '− ' : ''}{formatCents(piece.cents)}</p>
                   {director && pieceAction(piece)}
                 </div>{piece.id === 'loan' && loanSetupBox}
-                {piece.id === 'loan' && dealerTook && <DealerTookLoan car={car} actorId={actorId} bank={moneyDeal?.loan?.bank ?? moneyPlan?.bank ?? 'Bank'} loanCents={moneyDeal?.loan?.cents ?? piece.cents}
-                  onCancel={() => setDealerTook(false)} onOpenDeal={() => { setDealerTook(false); setView('dealer'); }}
-                  onDone={() => { setDealerTook(false); void dealerDeal.reload(); reload(); }} />}</Fragment>)}
+                </Fragment>)}
                 {checkMoney.length > 0 && <div className="pt-1 space-y-1.5">
                   <div className="flex justify-between gap-3 text-sm"><span className="text-gray-300">Received</span><span className="cs-num text-white">{formatCents(check.inCents)} <span className="text-gray-400">of {formatCents(check.expectedCents)}</span></span></div>
                   <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden" role="progressbar" aria-label="Money received" aria-valuemin={0} aria-valuemax={100} aria-valuenow={check.expectedCents ? Math.round(check.inCents / check.expectedCents * 100) : 100}>
