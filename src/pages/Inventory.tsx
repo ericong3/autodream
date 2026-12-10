@@ -1,4 +1,5 @@
 import { salesCommission } from '../utils/salesCommission';
+import { carPageProfit } from '../utils/generatePayments';
 import { bookDelivery } from '../lib/bookDelivery';
 import { RECON_COMMISSION_DEFAULT, registrationCommission } from '../utils/carRegistration';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
@@ -434,16 +435,10 @@ export default function Inventory() {
   // Net profit per car matching director view formula
   const carProfitMap = useMemo(() => {
     const map: Record<string, number> = {};
-    for (const car of cars) {
-      const dealPrice = confirmedDealPrice[car.id] ?? car.finalDeal?.dealPrice ?? car.sellingPrice;
-      const repairCosts = repairs.filter(r => r.carId === car.id && r.status === 'done').reduce((s, r) => s + (r.actualCost ?? r.totalCost), 0);
-      const miscCosts = (car.miscCosts ?? []).reduce((s, m) => s + m.amount, 0);
-      const profitBeforeComm = dealPrice - car.purchasePrice - repairCosts - miscCosts;
-      const commission = salesCommission(car, customers);
-      map[car.id] = profitBeforeComm - commission;
-    }
+    // Same number as the car page's Profit.
+    for (const car of cars) map[car.id] = carPageProfit(car, customers, repairs);
     return map;
-  }, [cars, customers, repairs, confirmedDealPrice]);
+  }, [cars, customers, repairs]);
 
   const comingSoonFiltered = useMemo(() => {
     let result = cars.filter((c) => c.status === 'coming_soon');
