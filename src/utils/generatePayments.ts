@@ -110,6 +110,21 @@ export function calcCarNetProfitBreakdown(car: Car, customers: Customer[], repai
   };
 }
 
+/** The Profit shown on the car page. The Delivered card uses this too, so both always show the same number. */
+export function carPageProfit(car: Car, customers: Customer[], repairs: RepairJob[]): number {
+  if (car.consignment) return calcCarNetProfitBreakdown(car, customers, repairs).netProfit;
+  if (car.isStaffSale) return 0;
+  const dealCustomer = customers.find(c => c.interestedCarId === car.id && (c.cashWorkOrder || c.loanWorkOrder));
+  const wo = dealCustomer?.loanWorkOrder ?? dealCustomer?.cashWorkOrder;
+  const dealPrice = wo && wo.sellingPrice > 0 ? (wo.sellingPrice - (wo.discount ?? 0)) : (car.finalDeal?.dealPrice || car.sellingPrice);
+  const addOnRevenue = (wo?.insurance ?? 0) + (wo?.bankProduct ?? 0) + (wo?.additionalItems ?? []).reduce((s, i) => s + i.amount, 0);
+  const repairCost = repairs.filter(r => r.carId === car.id && r.status === 'done').reduce((s, r) => s + (r.actualCost ?? r.totalCost), 0);
+  const miscCost = (car.miscCosts ?? []).reduce((s, m) => s + m.amount, 0);
+  const disbursementCharges = (car.disbursementCharges ?? []).reduce((s, c) => s + c.amount, 0);
+  return dealPrice + addOnRevenue - car.purchasePrice - repairCost - miscCost - disbursementCharges
+    - salesCommission(car, customers) - (car.intakeCommission ?? 0) - (car.sourceCommission ?? 0);
+}
+
 // What we owe the consignor for an incoming-consignment car — 0 when the
 // terms can't be computed yet (e.g. "fixed_amount" but purchasePrice was
 // never entered, so consignment.fixedAmount is still 0/unset).

@@ -6,7 +6,6 @@ import { useInvestorQuery } from '../lib/investorFinance';
 import { loadCarCases } from '../lib/docTodo';
 import { reviewConsignmentPayout } from '../../shared/consignmentRules.mjs';
 import { toast } from '../utils/toast';
-import { salesCommission } from '../utils/salesCommission';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { thumbUrl } from '../utils/photoUrl';
 import { createPortal } from 'react-dom';
@@ -53,7 +52,7 @@ import { Car, Payment } from '../types';
 import { formatRM as _formatRM } from '../utils/format';
 import Modal from '../components/Modal';
 import { useStore } from '../store';
-import { getDeliveryDate, calcConsignmentPayoutAmount, calcConsignmentSettlement } from '../utils/generatePayments';
+import { getDeliveryDate, calcConsignmentPayoutAmount, calcConsignmentSettlement, carPageProfit } from '../utils/generatePayments';
 import { realDeliveryDate } from '../utils/payrollMonth';
 import { deliveredDealPrice } from '../utils/deliveredDealPrice';
 import { recordDisbursement } from '../utils/recordDisbursement';
@@ -287,12 +286,8 @@ export default function History() {
         map[c.id] = { dealNetPrice };
         continue;
       }
-      const additionalTotal = w?.additionalItems?.reduce((a, i) => a + i.amount, 0) ?? 0;
-      const repairCosts = repairs.filter(r => r.carId === c.id && r.status === 'done').reduce((a, r) => a + (r.actualCost ?? r.totalCost), 0);
-      const miscCosts = (c.miscCosts ?? []).reduce((a, m) => a + m.amount, 0);
-      const profitBeforeCommission = dealNetPrice - c.purchasePrice - repairCosts - miscCosts - additionalTotal;
-      const commission = salesCommission(c, customers);
-      map[c.id] = { dealNetPrice, profit: profitBeforeCommission - commission };
+      // Same number as the car page's Profit.
+      map[c.id] = { dealNetPrice, profit: carPageProfit(c, customers, repairs) };
     }
     return map;
   }, [cars, customers, repairs]);

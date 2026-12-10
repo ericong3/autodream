@@ -69,7 +69,7 @@ import { Car, RepairJob, ChecklistItem, DEFAULT_CHECKLIST_LABELS, WorkOrderItem 
 import Modal from '../components/Modal';
 import DeleteConfirmModal from '../components/DeleteConfirmModal';
 import { formatRM, formatMileage, generateId, shortName } from '../utils/format';
-import { generateDeliveryPayments, generateMiscCostPayment, generatePanelChargePayment, generateRepairPayment, calcCarNetProfitBreakdown, calcConsignmentSettlement } from '../utils/generatePayments';
+import { generateDeliveryPayments, generateMiscCostPayment, generatePanelChargePayment, generateRepairPayment, calcCarNetProfitBreakdown, calcConsignmentSettlement, carPageProfit } from '../utils/generatePayments';
 import { consignmentBasisPoints } from '../../shared/consignmentRules.mjs';
 import { consignmentRequest } from '../lib/consignmentFinance';
 import { completeRepairJob } from '../utils/completeRepair';
@@ -720,9 +720,8 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
   // Bank/panel deductions taken out of the disbursed loan amount — a real cost to us,
   // separate from the customer-facing deal terms.
   const _disbursementCharges = (car.disbursementCharges ?? []).reduce((s, c) => s + c.amount, 0);
-  const _profitBeforeComm = _dealPrice + _addOnRevenue - car.purchasePrice - totalRepairCost - totalMiscCost - _disbursementCharges;
   const _commission = salesCommission(car, customers);
-  const netProfit = car.consignment ? calcCarNetProfitBreakdown(car,customers,repairs).netProfit : car.isStaffSale ? 0 : _profitBeforeComm - _commission - _intakeCommission - _sourceCommission;
+  const netProfit = carPageProfit(car, customers, repairs);
   const consignmentResult = car.consignment ? calcConsignmentSettlement(car,customers,repairs) : null;
   const consignmentTermsLocked = car.consignmentFinanceOpen || payments.some(p=>p.carId===car.id&&p.type==='consignment_payout'&&(p.status==='transferred'||(p.bankPaidCents??0)>0));
   // Deal open but not approved: Edit car changes the deal through Save deal (Director).
