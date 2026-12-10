@@ -10,7 +10,7 @@ import {
 import { useStore } from '../store';
 import { formatRM, generateId } from '../utils/format';
 import { User, Car, InvestorTransaction } from '../types';
-import { calcCarNetProfitBreakdown, calcConsignmentPayoutAmount, calcConsignmentSettlement } from '../utils/generatePayments';
+import { calcCarNetProfitBreakdown, calcConsignmentPayoutAmount, calcConsignmentSettlement, carPageProfit } from '../utils/generatePayments';
 import { CarDetailContent } from './CarDetail';
 
 const STATUS_LABEL: Record<Car['status'], string> = {
@@ -107,9 +107,9 @@ export default function Investors() {
       ? wo.sellingPrice - (wo.discount ?? 0)
       : car.finalDeal?.dealPrice ?? car.sellingPrice;
     const additionalTotal = wo?.additionalItems?.reduce((s, i) => s + i.amount, 0) ?? 0;
-    const profitBeforeComm = dealPrice - car.purchasePrice - repairCost - miscCost - additionalTotal;
     const commission = salesCommission(car, customers);
-    const netProfit = profitBeforeComm - commission;
+    // Same number as the car page's Profit.
+    const netProfit = carPageProfit(car, customers, repairs);
     return { car, repairCost, miscCost, additionalTotal, commission, dealPrice, netProfit, myShare: netProfit * split, split, customer };
   };
 

@@ -19,7 +19,7 @@ import StatCard from '../components/StatCard';
 import Sparkline from '../components/Sparkline';
 import MyPayslipCard from '../components/MyPayslipCard';
 import { formatRM } from '../utils/format';
-import { calcConsignmentPayoutAmount } from '../utils/generatePayments';
+import { calcConsignmentPayoutAmount, carPageProfit } from '../utils/generatePayments';
 import { useAnimatedCounter } from '../hooks/useAnimatedCounter';
 import { useAnimatedRM } from '../hooks/useAnimatedRM';
 import DocTodo from '../components/DocTodo';
@@ -76,25 +76,31 @@ export default function Dashboard() {
       (c) => c.interestedCarId === car.id && (c.cashWorkOrder || c.loanWorkOrder)
     );
     const wo = customer?.loanWorkOrder ?? customer?.cashWorkOrder;
-    const dealPrice = wo
+    // Same price and add-ons as the car page.
+    const dealPrice = wo && wo.sellingPrice > 0
       ? wo.sellingPrice - (wo.discount ?? 0)
-      : car.finalDeal?.dealPrice ?? car.sellingPrice;
-    const additionalTotal = wo?.additionalItems?.reduce((s, i) => s + i.amount, 0) ?? 0;
-
-    const profitBeforeComm = dealPrice - car.purchasePrice - repairCost - miscCost;
+      : car.finalDeal?.dealPrice || car.sellingPrice;
+    const addOns = (wo?.insurance ?? 0) + (wo?.bankProduct ?? 0) + (wo?.additionalItems?.reduce((s, i) => s + i.amount, 0) ?? 0);
+    const disbursementCharges = (car.disbursementCharges ?? []).reduce((s, c) => s + c.amount, 0);
     const commission = salesCommission(car, customers);
     const intakeComm = car.intakeCommission ?? 0;
     const sourceComm = car.sourceCommission ?? 0;
 
-    const netCarProfit = car.isStaffSale ? 0 : profitBeforeComm - commission - intakeComm - sourceComm;
-    return { car, dealPrice, repairCost, miscCost, additionalTotal, commission, intakeComm, sourceComm, netCarProfit };
+    // Profit = the car page's Profit. Dealer deals and staff sales are worked out
+    // differently there; the gap shows as its own line so the rows still add up.
+    const netCarProfit = carPageProfit(car, customers, repairs);
+    const plain = dealPrice + addOns - car.purchasePrice - repairCost - miscCost - disbursementCharges - commission - intakeComm - sourceComm;
+    return { car, dealPrice, addOns, repairCost, miscCost, disbursementCharges, commission, intakeComm, sourceComm, netCarProfit, adjust: netCarProfit - plain };
   };
   const soldCarData = useMemo(() => soldCars.map(calcCarPL), [soldCars, repairs, customers]);
 
   const totalRevenue   = soldCarData.reduce((s, d) => s + d.dealPrice, 0);
+  const totalAddOns    = soldCarData.reduce((s, d) => s + d.addOns, 0);
   const totalCosts     = soldCarData.reduce((s, d) => s + d.car.purchasePrice, 0);
   const soldRepairs    = soldCarData.reduce((s, d) => s + d.repairCost, 0);
-  const soldMisc       = soldCarData.reduce((s, d) => s + d.miscCost + d.additionalTotal, 0);
+  const soldMisc       = soldCarData.reduce((s, d) => s + d.miscCost, 0);
+  const totalDisbCharges = soldCarData.reduce((s, d) => s + d.disbursementCharges, 0);
+  const totalAdjust    = soldCarData.reduce((s, d) => s + d.adjust, 0);
   const totalCommission = soldCarData.reduce((s, d) => s + d.commission, 0);
   const totalIntakeComm = soldCarData.reduce((s, d) => s + d.intakeComm, 0);
   const totalSourceComm = soldCarData.reduce((s, d) => s + d.sourceComm, 0);
@@ -478,12 +484,15 @@ export default function Dashboard() {
           </div>
           <div className="p-5 space-y-1">
             <PLRow label="Total Revenue (Sales)" value={totalRevenue} positive />
+            {totalAddOns > 0 && <PLRow label="Insurance & add-ons" value={totalAddOns} positive />}
             <PLRow label="Total Purchase Costs" value={-totalCosts} />
             <PLRow label="Repair & Refurbishment" value={-soldRepairs} />
-            <PLRow label="Misc & Additional Items" value={-soldMisc} />
+            <PLRow label="Misc costs" value={-soldMisc} />
+            {totalDisbCharges > 0 && <PLRow label="Disbursement charges" value={-totalDisbCharges} />}
             <PLRow label="Commission Paid" value={-totalCommission} subtitle={`${soldCars.length} car${soldCars.length !== 1 ? 's' : ''}`} />
             {totalIntakeComm > 0 && <PLRow label="Intake Bonus" value={-totalIntakeComm} />}
             {totalSourceComm > 0 && <PLRow label="Source Commission" value={-totalSourceComm} />}
+            {Math.abs(totalAdjust) >= 0.005 && <PLRow label="Dealer deals & staff sales" value={totalAdjust} positive={totalAdjust > 0} />}
             <div className="divider-gold my-3" />
             <div className="flex justify-between items-center pt-1">
               <span className="text-white font-bold text-sm">Net Profit</span>
