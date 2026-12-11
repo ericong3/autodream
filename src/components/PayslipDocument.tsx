@@ -29,7 +29,8 @@ export default function PayslipDocument({ payslip: p, employee, ytd }: {
   employee: User;
   ytd: { grossPay: number; deductions: number; netPay: number };
 }) {
-  const totalEarnings = p.basicSalary + p.salesCommission + p.performanceBonus + p.allowance;
+  const director = employee.role === 'director';
+  const totalEarnings = p.basicSalary + p.salesCommission + p.performanceBonus + p.allowance + (p.garageFee ?? 0);
   const totalDeductions = p.epfEmployee + p.socsoEmployee + p.eisEmployee + p.pcbTax + p.otherDeduction;
   const netPay = totalEarnings - totalDeductions;
   const totalEmployerContrib = p.epfEmployer + p.socsoEmployer + p.eisEmployer;
@@ -74,10 +75,18 @@ export default function PayslipDocument({ payslip: p, employee, ytd }: {
             <span className="text-xs font-bold tracking-wider" style={heading}>EARNINGS</span>
             <span className="text-[10px] text-gray-500 uppercase">Amount (RM)</span>
           </div>
-          <LineItem label="Basic Salary" value={p.basicSalary} />
-          <LineItem label="Sales Commission" value={p.salesCommission} />
-          <LineItem label="Bonus" value={p.performanceBonus} />
-          <LineItem label="Allowance" value={p.allowance} />
+          {director ? <>
+            <LineItem label="Director Fee (Used car)" value={p.basicSalary} />
+            <LineItem label="Director Fee (Garage)" value={p.garageFee ?? 0} />
+            {p.salesCommission > 0 && <LineItem label="Sales Commission" value={p.salesCommission} />}
+            {p.performanceBonus > 0 && <LineItem label="Bonus" value={p.performanceBonus} />}
+            {p.allowance > 0 && <LineItem label="Allowance" value={p.allowance} />}
+          </> : <>
+            <LineItem label="Basic Salary" value={p.basicSalary} />
+            <LineItem label="Sales Commission" value={p.salesCommission} />
+            <LineItem label="Bonus" value={p.performanceBonus} />
+            <LineItem label="Allowance" value={p.allowance} />
+          </>}
           <div className="flex items-center justify-between pt-1.5 mt-1.5 border-t" style={{ borderColor: '#e5d9c0' }}>
             <span className="text-xs font-bold tracking-wide" style={heading}>TOTAL EARNINGS</span>
             <span className="font-bold text-gray-900">RM {totalEarnings.toLocaleString('en-MY', { minimumFractionDigits: 2 })}</span>

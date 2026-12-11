@@ -6,6 +6,8 @@ import { useStore } from '../store';
 import Modal from '../components/Modal';
 import PayslipPreviewOverlay from '../components/PayslipPreviewOverlay';
 import PayrollTabs from '../components/PayrollTabs';
+import PayrollCarousel, { type PayrollView } from '../components/PayrollCarousel';
+import DirectorPayCard from '../components/DirectorPayCard';
 import CompanyBankPaymentDialog from '../components/CompanyBankPaymentDialog';
 import { companyBankPaymentsEnabled } from '../lib/companyBankPayments';
 import { applyStaffPayFixes, confirmBillFixes } from '../lib/staffPayFollowsCar';
@@ -14,7 +16,7 @@ import { basicPayLabel, getsPayslip, isFreelanceIn, isTradeInCar } from '../util
 import { computePayslipDraft, computeYtdForPayslip, findExistingPayslip, generatePayslipNo } from '../utils/payslip';
 import {
   FULL_CONFIRM_FROM, carPayLines, defaultPayrollMonth, collectConfirmBills, collectConfirmPayslips, collectPayslipRefresh, collectPayrollJournal, draftPayroll,
-  paidInMonth, payrollMonthLabel, payrollSnapshot, realDeliveryDate, savedLineMonths, shiftMonth,
+  directorFeeOf, paidInMonth, payrollMonthLabel, payrollSnapshot, realDeliveryDate, savedLineMonths, shiftMonth,
   type PayLine, type PayrollPerson, type TradeInChoice,
 } from '../utils/payrollMonth';
 import { toast } from '../utils/toast';
@@ -86,6 +88,8 @@ export default function Payroll() {
   const payrollMonthsReady = useStore((s) => s.payrollMonthsReady);
   const loadPayrollMonths = useStore((s) => s.loadPayrollMonths);
   const phase2Loaded = useStore((s) => s.phase2Loaded);
+  const directorFees = useStore((s) => s.directorFees);
+  const saveDirectorFee = useStore((s) => s.saveDirectorFee);
 
   const isDirector = currentUser?.role === 'director';
   const [params] = useSearchParams();
@@ -113,14 +117,18 @@ export default function Payroll() {
     return m;
   }, [month, lockedMonths]);
   const draft = useMemo(
-    () => (saved ? null : draftPayroll({ month, users, cars, customers, payments, payslips, locked: payrollMonths })),
-    [saved, month, users, cars, customers, payments, payslips, payrollMonths],
+    () => (saved ? null : draftPayroll({ month, users, cars, customers, payments, payslips, locked: payrollMonths, directorFees })),
+    [saved, month, users, cars, customers, payments, payslips, payrollMonths, directorFees],
   );
   // People paid this month first; anyone with nothing this month goes last.
-  const people: PayrollPerson[] = useMemo(() => {
+  const everyone: PayrollPerson[] = useMemo(() => {
     const list = saved ? saved.people : draft!.people;
     return [...list.filter((p) => p.total > 0), ...list.filter((p) => !(p.total > 0))];
   }, [saved, draft]);
+  // Directors are paid on the Director card; the Used car list is staff only.
+  const people = useMemo(() => everyone.filter((p) => p.role !== 'director'), [everyone]);
+  const directors = useMemo(() => everyone.filter((p) => p.role === 'director'), [everyone]);
+  const [view, setView] = useState<PayrollView>(() => (users.find((u) => u.id === params.get('person'))?.role === 'director' ? 'director' : 'uc'));
   const carById = useMemo(() => new Map(cars.map((c) => [c.id, c])), [cars]);
   const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   const paymentById = useMemo(() => new Map(payments.map((p) => [p.id, p])), [payments]);
@@ -141,15 +149,15 @@ export default function Payroll() {
   const toPayTotal = toPay.reduce((s, p) => s + Math.round(unpaidOf(p) * 100), 0) / 100;
   const paidBills = saved ? paidInMonth(saved, payments) : [];
 
-  const total = saved ? saved.total : draft!.total;
+  const total = people.reduce((s, p) => s + Math.round(p.total * 100), 0) / 100;
   const commission = people.reduce((s, p) => s + Math.round(p.commission * 100), 0) / 100;
   const carCount = people.reduce((s, p) => s + p.lines.length, 0);
   const payslipOf = (p: PayrollPerson) => findExistingPayslip(payslips, p.userId, month);
   const staffIdOf = (p: PayrollPerson) => userById.get(p.userId)?.employeeId || p.staffId;
   // Freelance month: before the joining date. Commission only, payslip when there is pay.
   const freelanceOf = (p: PayrollPerson) => { const u = userById.get(p.userId); return !!u && isFreelanceIn(u, month); };
-  const slipOk = (p: PayrollPerson) => { const u = userById.get(p.userId); return p.fullTime || (!!u && getsPayslip(u, month, p.total)); };
-  const slipsDue = people.filter((p) => slipOk(p) && p.total > 0);
+  const slipOk = (p: PayrollPerson) => { const u = userById.get(p.userId); return p.role === 'director' || p.fullTime || (!!u && getsPayslip(u, month, p.total)); };
+  const slipsDue = everyone.filter((p) => slipOk(p) && (p.total > 0 || (p.garage ?? 0) > 0));
   const slipsMade = slipsDue.filter((p) => payslipOf(p));
   const missingIds = slipsDue.filter((p) => !payslipOf(p) && !staffIdOf(p));
 
@@ -245,14 +253,14 @@ export default function Payroll() {
       const bills = collectConfirmBills({ month, draft, users, cars, customers, payments: synced });
       if (bills.length) await batchAddPayments(bills);
       const allPayments = [...bills, ...synced];
-      const withBills = draftPayroll({ month, users, cars, customers, payments: allPayments, payslips, locked: payrollMonths });
+      const withBills = draftPayroll({ month, users, cars, customers, payments: allPayments, payslips, locked: payrollMonths, directorFees });
       const ids = new Set(withBills.people.flatMap((p) => p.paymentIds));
       const entries = collectPayrollJournal({ month, bills: allPayments.filter((p) => ids.has(p.id)), users, cars, journalEntries, createdBy: currentUser.id });
       if (entries.length) await batchAddJournalEntries(entries);
       const slips = collectConfirmPayslips({ month, draft: withBills, users, payslips, createdBy: currentUser.id });
       for (const slip of slips) await addPayslip(slip);
       for (const slip of collectPayslipRefresh({ month, draft: withBills, users, payslips })) await useStore.getState().updatePayslip(slip);
-      const final = draftPayroll({ month, users, cars, customers, payments: allPayments, payslips: [...slips, ...payslips], locked: payrollMonths });
+      const final = draftPayroll({ month, users, cars, customers, payments: allPayments, payslips: [...slips, ...payslips], locked: payrollMonths, directorFees });
       await useStore.getState().lockPayrollMonth(payrollSnapshot(final, 'confirmed', currentUser.id));
       setDialog(null);
       toast.success(`${label} locked`);
@@ -293,7 +301,7 @@ export default function Payroll() {
   // ── Payslips ───────────────────────────────────────────────────────
   const slipDraftFor = (p: PayrollPerson) => {
     const u = userById.get(p.userId);
-    return u ? computePayslipDraft({ user: u, month, salesCommission: p.commission, campaignBonus: p.bonus }) : null;
+    return u ? computePayslipDraft({ user: u, month, salesCommission: p.commission, campaignBonus: p.bonus, directorFee: directorFeeOf(u, p) }) : null;
   };
   // A locked month's missing payslip is made from the saved numbers.
   const openMakePayslip = (p: PayrollPerson) => {
@@ -387,7 +395,9 @@ export default function Payroll() {
     needs.push({ key: `sp-${l.key}`, tone: 'red', icon: 'alert', title: carTitle(l, car), sub: saved ? `No salesperson · goes to ${shortMonth(nextOpen)} when set` : `${l.late ? `Late from ${shortMonth(l.month)} · ` : `Delivered ${when} · `}no salesperson`, btn: 'Set', act: () => openCar(l.carId) });
   }
 
-  const current = (sel && people.find((p) => p.userId === sel)) || people.find((p) => p.total > 0) || people[0];
+  // The side panel follows the view: a director on the Director card, staff on Used car.
+  const pool = view === 'director' ? directors : people;
+  const current = (sel && pool.find((p) => p.userId === sel)) || pool.find((p) => p.total > 0) || pool[0];
 
   const stepCheck = saved ? 'Done' : needs.length ? `${needs.length} to look at` : 'All clear';
   const stepConfirm = saved
@@ -432,6 +442,13 @@ export default function Payroll() {
         </div>
       )}
 
+      <PayrollCarousel view={view} onChange={(v) => { setView(v); setSheetOpen(false); }}
+        subs={{ uc: `${people.filter((p) => p.total > 0).length} staff`, garage: 'Coming soon', director: `${directors.length} ${directors.length === 1 ? 'director' : 'directors'}` }} />
+
+      {view === 'garage' ? (
+        <section className="pr-card pr-soon" aria-label="Garage payroll"><b>Garage payroll</b><span className="pr-muted">Coming soon</span></section>
+      ) : <>
+      {view === 'uc' && <>
       <ol className="pr-steps" aria-label="Payroll steps">
         <li className={`pr-step ${saved ? 'is-done' : 'is-now'}`}>
           <span className="pr-step-n">{saved ? <Check size={15} /> : '1'}</span>
@@ -490,7 +507,22 @@ export default function Payroll() {
         </section>
       )}
 
+      </>}
+
       <div className="pr-main">
+        {view === 'director' ? (
+          <DirectorPayCard
+            directors={directors}
+            editable={isDirector && !saved}
+            locked={!!saved}
+            pillOf={(p) => PILL[payStateOf(p)]}
+            staffIdOf={staffIdOf}
+            unpaid={directors.reduce((s, p) => s + Math.round(unpaidOf(p) * 100), 0) / 100}
+            onSave={(userId, usedCar, garage) => saveDirectorFee(month, userId, usedCar, garage)}
+            onOpen={openPerson}
+            onPay={() => openPay(directors, `Directors · ${short} used car part`)}
+          />
+        ) : (
         <section className="pr-card pr-list" aria-label="Staff pay">
           <div className="pr-row pr-head-row" aria-hidden="true">
             <span>Staff</span><span className="pr-right">Salary</span><span className="pr-right">Commission</span><span className="pr-right">Bonus</span><span className="pr-right">Total</span><span className="pr-right">Status</span>
@@ -522,6 +554,7 @@ export default function Payroll() {
             </div>
           )}
         </section>
+        )}
 
         <div className={`pr-sheet-back ${sheetOpen ? 'is-open' : ''}`} onClick={() => setSheetOpen(false)} />
         {current && (
@@ -561,6 +594,7 @@ export default function Payroll() {
           />
         )}
       </div>
+      </>}
 
       {/* Confirm and lock */}
       <Modal isOpen={dialog === 'confirm'} onClose={closeDialog} title={`Confirm ${label} payroll?`}
@@ -716,7 +750,7 @@ function PersonPanel(props: {
   const deductions = slip ? [
     ['EPF', slip.epfEmployee], ['SOCSO', slip.socsoEmployee], ['EIS', slip.eisEmployee], ['PCB', slip.pcbTax], ['Other', slip.otherDeduction],
   ].filter(([, v]) => (v as number) > 0) as [string, number][] : [];
-  const gross = slip ? slip.basicSalary + slip.allowance + slip.salesCommission + slip.performanceBonus : 0;
+  const gross = slip ? slip.basicSalary + slip.allowance + slip.salesCommission + slip.performanceBonus + (slip.garageFee ?? 0) : 0;
   const takeHome = slip ? gross - deductions.reduce((s, [, v]) => s + v, 0) : 0;
   const lineDate = (l: PayLine) => {
     const car = carById.get(l.carId);
@@ -738,14 +772,19 @@ function PersonPanel(props: {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <span className="pr-who-sub">{payrollMonthLabel(props.month).split(' ')[0]} pay</span>
-        <b className="pr-big">{formatRM(p.total)}</b>
+        <b className="pr-big">{formatRM(p.total + (p.garage ?? 0))}</b>
       </div>
 
       <div className="pr-lines">
-        <div className="pr-line"><span>{props.basicLabel}</span><b>{dash(p.basic)}</b></div>
-        <div className="pr-line"><span>Allowance</span><b>{dash(p.allowance)}</b></div>
-        <div className="pr-line"><span>Commission</span><b>{dash(p.commission)}</b></div>
-        <div className="pr-line"><span>Bonus</span><b>{dash(p.bonus)}</b></div>
+        {p.role === 'director' ? <>
+          <div className="pr-line"><span>Used car</span><b>{dash(p.basic)}</b></div>
+          <div className="pr-line"><span>Garage</span><b>{dash(p.garage ?? 0)}</b></div>
+        </> : <>
+          <div className="pr-line"><span>{props.basicLabel}</span><b>{dash(p.basic)}</b></div>
+          <div className="pr-line"><span>Allowance</span><b>{dash(p.allowance)}</b></div>
+          <div className="pr-line"><span>Commission</span><b>{dash(p.commission)}</b></div>
+          <div className="pr-line"><span>Bonus</span><b>{dash(p.bonus)}</b></div>
+        </>}
       </div>
 
       {(p.lines.length > 0 || props.early.length > 0 || props.tradeIns.length > 0) && (

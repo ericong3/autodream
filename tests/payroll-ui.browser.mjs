@@ -202,10 +202,46 @@ try{
   await oct.page.close();
  }
 
+ // Director pay: carousel, typed used car and garage parts, directors off the Used car list.
+ {
+  const dp=await open(1440,1000,'director','&fees=1');
+  await dp.page.getByText('November 2026',{exact:true}).waitFor();
+  const list=dp.page.locator('section[aria-label="Staff pay"]');
+  await list.getByText('Aiman Hakim').waitFor();
+  assert.equal(await list.getByText('Director Sample').count(),0,'directors are not on the Used car list');
+  await dp.page.getByRole('tab',{name:/Garage/}).click();
+  await dp.page.getByText('Garage payroll',{exact:true}).waitFor();
+  await dp.page.getByRole('tab',{name:/Director/}).click();
+  const card=dp.page.locator('section[aria-label="Director pay"]');
+  const uc=card.getByLabel('Director Sample used car (RM)'),gar=card.getByLabel('Director Sample garage (RM)');
+  assert.equal(await uc.inputValue(),'4000','October amount carried forward');
+  assert.equal(await gar.inputValue(),'4000');
+  assert.equal(await card.getByLabel('Second Director used car (RM)').inputValue(),'2000');
+  await card.getByText('RM 16,000.00').waitFor();
+  await dp.page.waitForTimeout(700);await shot(dp.page,'20-pc-director.png');
+  await uc.fill('3000');await uc.press('Enter');
+  for(let i=0;i<50&&!dp.calls.some(c=>c.table==='director_fees');i++)await dp.page.waitForTimeout(100);
+  const save=dp.calls.find(c=>c.table==='director_fees');
+  assert.equal(save.operation,'insert');assert.deepEqual(save.data,{id:'2026-11:dir',month:'2026-11',user_id:'dir',used_car:3000,garage:4000});
+  await card.getByText('RM 15,000.00').waitFor();
+  await gar.fill('5000');await gar.press('Enter');
+  for(let i=0;i<50&&dp.calls.filter(c=>c.table==='director_fees').length<2;i++)await dp.page.waitForTimeout(100);
+  const upd=dp.calls.filter(c=>c.table==='director_fees')[1];
+  assert.equal(upd.operation,'update');assert.deepEqual(upd.data,{used_car:3000,garage:5000});
+  await card.getByRole('button',{name:/Director Sample/}).click();
+  await dp.page.locator('.pr-detail.is-open').getByText('RM 8,000.00').waitFor();
+  await dp.page.close();
+  const ph=await open(390,844,'director','&fees=1');
+  await ph.page.getByRole('tab',{name:/Director/}).click();
+  await ph.page.getByLabel('Second Director garage (RM)').waitFor();
+  await ph.page.waitForTimeout(700);await shot(ph.page,'21-phone-director.png');
+  await ph.page.close();
+ }
+
  // Shareholders can look but not confirm.
  const share=await open(1440,1000,'shareholder');
  await share.page.getByText('November 2026',{exact:true}).waitFor();
  assert.equal(await share.page.getByRole('button',{name:'Confirm payroll',exact:true}).count(),0);
  await share.page.close();
- console.log('PASS isolated real-browser payroll: check, count in month, confirm and lock (bills, pay entries, payslips, then lock), unlock, phone sheet, shareholder view. All saves intercepted.');
+ console.log('PASS isolated real-browser payroll: check, count in month, confirm and lock (bills, pay entries, payslips, then lock), unlock, phone sheet, shareholder view, director pay card. All saves intercepted.');
 }finally{await browser?.close();await server.close();}

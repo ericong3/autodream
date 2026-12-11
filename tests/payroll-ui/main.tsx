@@ -11,6 +11,7 @@ const role=q.get('role')||'director';
 const sp=(id:string,name:string,extra:object={})=>({id,name,username:id,password:'',role:'salesperson',phone:'',monthlyTarget:0,carsInMonth:0,...extra});
 const users=[
  {...sp('dir','Director Sample',{role:'director'})},
+ ...(q.get('fees')?[sp('dir2','Second Director',{role:'director',employeeId:'ADU-0002'})]:[]),
  sp('aiman','Aiman Hakim',{employmentType:'full_time',basicSalary:1800,allowance:300,employeeId:'ADU-0011'}),
  sp('jason','Jason Lim',{employmentType:'full_time',basicSalary:1500,allowance:200,employeeId:'ADU-0014',joiningDate:'2026-07-01'}),
  sp('daniel','Daniel Wong',{employmentType:'commission_only'}),
@@ -43,5 +44,6 @@ useStore.setState({
  currentUser:{...users.find(u=>u.role===role)} as any,users:users as any,cars:cars as any,customers:customers as any,
  payments:[],payslips:[],journalEntries:[],payrollMonths:[],payrollMonthsReady:true,phase2Loaded:true,loaded:true,
  loadPayrollMonths:async()=>true,
+ directorFees:q.get('fees')?[{id:'2026-10:dir',month:'2026-10',userId:'dir',usedCar:4000,garage:4000},{id:'2026-11:dir2',month:'2026-11',userId:'dir2',usedCar:2000,garage:6000}]:[],
 });
 createRoot(document.getElementById('root')!).render(<HashRouter><main className="min-h-screen bg-obsidian-950 p-4 md:p-6"><Payroll/></main><ToastContainer/></HashRouter>);

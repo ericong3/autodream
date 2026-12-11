@@ -1133,6 +1133,7 @@ export interface Payslip {
   salesCommission: number;
   performanceBonus: number;
   allowance: number;
+  garageFee?: number;     // director's garage part: shown on the payslip, never in the used car books
   // Deductions — employee side
   epfEmployee: number;
   socsoEmployee: number;

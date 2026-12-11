@@ -319,3 +319,63 @@ test('a payslip already made takes the locked numbers; its number and other dedu
  assert.equal(fresh[0].salesCommission,1500);assert.equal(fresh[0].otherDeduction,50);
  assert.equal(P.collectPayslipRefresh({month:'2026-11',draft:d,users,payslips:fresh}).length,0,'already the same');
 });
+
+// Director pay: a typed used car part and garage part per month (sample people only).
+const dirs=[...users,{id:'d1',name:'Dir One',role:'director',employeeId:'ADU-0001',basicSalary:2000},{id:'d2',name:'Dir Two',role:'director'}];
+const fee=(month,userId,usedCar,garage)=>({id:month+':'+userId,month,userId,usedCar,garage});
+
+test('director pay: typed amounts, last month carried forward, garage part never billed',()=>{
+ const fees=[fee('2026-10','d1',3000,4000),fee('2026-11','d2',4000,4000)];
+ const d=P.draftPayroll({users:dirs,payments:[],payslips:[],locked:[],customers:[],cars:[],month:'2026-11',directorFees:fees});
+ const one=d.people.find(p=>p.userId==='d1'),two=d.people.find(p=>p.userId==='d2');
+ assert.equal(one.basic,3000,'October amount carries into November');assert.equal(one.garage,4000);
+ assert.equal(one.total,3000,'used car total only');
+ assert.equal(two.basic,4000);assert.equal(two.garage,4000);
+ assert.equal(P.directorFeeFor([],dirs.find(u=>u.id==='d2'),'2026-11').usedCar,0,'no amount typed and no rate: nothing');
+ const bills=plain(P.collectConfirmBills({month:'2026-11',draft:d,users:dirs,cars:[],customers:[],payments:[]}));
+ const dirBills=bills.filter(b=>b.recipientId==='d1'||b.recipientId==='d2');
+ assert.deepEqual(dirBills.map(b=>[b.recipientId,b.type,b.amount,b.description]).sort(),[['d1','salary',3000,'Director Fee — November 2026'],['d2','salary',4000,'Director Fee — November 2026']]);
+ const again=P.draftPayroll({users:dirs,payments:bills,payslips:[],locked:[],customers:[],cars:[],month:'2026-11',directorFees:fees});
+ assert.equal(P.collectConfirmBills({month:'2026-11',draft:again,users:dirs,cars:[],customers:[],payments:bills}).filter(b=>b.recipientId.startsWith('d')).length,0,'pressing again makes nothing new');
+ const books=plain(P.collectPayrollJournal({month:'2026-11',bills:dirBills,users:dirs,cars:[],journalEntries:[],createdBy:'d',today:'2026-12-11'}));
+ assert.equal(books.length,2);
+ for(const e of books){assert.ok(e.lines.some(l=>l.accountId==='acct-exp-director-fee'),'used car books: director fee');assert.equal(e.lines.reduce((s,l)=>s+(l.debit??0),0),dirBills.find(b=>b.id===e.sourceId).amount,'garage part not in the books');}
+ const snap=P.payrollSnapshot(again,'confirmed','d');
+ assert.equal(snap.people.find(p=>p.userId==='d1').garage,4000,'saved with the month');
+ assert.equal(snap.total,snap.people.reduce((t,p)=>t+p.total,0));assert.equal(snap.people.filter(p=>p.role==='director').reduce((t,p)=>t+p.total,0),7000,'locked total is used car pay only');
+});
+
+test('director payslip shows both parts; a director with only a garage part still gets one',()=>{
+ const fees=[fee('2026-11','d1',4000,4000),fee('2026-11','d2',0,5000)];
+ const withId=dirs.map(u=>u.id==='d2'?{...u,employeeId:'ADU-0002'}:u);
+ const d=P.draftPayroll({users:withId,payments:[],payslips:[],locked:[],customers:[],cars:[],month:'2026-11',directorFees:fees});
+ const slips=plain(P.collectConfirmPayslips({month:'2026-11',draft:d,users:withId,payslips:[],createdBy:'d'}));
+ const s1=slips.find(s=>s.userId==='d1'),s2=slips.find(s=>s.userId==='d2');
+ assert.equal(s1.basicSalary,4000);assert.equal(s1.garageFee,4000);
+ assert.equal(s2.basicSalary,0);assert.equal(s2.garageFee,5000);
+ assert.ok(P.payrollSnapshot(d,'confirmed','d').people.some(p=>p.userId==='d2'),'kept in the locked month');
+ const changed=P.draftPayroll({users:withId,payments:[],payslips:slips,locked:[],customers:[],cars:[],month:'2026-11',directorFees:[fee('2026-11','d1',4000,4500),fee('2026-11','d2',0,5000)]});
+ const fresh=plain(P.collectPayslipRefresh({month:'2026-11',draft:changed,users:withId,payslips:slips}));
+ assert.equal(fresh.length,1);assert.equal(fresh[0].garageFee,4500);assert.equal(fresh[0].payslipNo,s1.payslipNo);
+});
+
+test('director pay is saved by the Director only, read by managers only, with valid amounts',async()=>{
+ const ok={id:'2026-11:d1',month:'2026-11',user_id:'d1',used_car:4000,garage:4000};
+ for(const role of ['shareholder','admin','salesperson']){const f=await fixture(role);assert.equal((await f.run({table:'director_fees',operation:'insert',data:ok})).status,403);assert.equal(f.calls.length,0);}
+ const d=await fixture('director');
+ assert.equal((await d.run({table:'director_fees',operation:'insert',data:ok})).status,200);
+ assert.equal(d.calls[0].data.updated_by,d.user.id);
+ for(const bad of [{...ok,id:'2026-11:d2'},{...ok,used_car:-1},{...ok,garage:'4000'},{...ok,used_car:1.234},{...ok,extra:1},{...ok,month:'2026-13',id:'2026-13:d1'}])
+  assert.equal((await d.run({table:'director_fees',operation:'insert',data:bad})).status,400,JSON.stringify(bad));
+ const upd=await d.run({table:'director_fees',operation:'update',data:{used_car:3000,garage:5000},filters:[{op:'eq',column:'id',value:'2026-11:d1'}]});
+ assert.equal(upd.status,200);assert.deepEqual(Object.keys(d.calls.at(-1).data).sort(),['garage','updated_at','updated_by','used_car']);
+ assert.equal((await d.run({table:'director_fees',operation:'update',data:{used_car:1,garage:1,month:'2026-10'},filters:[{op:'eq',column:'id',value:'2026-11:d1'}]})).status,400);
+ assert.equal((await d.run({table:'director_fees',operation:'delete',filters:[{op:'eq',column:'id',value:'2026-11:d1'}]})).status,403);
+ d.repo.privateFinance=async()=>({data:null,error:{message:'DIRECTOR_FEE_LOCKED',code:'P0001'}});
+ const locked=await d.run({table:'director_fees',operation:'update',data:{used_car:1,garage:1},filters:[{op:'eq',column:'id',value:'2026-11:d1'}]});
+ assert.equal(locked.status,409);assert.equal(locked.body.error.code,'DIRECTOR_FEE_LOCKED');
+ for(const role of ['admin','salesperson']){const f=await fixture(role);assert.deepEqual((await f.run({table:'director_fees',operation:'select'})).body.data,[]);}
+ let touched=false;const sb={from:()=>{touched=true;return {};}};
+ assert.deepEqual(await privateFinanceQuery(sb,{table:'director_fees',operation:'select',filters:[],orders:[],range:[0,10],policy:{manager:false}}),{data:[],error:null});
+ assert.equal(touched,false);
+});

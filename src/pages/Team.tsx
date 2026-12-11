@@ -104,6 +104,7 @@ export default function Team() {
   const payments = useStore((s) => s.payments);
   const payslips = useStore((s) => s.payslips);
   const payrollMonths = useStore((s) => s.payrollMonths);
+  const directorFees = useStore((s) => s.directorFees);
   const loadPayrollMonths = useStore((s) => s.loadPayrollMonths);
   const acc = useAccounts();
   const [query, setQuery] = useState('');
@@ -138,8 +139,8 @@ export default function Team() {
   const month = defaultPayrollMonth();
   const saved = payrollMonths.find((m) => m.month === month);
   const draft = useMemo(
-    () => (saved ? null : draftPayroll({ month, users, cars, customers, payments, payslips, locked: payrollMonths })),
-    [saved, month, users, cars, customers, payments, payslips, payrollMonths],
+    () => (saved ? null : draftPayroll({ month, users, cars, customers, payments, payslips, locked: payrollMonths, directorFees })),
+    [saved, month, users, cars, customers, payments, payslips, payrollMonths, directorFees],
   );
   const monthPeople = saved ? saved.people : draft?.people ?? [];
   const carLines = useMemo(() => cars.flatMap((c) => carPayLines(c, customers, payments)), [cars, customers, payments]);

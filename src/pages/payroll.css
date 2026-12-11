@@ -217,3 +217,53 @@
 .pr-amt-edit input { width: 110px; height: 40px; border-radius: 10px; border: 1px solid rgba(234, 184, 32, 0.6); background: rgba(0, 0, 0, 0.35); color: #fff; padding: 0 10px; font-size: 15px; font-variant-numeric: tabular-nums; }
 .pr-icon.is-gold { color: #111; background: #EAB820; border-color: #EAB820; }
 .pr-car:has(.pr-amt-edit) > :nth-child(3) { display: none; }
+
+/* ── Carousel: Used car · Garage · Director (loops) ─────────────── */
+.pr-carousel-wrap { display: flex; flex-direction: column; gap: 8px; }
+.pr-carousel { position: relative; height: 128px; overflow: hidden; margin: 0 -16px; touch-action: pan-y; user-select: none; }
+.pr-car-card {
+  position: absolute; top: 10px; left: 50%; width: min(260px, 62%); height: 104px; margin-left: calc(min(260px, 62%) / -2);
+  display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 4px; padding: 16px 22px; border-radius: 24px; text-align: left;
+  color: var(--pr-text); background: linear-gradient(135deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.03));
+  -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 14px 36px -16px rgba(0, 0, 0, 0.9);
+  transition: transform .5s cubic-bezier(.2, .9, .25, 1.15), opacity .4s, box-shadow .4s, border-color .4s;
+}
+.pr-car-card::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: radial-gradient(120% 70% at 20% 0%, rgba(255, 255, 255, 0.20), transparent 55%); }
+.pr-car-card.is-mid { z-index: 3; transform: translateX(0) scale(1); border-color: rgba(234, 184, 32, 0.6); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 16px 44px -10px rgba(234, 184, 32, 0.35); }
+.pr-car-card.is-right { z-index: 2; transform: translateX(82%) scale(.8); opacity: .55; }
+.pr-car-card.is-left { z-index: 1; transform: translateX(-82%) scale(.8); opacity: .55; }
+.pr-car-name { font-size: 22px; font-weight: 800; letter-spacing: -.01em; background: linear-gradient(180deg, #FFF3C4, #EAB820 60%, #B8860B); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.pr-car-card.is-soon .pr-car-name { background: none; color: var(--pr-faint); }
+.pr-car-sub2 { font-size: 12.5px; color: var(--pr-sub); }
+.pr-car-arrow { position: absolute; top: 50%; transform: translateY(-50%); z-index: 5; width: 38px; height: 38px; border-radius: 999px; display: none; align-items: center; justify-content: center; color: var(--pr-text); background: rgba(20, 20, 20, 0.7); border: 1px solid rgba(255, 255, 255, 0.18); }
+.pr-car-arrow.is-left { left: 20px; } .pr-car-arrow.is-right { right: 20px; }
+@media (min-width: 768px) { .pr-car-arrow { display: inline-flex; } .pr-carousel { margin: 0; } }
+.pr-car-dots { display: flex; justify-content: center; gap: 8px; }
+.pr-car-dots i { width: 8px; height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.25); cursor: pointer; transition: .3s; }
+.pr-car-dots i.is-on { width: 24px; background: var(--pr-gold); box-shadow: 0 0 12px rgba(234, 184, 32, 0.7); }
+.pr-soon { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 40px 16px; }
+
+/* ── Director card ─────────────────────────────────────────────── */
+.pr-dir-row { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)) minmax(0, .9fr); align-items: center; gap: 12px; padding: 10px 14px; border-radius: 14px; }
+.pr-dir-row + .pr-dir-row { border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.pr-dir-head, .pr-dir-foot { font-size: 12.5px; color: var(--pr-faint); }
+.pr-dir-foot { font-size: 14.5px; font-weight: 700; color: var(--pr-text); border-top: 1px solid rgba(255, 255, 255, 0.12) !important; }
+.pr-dir-who { background: none; border: 0; padding: 0; color: inherit; text-align: left; cursor: pointer; }
+.pr-ava.is-dir { color: #C4B5FD; background: rgba(124, 58, 237, 0.2); border-color: rgba(167, 139, 250, 0.4); }
+.pr-dir-cell { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.pr-dir-box { position: relative; display: block; width: 100%; max-width: 130px; }
+.pr-dir-box > span { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 12px; color: var(--pr-faint); pointer-events: none; }
+.pr-dir-box input { width: 100%; min-height: 40px; padding: 0 10px 0 36px; border-radius: 12px; text-align: right; font-size: 14.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--pr-text); background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.18); }
+.pr-dir-box input:focus { outline: none; border-color: var(--pr-gold); box-shadow: 0 0 0 3px rgba(234, 184, 32, 0.2); }
+.pr-dir-total { font-weight: 700; }
+.pr-dir-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px 6px; }
+@media (max-width: 640px) {
+  .pr-dir-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "who total" "uc gar"; row-gap: 10px; }
+  .pr-dir-row > :nth-child(1) { grid-area: who; } .pr-dir-row > :nth-child(2) { grid-area: uc; } .pr-dir-row > :nth-child(3) { grid-area: gar; } .pr-dir-row > :nth-child(4) { grid-area: total; }
+  .pr-dir-cell { align-items: stretch; } .pr-dir-cell::before { content: attr(data-label); font-size: 11.5px; color: var(--pr-faint); }
+  .pr-dir-box { max-width: none; }
+  .pr-dir-head { display: none; }
+}
+.pr-car-card.is-jump { transition: none; animation: pr-car-fade .45s ease; }
+@keyframes pr-car-fade { from { opacity: 0; } }

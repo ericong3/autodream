@@ -4,7 +4,7 @@ const payroll=['salary','allowance','director_fee','campaign_bonus','payroll','p
 const accounts=['acct-exp-salary','acct-exp-allowance','acct-exp-director-fee','acct-exp-campaign-bonus','acct-investor-payable','acct-inv-investor','acct-rev-investor-share','acct-bank-investor','acct-uc-sale-clearing'];
 export async function privateFinanceQuery(sb,{table,operation,data,filters,orders,range,policy:p}){
  const bank=['bank_transactions','bank_statement_uploads'].includes(table);
- if(operation==='select'&&((bank&&!p.director)||(table==='investor_transactions'&&!p.director)||(table==='payslips'&&!p.manager&&!p.ownPayroll)||(table==='payroll_months'&&!p.manager)||(table==='journal_entries'&&!p.manager&&!p.admin)))return {data:[],error:null};
+ if(operation==='select'&&((bank&&!p.director)||(table==='investor_transactions'&&!p.director)||(table==='payslips'&&!p.manager&&!p.ownPayroll)||(['payroll_months','director_fees'].includes(table)&&!p.manager)||(table==='journal_entries'&&!p.manager&&!p.admin)))return {data:[],error:null};
  let q=sb.from(table==='payments'&&operation==='select'&&p.investorCommissions?'uc_private_payment_rows':table);
  if(operation==='select')q=q.select('*');
  else if(operation==='insert')q=q.insert(data).select('*');

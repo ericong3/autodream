@@ -9,7 +9,7 @@ import { supabase } from '../lib/supabase';
 import { financeFrom } from '../lib/privateFinance';
 import { privateFinanceCacheJson } from '../utils/privateFinanceCache';
 import { applyStaffPayFixes, staffPayFixes } from '../lib/staffPayFollowsCar';
-import { payrollLockProblem, type PayrollMonth } from '../utils/payrollMonth';
+import { payrollLockProblem, type DirectorFee, type PayrollMonth } from '../utils/payrollMonth';
 import { carInDateOnLeavingComingSoon } from '../utils/generatePayments';
 import { User, Car, RepairJob, Quotation, Instruction, Customer, TestDrive, PersonalReminder, Dealer, Workshop, Supplier, Merchant, ClaimCategory, LedgerAccount, JournalEntry, JournalLine, MiscCost, ExternalSalesman, Banker, LoanCase, LoanCaseDocument, LoanCaseActivity, Payment, AppNotification, InvestorTransaction, Shipment, CarMovement, KanbanColumn, Payslip, BankStatementUpload, BankTransaction } from '../types';
 import { sendPush } from '../utils/sendPush';
@@ -293,6 +293,8 @@ interface StoreState {
   loadPayrollMonths: () => Promise<boolean>;
   lockPayrollMonth: (m: PayrollMonth) => Promise<void>;
   unlockPayrollMonth: (month: string) => Promise<void>;
+  directorFees: DirectorFee[];
+  saveDirectorFee: (month: string, userId: string, usedCar: number, garage: number) => Promise<void>;
 
   // Notifications
   markNotificationsReadByRef: (referenceId: string) => Promise<void>;
@@ -1292,6 +1294,7 @@ function rowToPayslip(r: any): Payslip {
     salesCommission: r.sales_commission,
     performanceBonus: r.performance_bonus,
     allowance: r.allowance,
+    garageFee: Number(r.garage_fee ?? 0),
     epfEmployee: r.epf_employee,
     socsoEmployee: r.socso_employee,
     eisEmployee: r.eis_employee,
@@ -1309,6 +1312,9 @@ function rowToPayslip(r: any): Payslip {
 function rowToPayrollMonth(r: any): PayrollMonth {
   return { id: r.id, month: r.month, mode: r.mode === 'as_is' ? 'as_is' : 'confirmed', total: Number(r.total ?? 0), people: Array.isArray(r.people) ? r.people : [],
     paymentIds: Array.isArray(r.payment_ids) ? r.payment_ids : [], lockedBy: r.locked_by ?? '', lockedAt: r.locked_at ?? '' };
+}
+function rowToDirectorFee(r: any): DirectorFee {
+  return { id: r.id, month: r.month, userId: r.user_id, usedCar: Number(r.used_car ?? 0), garage: Number(r.garage ?? 0) };
 }
 function payrollMonthToRow(m: PayrollMonth) {
   return { id: m.month, month: m.month, mode: m.mode, total: m.total, people: m.people, payment_ids: m.paymentIds, locked_by: m.lockedBy, locked_at: m.lockedAt };
@@ -1338,6 +1344,8 @@ function payslipToRow(p: Payslip) {
     on_probation: p.onProbation,
     created_at: p.createdAt,
     created_by: p.createdBy ?? null,
+    // Only sent when set, so payslips still save before the garage column exists.
+    ...(p.garageFee ? { garage_fee: p.garageFee } : {}),
   };
 }
 
@@ -1404,6 +1412,7 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
   payslips: [],
   payrollMonths: [],
   payrollMonthsReady: false,
+  directorFees: [],
   notifications: [],
   toastQueue: [],
   bankerOpenCaseId: null,
@@ -2055,7 +2064,7 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     externalSalesmen: [], bankers: [], shipments: [], carMovements: [], loanCases: [],
     loanCaseDocuments: [], loanCaseActivities: [], payments: [], investorTransactions: [],
     payslips: [], notifications: [], kanbanColumns: [],
-    bankStatementUploads: [], bankTransactions: [], payrollMonths: [], payrollMonthsReady: false,
+    bankStatementUploads: [], bankTransactions: [], payrollMonths: [], payrollMonthsReady: false, directorFees: [],
     loaded: false, phase2Loaded: false, financeLoaded: false, lastFetched: null,
   });
     const revoke = options?.revokeSession !== false && (secureGarageLoginEnabled() || import.meta.env.VITE_GARAGE_BUILDING_STORAGE === 'online')
@@ -3221,6 +3230,11 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
       if (res?.error) throw res.error;
       if (get().currentUser?.id !== actor) return false;
       set({ payrollMonths: (res?.data ?? []).map(rowToPayrollMonth), payrollMonthsReady: true });
+      // Director pay rows; missing until its one-time setup is run, then simply empty.
+      try {
+        const fees = await financeFrom('director_fees').select('*').order('id', { ascending: false }).range(0, 1999);
+        if (!fees?.error && get().currentUser?.id === actor) set({ directorFees: (fees?.data ?? []).map(rowToDirectorFee) });
+      } catch (err) { console.warn('Director pay not loaded:', err); }
       return true;
     } catch (err) {
       console.error('Loading payroll months failed:', err);
@@ -3234,6 +3248,17 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     if (get().currentUser?.id !== actor) return;
     const saved = res?.data?.[0] ? rowToPayrollMonth(res.data[0]) : m;
     set((s) => ({ payrollMonths: [saved, ...s.payrollMonths.filter(x => x.month !== saved.month)] }));
+  },
+  saveDirectorFee: async (month, userId, usedCar, garage) => {
+    const actor = get().currentUser?.id;
+    const id = `${month}:${userId}`;
+    const exists = get().directorFees.some(f => f.id === id);
+    const res = await confirmFinanceWrite(exists
+      ? financeFrom('director_fees').update({ used_car: usedCar, garage }).eq('id', id)
+      : financeFrom('director_fees').insert({ id, month, user_id: userId, used_car: usedCar, garage }));
+    if (get().currentUser?.id !== actor) return;
+    const saved = res?.data?.[0] ? rowToDirectorFee(res.data[0]) : { id, month, userId, usedCar, garage };
+    set((s) => ({ directorFees: [saved, ...s.directorFees.filter(f => f.id !== id)] }));
   },
   unlockPayrollMonth: async (month) => {
     const actor = get().currentUser?.id;
