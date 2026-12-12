@@ -282,6 +282,12 @@ try{
   assert.equal(dp.calls.filter(c=>c.table==='payslips'&&c.operation==='delete').length,1);
   assert.equal(dp.calls.filter(c=>c.table==='director_fees'&&c.data?.confirmed===false).length,2);
   await dp.page.close();
+  // Delivered cars still loading: no Confirm yet, so commission is never left out.
+  const ld=await open(1440,1000,'director','&fees=1&loading=1');
+  await ld.page.getByRole('tab',{name:/Director/}).click();
+  await ld.page.getByText('Loading cars…',{exact:true}).waitFor();
+  assert.equal(await ld.page.locator('section[aria-label="Director pay"]').getByRole('button',{name:'Confirm',exact:true}).isDisabled(),true);
+  await ld.page.close();
   const ph=await open(390,844,'director','&fees=1');
   await ph.page.getByRole('tab',{name:/Director/}).click();
   await ph.page.getByLabel('Second Director garage (RM)').waitFor();

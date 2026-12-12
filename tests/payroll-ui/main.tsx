@@ -44,7 +44,7 @@ const customers=[
 ];
 useStore.setState({
  currentUser:{...users.find(u=>u.role===role)} as any,users:users as any,cars:cars as any,customers:customers as any,
- payments:[],payslips:[],journalEntries:[],payrollMonths:[],payrollMonthsReady:true,phase2Loaded:true,loaded:true,
+ payments:[],payslips:[],journalEntries:[],payrollMonths:[],payrollMonthsReady:true,phase2Loaded:!q.get('loading'),loaded:true,
  loadPayrollMonths:async()=>true,
  directorFees:q.get('fees')?[{id:'2026-10:dir',month:'2026-10',userId:'dir',usedCar:4000,garage:4000},{id:'2026-11:dir2',month:'2026-11',userId:'dir2',usedCar:2000,garage:6000}]:[],
 });

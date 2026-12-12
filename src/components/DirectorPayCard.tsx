@@ -59,8 +59,9 @@ function DirectorRow({ p, editable, pill, staffId, showComm, onSave, onOpen }: {
   );
 }
 
-export default function DirectorPayCard({ directors, editable, busy, pillOf, staffIdOf, unpaid, onSave, onOpen, onPay, onConfirm, onUndo }: {
-  directors: PayrollPerson[]; editable: boolean; busy: boolean; onConfirm: () => void; onUndo: () => void;
+export default function DirectorPayCard({ directors, editable, busy, loading, pillOf, staffIdOf, unpaid, onSave, onOpen, onPay, onConfirm, onUndo }: {
+  // loading: delivered cars (and so commission) are not in yet
+  directors: PayrollPerson[]; editable: boolean; busy: boolean; loading: boolean; onConfirm: () => void; onUndo: () => void;
   pillOf: (p: PayrollPerson) => [string, string]; staffIdOf: (p: PayrollPerson) => string | undefined;
   unpaid: number; onSave: (userId: string, a: DirectorAmounts) => Promise<void>; onOpen: (userId: string) => void; onPay: () => void;
 }) {
@@ -85,10 +86,10 @@ export default function DirectorPayCard({ directors, editable, busy, pillOf, sta
         <div className="pr-dir-row pr-dir-foot" aria-hidden="true"><span>Total</span>{KEYS.slice(0, 2).map((k) => <span key={k} className="pr-right">{formatRM(col(k))}</span>)}{showComm && <span className="pr-right">{formatRM(comm)}</span>}{KEYS.slice(2).map((k) => <span key={k} className="pr-right">{formatRM(col(k))}</span>)}<span className="pr-right" style={{ color: 'var(--pr-gold)' }}>{formatRM(all)}</span></div>
       )}
       <div className="pr-dir-actions">
-        <span className="pr-muted">Used car → used car books · Garage → garage books</span>
+        <span className="pr-muted">{loading ? 'Loading cars…' : 'Used car → used car books · Garage → garage books'}</span>
         <span className="pr-dir-btns">
           {editable && canUndo && <button type="button" className="pr-btn-glass" disabled={busy} onClick={onUndo}>Undo</button>}
-          {editable && toConfirm && <button type="button" className="pr-btn-gold" disabled={busy} onClick={onConfirm}>Confirm</button>}
+          {editable && toConfirm && <button type="button" className="pr-btn-gold" disabled={busy || loading} onClick={onConfirm}>Confirm</button>}
           {editable && confirmed.length > 0 && unpaid > 0 && <button type="button" className="pr-btn-gold" disabled={busy} onClick={onPay}>Pay used car · {formatRM(unpaid)}</button>}
           {confirmed.length > 0 && !toConfirm && unpaid === 0 && confirmed.some((p) => p.paymentIds.length) && <span className="pr-pill is-paid">All paid</span>}
         </span>

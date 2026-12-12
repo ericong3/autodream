@@ -574,6 +574,7 @@ export default function Payroll() {
             directors={directors}
             editable={isDirector}
             busy={busy}
+            loading={!phase2Loaded}
             onConfirm={() => { setDialogError(''); setDialog('dir_confirm'); }}
             onUndo={() => { setDialogError(''); setDialog('dir_undo'); }}
             pillOf={(p) => PILL[payStateOf(p)]}
