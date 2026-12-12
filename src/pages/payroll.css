@@ -242,7 +242,7 @@
 .pr-soon { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 40px 16px; }
 
 /* ── Director card ─────────────────────────────────────────────── */
-.pr-dir-row { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)) minmax(0, .9fr); align-items: center; gap: 12px; padding: 10px 14px; border-radius: 14px; }
+.pr-dir-row { display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr)) minmax(0, .9fr); align-items: center; gap: 12px; padding: 10px 14px; border-radius: 14px; }
 .pr-dir-row + .pr-dir-row { border-top: 1px solid rgba(255, 255, 255, 0.06); }
 .pr-dir-head, .pr-dir-foot { font-size: 12.5px; color: var(--pr-faint); }
 .pr-dir-foot { font-size: 14.5px; font-weight: 700; color: var(--pr-text); border-top: 1px solid rgba(255, 255, 255, 0.12) !important; }
@@ -256,11 +256,14 @@
 .pr-dir-total { font-weight: 700; }
 .pr-dir-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px 6px; }
 @media (max-width: 640px) {
-  .pr-dir-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "who total" "uc gar"; row-gap: 10px; }
-  .pr-dir-row > :nth-child(1) { grid-area: who; } .pr-dir-row > :nth-child(2) { grid-area: uc; } .pr-dir-row > :nth-child(3) { grid-area: gar; } .pr-dir-row > :nth-child(4) { grid-area: total; }
+  .pr-dir-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "who total" "uc uca" "gar gara"; row-gap: 10px; }
+  .pr-dir-row > :nth-child(1) { grid-area: who; } .pr-dir-row > :nth-child(2) { grid-area: uc; } .pr-dir-row > :nth-child(3) { grid-area: uca; }
+  .pr-dir-row > :nth-child(4) { grid-area: gar; } .pr-dir-row > :nth-child(5) { grid-area: gara; } .pr-dir-row > :nth-child(6) { grid-area: total; }
   .pr-dir-cell { align-items: stretch; } .pr-dir-cell::before { content: attr(data-label); font-size: 11.5px; color: var(--pr-faint); }
   .pr-dir-box { max-width: none; }
   .pr-dir-head { display: none; }
+  .pr-dir-cell.pr-dir-total { align-items: flex-end; } .pr-dir-total::before { content: none; }
+  .pr-dir-foot > :not(:first-child):not(:last-child) { display: none; }
 }
 .pr-car-card.is-jump { transition: none; animation: pr-car-fade .45s ease; }
 @keyframes pr-car-fade { from { opacity: 0; } }
@@ -273,3 +276,7 @@
 .pr-car-arrow { width: 40px; height: 40px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; color: var(--pr-gold-hi); background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(234, 184, 32, 0.45); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25); }
 .pr-car-arrow:hover { background: rgba(234, 184, 32, 0.16); }
 .pr-car-card { user-select: none; }
+/* Director card: "Used car" and "Garage" over their two boxes */
+.pr-dir-groups { padding-bottom: 0; }
+.pr-dir-grp { grid-column: span 2; text-align: center; color: var(--pr-gold-hi); font-weight: 600; border-bottom: 1px solid rgba(234, 184, 32, 0.3); padding-bottom: 4px; }
+.pr-dir-groups + .pr-dir-row { border-top: 0 !important; }

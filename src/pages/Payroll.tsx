@@ -157,7 +157,7 @@ export default function Payroll() {
   // Freelance month: before the joining date. Commission only, payslip when there is pay.
   const freelanceOf = (p: PayrollPerson) => { const u = userById.get(p.userId); return !!u && isFreelanceIn(u, month); };
   const slipOk = (p: PayrollPerson) => { const u = userById.get(p.userId); return p.role === 'director' || p.fullTime || (!!u && getsPayslip(u, month, p.total)); };
-  const slipsDue = everyone.filter((p) => slipOk(p) && (p.total > 0 || (p.garage ?? 0) > 0));
+  const slipsDue = everyone.filter((p) => slipOk(p) && (p.total > 0 || (p.garage ?? 0) > 0 || (p.garageAllowance ?? 0) > 0));
   const slipsMade = slipsDue.filter((p) => payslipOf(p));
   const missingIds = slipsDue.filter((p) => !payslipOf(p) && !staffIdOf(p));
 
@@ -307,8 +307,10 @@ export default function Payroll() {
       const st = useStore.getState();
       for (const p of directors) {
         const row = st.directorFees.find((f) => f.id === `${month}:${p.userId}`);
-        if (!p.confirmed && (p.basic > 0 || (p.garage ?? 0) > 0) && (!row || Math.round(row.usedCar * 100) !== Math.round(p.basic * 100) || Math.round(row.garage * 100) !== Math.round((p.garage ?? 0) * 100)))
-          await saveDirectorFee(month, p.userId, p.basic, p.garage ?? 0);
+        const a = { usedCar: p.basic, garage: p.garage ?? 0, usedCarAllowance: p.allowance, garageAllowance: p.garageAllowance ?? 0 };
+        const c = (n: number) => Math.round(n * 100);
+        if (!p.confirmed && Object.values(a).some((v) => v > 0) && (!row || c(row.usedCar) !== c(a.usedCar) || c(row.garage) !== c(a.garage) || c(row.usedCarAllowance ?? 0) !== c(a.usedCarAllowance) || c(row.garageAllowance ?? 0) !== c(a.garageAllowance)))
+          await saveDirectorFee(month, p.userId, a);
       }
       const now = useStore.getState();
       const plan = collectDirectorConfirm({ month, directors, users, payments: now.payments, journalEntries: now.journalEntries, payslips: now.payslips, createdBy: currentUser.id });
@@ -316,7 +318,7 @@ export default function Payroll() {
       if (plan.bills.length) await batchAddPayments(plan.bills);
       if (plan.entries.length) await batchAddJournalEntries(plan.entries);
       for (const slip of plan.slips) await addPayslip(slip);
-      for (const l of plan.links) await useStore.getState().setDirectorFeeConfirmed(month, l.userId, l.paymentId);
+      for (const l of plan.links) await useStore.getState().setDirectorFeeConfirmed(month, l.userId, { paymentId: l.paymentId, allowancePaymentId: l.allowancePaymentId });
       setDialog(null);
       toast.success(`Director pay ${short} confirmed`);
     } catch (err) {
@@ -328,14 +330,15 @@ export default function Payroll() {
     setBusy(true); setDialogError('');
     try {
       for (const p of directors.filter((d) => d.confirmed)) {
-        const st = useStore.getState();
-        const billId = p.paymentIds[0];
-        const bill = billId ? st.payments.find((b) => b.id === billId) : undefined;
-        if (bill && (bill.status === 'transferred' || (bill.bankPaidCents ?? 0) > 0)) throw new Error(`${p.name} is already paid, so it cannot be undone.`);
-        if (billId) {
-          for (const e of st.journalEntries.filter((j) => !j.voided && j.sourceType === 'salary' && j.sourceId === billId)) await st.voidJournalEntry(e.id, currentUser.id, 'Director pay undone');
-          if (bill) await st.deletePayment(billId);
+        let st = useStore.getState();
+        const bills = p.paymentIds.map((id) => st.payments.find((b) => b.id === id));
+        if (bills.some((bill) => bill && (bill.status === 'transferred' || (bill.bankPaidCents ?? 0) > 0))) throw new Error(`${p.name} is already paid, so it cannot be undone.`);
+        for (const billId of p.paymentIds) {
+          st = useStore.getState();
+          for (const e of st.journalEntries.filter((j) => !j.voided && (j.sourceType === 'salary' || j.sourceType === 'allowance') && j.sourceId === billId)) await st.voidJournalEntry(e.id, currentUser.id, 'Director pay undone');
+          if (st.payments.some((b) => b.id === billId)) await st.deletePayment(billId);
         }
+        st = useStore.getState();
         const slip = findExistingPayslip(st.payslips, p.userId, month);
         if (slip) await st.deletePayslip(slip.id);
         await st.setDirectorFeeConfirmed(month, p.userId, false);
@@ -572,7 +575,7 @@ export default function Payroll() {
             pillOf={(p) => PILL[payStateOf(p)]}
             staffIdOf={staffIdOf}
             unpaid={directors.reduce((s, p) => s + Math.round(unpaidOf(p) * 100), 0) / 100}
-            onSave={(userId, usedCar, garage) => saveDirectorFee(month, userId, usedCar, garage)}
+            onSave={(userId, a) => saveDirectorFee(month, userId, a)}
             onOpen={openPerson}
             onPay={() => openPay(directors, `Directors · ${short} used car part`)}
           />
@@ -658,8 +661,11 @@ export default function Payroll() {
         </div>}>
         <div className="pr-dialog">
           <div className="pr-sum">
-            <div className="pr-sum-row"><span>Used car → used car books</span><b className="is-gold">{formatRM(directors.filter((p) => !p.confirmed).reduce((s, p) => s + Math.round(p.basic * 100), 0) / 100)}</b></div>
-            <div className="pr-sum-row"><span>Garage → payslip only</span><b>{formatRM(directors.filter((p) => !p.confirmed).reduce((s, p) => s + Math.round((p.garage ?? 0) * 100), 0) / 100)}</b></div>
+            {([['Used car salary → used car books', (p: PayrollPerson) => p.basic, true], ['Used car allowance → used car books', (p: PayrollPerson) => p.allowance, true],
+              ['Garage salary → payslip only', (p: PayrollPerson) => p.garage ?? 0, false], ['Garage allowance → payslip only', (p: PayrollPerson) => p.garageAllowance ?? 0, false]] as const).map(([label, get, gold]) => {
+              const v = directors.filter((p) => !p.confirmed).reduce((s, p) => s + Math.round(get(p) * 100), 0) / 100;
+              return v > 0 || label.startsWith('Used car salary') ? <div key={label} className="pr-sum-row"><span>{label}</span><b className={gold ? 'is-gold' : ''}>{formatRM(v)}</b></div> : null;
+            })}
           </div>
           {dialogError && <p className="pr-note pr-note-red" style={{ margin: 0 }}>{dialogError}</p>}
         </div>
@@ -829,7 +835,7 @@ function PersonPanel(props: {
   const deductions = slip ? [
     ['EPF', slip.epfEmployee], ['SOCSO', slip.socsoEmployee], ['EIS', slip.eisEmployee], ['PCB', slip.pcbTax], ['Other', slip.otherDeduction],
   ].filter(([, v]) => (v as number) > 0) as [string, number][] : [];
-  const gross = slip ? slip.basicSalary + slip.allowance + slip.salesCommission + slip.performanceBonus + (slip.garageFee ?? 0) : 0;
+  const gross = slip ? slip.basicSalary + slip.allowance + slip.salesCommission + slip.performanceBonus + (slip.garageFee ?? 0) + (slip.garageAllowance ?? 0) : 0;
   const takeHome = slip ? gross - deductions.reduce((s, [, v]) => s + v, 0) : 0;
   const lineDate = (l: PayLine) => {
     const car = carById.get(l.carId);
@@ -851,13 +857,15 @@ function PersonPanel(props: {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <span className="pr-who-sub">{payrollMonthLabel(props.month).split(' ')[0]} pay</span>
-        <b className="pr-big">{formatRM(p.total + (p.garage ?? 0))}</b>
+        <b className="pr-big">{formatRM(p.total + (p.garage ?? 0) + (p.garageAllowance ?? 0))}</b>
       </div>
 
       <div className="pr-lines">
         {p.role === 'director' ? <>
           <div className="pr-line"><span>Used car</span><b>{dash(p.basic)}</b></div>
+          {p.allowance > 0 && <div className="pr-line"><span>Used car allowance</span><b>{dash(p.allowance)}</b></div>}
           <div className="pr-line"><span>Garage</span><b>{dash(p.garage ?? 0)}</b></div>
+          {(p.garageAllowance ?? 0) > 0 && <div className="pr-line"><span>Garage allowance</span><b>{dash(p.garageAllowance ?? 0)}</b></div>}
         </> : <>
           <div className="pr-line"><span>{props.basicLabel}</span><b>{dash(p.basic)}</b></div>
           <div className="pr-line"><span>Allowance</span><b>{dash(p.allowance)}</b></div>

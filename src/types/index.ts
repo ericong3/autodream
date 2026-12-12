@@ -1134,6 +1134,7 @@ export interface Payslip {
   performanceBonus: number;
   allowance: number;
   garageFee?: number;     // director's garage part: shown on the payslip, never in the used car books
+  garageAllowance?: number; // director's garage allowance: payslip only
   // Deductions — employee side
   epfEmployee: number;
   socsoEmployee: number;

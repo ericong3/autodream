@@ -46,13 +46,15 @@ export interface PayrollPerson {
   commission: number;
   total: number;          // used car pay only
   garage?: number;        // director's garage part: payslip only, never in the used car books
+  garageAllowance?: number; // director's garage allowance: payslip only
   confirmed?: boolean;    // director pay: confirmed on the Director card
   lines: PayLine[];
   paymentIds: string[];
   payslipId?: string;
 }
 // A director's pay for one month, typed on the Director card.
-export interface DirectorFee { id: string; month: string; userId: string; usedCar: number; garage: number; confirmedAt?: string; paymentId?: string }
+export interface DirectorFee { id: string; month: string; userId: string; usedCar: number; garage: number; usedCarAllowance: number; garageAllowance: number; confirmedAt?: string; paymentId?: string; allowancePaymentId?: string }
+export interface DirectorAmounts { usedCar: number; garage: number; usedCarAllowance: number; garageAllowance: number }
 export interface PayrollMonth {
   id: string;
   month: string;
@@ -171,10 +173,10 @@ function firstOpenAfter(month: string, lockedMonths: Set<string>): string {
 }
 
 // The month's typed amounts, else the latest earlier month's, else the profile rate.
-export function directorFeeFor(fees: DirectorFee[], u: User, month: string): { usedCar: number; garage: number; typed: boolean } {
+export function directorFeeFor(fees: DirectorFee[], u: User, month: string): DirectorAmounts & { typed: boolean } {
   const own = fees.filter(f => f.userId === u.id && f.month <= month).sort((a, b) => b.month.localeCompare(a.month));
-  if (own[0]) return { usedCar: own[0].usedCar, garage: own[0].garage, typed: own[0].month === month };
-  return { usedCar: isFullTimeIn(u, month) ? effectiveMonthlyBasic(u, month) : 0, garage: 0, typed: false };
+  if (own[0]) return { usedCar: own[0].usedCar, garage: own[0].garage, usedCarAllowance: own[0].usedCarAllowance ?? 0, garageAllowance: own[0].garageAllowance ?? 0, typed: own[0].month === month };
+  return { usedCar: isFullTimeIn(u, month) ? effectiveMonthlyBasic(u, month) : 0, garage: 0, usedCarAllowance: 0, garageAllowance: 0, typed: false };
 }
 
 function personPay(u: User, month: string, lines: PayLine[], payments: Payment[], payslips: Payslip[], fees: DirectorFee[] = []): PayrollPerson {
@@ -242,7 +244,7 @@ export function draftPayroll(o: {
 
 // What is saved when a month is locked: everyone who is paid something.
 export function payrollSnapshot(draft: PayrollDraft, mode: PayrollMonth['mode'], lockedBy: string, lockedAt = new Date().toISOString()): PayrollMonth {
-  const people = draft.people.filter(p => p.total > 0 || (p.garage ?? 0) > 0);
+  const people = draft.people.filter(p => p.total > 0 || (p.garage ?? 0) > 0 || (p.garageAllowance ?? 0) > 0);
   return {
     id: draft.month, month: draft.month, mode, total: sum(people.map(p => p.total)), people,
     paymentIds: [...new Set(people.flatMap(p => p.paymentIds))], lockedBy, lockedAt,
@@ -262,7 +264,7 @@ export function collectConfirmBills(o: { month: string; draft: PayrollDraft; use
   const out = collectMonthlyPayroll({ month: o.month, users: o.users, payments: o.payments, cars: o.cars, customers: o.customers })
     .filter(p => p.type === 'salary' || p.type === 'allowance')
     // Directors are paid from the Director card.
-    .filter(p => !(p.type === 'salary' && users.get(p.recipientId)?.role === 'director'))
+    .filter(p => !((p.type === 'salary' || p.type === 'allowance') && users.get(p.recipientId)?.role === 'director'))
     .map(p => {
       // The allowance follows the joining month like the payslip does.
       const u = p.type === 'allowance' ? users.get(p.recipientId) : undefined;
@@ -331,7 +333,7 @@ export function collectConfirmPayslips(o: { month: string; draft: PayrollDraft; 
   const out: Payslip[] = [];
   for (const person of o.draft.people) {
     const u = o.users.find(x => x.id === person.userId);
-    const director = u?.role === 'director' && (person.total > 0 || (person.garage ?? 0) > 0);
+    const director = u?.role === 'director' && (person.total > 0 || (person.garage ?? 0) > 0 || (person.garageAllowance ?? 0) > 0);
     if (!u?.employeeId || !(director || person.fullTime || getsPayslip(u, o.month, person.total)) || findExistingPayslip(o.payslips, u.id, o.month)) continue;
     out.push(payslipFor(u, person, o.month, o.createdBy, now, year, mm));
   }
@@ -341,7 +343,7 @@ export function collectConfirmPayslips(o: { month: string; draft: PayrollDraft; 
 // Payslips already made for this month take the locked numbers (pay and the
 // statutory amounts worked out from them), so a worker's payslip always matches
 // Payroll. Its number, pay date and any "other" deduction are kept.
-const SLIP_FIELDS = ['basicSalary', 'salesCommission', 'performanceBonus', 'allowance', 'garageFee', 'epfEmployee', 'socsoEmployee', 'eisEmployee', 'pcbTax', 'epfEmployer', 'socsoEmployer', 'eisEmployer'] as const;
+const SLIP_FIELDS = ['basicSalary', 'salesCommission', 'performanceBonus', 'allowance', 'garageFee', 'garageAllowance', 'epfEmployee', 'socsoEmployee', 'eisEmployee', 'pcbTax', 'epfEmployer', 'socsoEmployer', 'eisEmployer'] as const;
 export function collectPayslipRefresh(o: { month: string; draft: PayrollDraft; users: User[]; payslips: Payslip[] }): Payslip[] {
   const out: Payslip[] = [];
   for (const person of o.draft.people) {
@@ -362,40 +364,43 @@ export function directorMonth(o: { month: string; users: User[]; fees: DirectorF
   return o.users.filter(u => u.role === 'director').sort((a, b) => a.name.localeCompare(b.name)).map(u => {
     const row = o.fees.find(f => f.id === `${o.month}:${u.id}`);
     const done = !!row?.confirmedAt;
-    const fee = done ? { usedCar: row!.usedCar, garage: row!.garage } : directorFeeFor(o.fees, u, o.month);
+    const fee = done ? { usedCar: row!.usedCar, garage: row!.garage, usedCarAllowance: row!.usedCarAllowance ?? 0, garageAllowance: row!.garageAllowance ?? 0 } : directorFeeFor(o.fees, u, o.month);
     return {
       userId: u.id, name: u.name, role: u.role, staffId: u.employeeId || undefined, fullTime: false,
-      basic: round2(fee.usedCar), allowance: 0, bonus: 0, commission: 0, total: round2(fee.usedCar), garage: round2(fee.garage),
-      confirmed: done, lines: [], paymentIds: done && row!.paymentId ? [row!.paymentId] : [],
+      basic: round2(fee.usedCar), allowance: round2(fee.usedCarAllowance), bonus: 0, commission: 0, total: sum([fee.usedCar, fee.usedCarAllowance]),
+      garage: round2(fee.garage), garageAllowance: round2(fee.garageAllowance),
+      confirmed: done, lines: [], paymentIds: done ? [row!.paymentId, row!.allowancePaymentId].filter((x): x is string => !!x) : [],
       payslipId: findExistingPayslip(o.payslips, u.id, o.month)?.id,
     };
   });
 }
 
 // What Confirm director pay makes: a Director Fee pay line for each used car part
-// (an old unpaid one for the month is reused), its books entry, and the payslip.
+// and an Allowance pay line for each used car allowance (an old unpaid one for the
+// month is reused), their books entries, and the payslip.
 export function collectDirectorConfirm(o: { month: string; directors: PayrollPerson[]; users: User[]; payments: Payment[]; journalEntries: JournalEntry[]; payslips: Payslip[]; createdBy: string; today?: string }) {
   const label = payrollMonthLabel(o.month), now = new Date().toISOString();
-  const bills: Payment[] = [], links: { userId: string; paymentId: string | null; usedCar: number; garage: number }[] = [], slips: Payslip[] = [];
+  const bills: Payment[] = [], links: { userId: string; paymentId: string | null; allowancePaymentId: string | null; usedCar: number; garage: number }[] = [], slips: Payslip[] = [];
   const all: Payment[] = [];
   for (const p of o.directors) {
     const u = o.users.find(x => x.id === p.userId);
-    if (!u || p.confirmed || !(p.basic > 0 || (p.garage ?? 0) > 0)) continue;
-    let paymentId: string | null = null;
-    if (p.basic > 0) {
-      const description = `${basicPayLabel('director')} — ${label}`;
-      const old = o.payments.find(b => b.type === 'salary' && b.recipientId === u.id && b.description === description);
-      if (old && cents(old.amount) !== cents(p.basic)) throw new Error(`${u.name} already has a ${label} Director Fee of RM ${old.amount}. Change the Used car box to match, or remove that old one first.`);
+    if (!u || p.confirmed || !(p.basic > 0 || p.allowance > 0 || (p.garage ?? 0) > 0 || (p.garageAllowance ?? 0) > 0)) continue;
+    const line = (type: 'salary' | 'allowance', amount: number, description: string, what: string, box: string): string | null => {
+      if (!(amount > 0)) return null;
+      const old = o.payments.find(b => b.type === type && b.recipientId === u.id && b.description === description);
+      if (old && cents(old.amount) !== cents(amount)) throw new Error(`${u.name} already has a ${label} ${what} of RM ${old.amount}. Change the ${box} box to match, or remove that old one first.`);
       const bill: Payment = old ?? {
-        id: generateId(), type: 'salary', recipientType: 'user', recipientId: u.id, recipientName: u.name,
+        id: generateId(), type, recipientType: 'user', recipientId: u.id, recipientName: u.name,
         bankName: u.bankName, accountNumber: u.bankAccountNumber, accountHolder: u.bankAccountHolder,
-        amount: round2(p.basic), description, notes: 'Used car part', status: 'pending', createdAt: now,
+        amount: round2(amount), description, notes: type === 'salary' ? 'Used car part' : 'Used car allowance', status: 'pending', createdAt: now,
       };
       if (!old) bills.push(bill);
       all.push(bill);
-      paymentId = bill.id;
-    }
-    links.push({ userId: u.id, paymentId, usedCar: round2(p.basic), garage: round2(p.garage ?? 0) });
+      return bill.id;
+    };
+    const paymentId = line('salary', p.basic, `${basicPayLabel('director')} — ${label}`, 'Director Fee', 'Used car salary');
+    const allowancePaymentId = line('allowance', p.allowance, `Allowance — ${label}`, 'Allowance', 'Used car allowance');
+    links.push({ userId: u.id, paymentId, allowancePaymentId, usedCar: round2(p.basic), garage: round2(p.garage ?? 0) });
     if (u.employeeId && !findExistingPayslip([...o.payslips, ...slips], u.id, o.month)) slips.push(payslipFor(u, p, o.month, o.createdBy, now));
   }
   const entries = collectPayrollJournal({ month: o.month, bills: all, users: o.users, cars: [], journalEntries: o.journalEntries, createdBy: o.createdBy, today: o.today });
@@ -403,7 +408,7 @@ export function collectDirectorConfirm(o: { month: string; directors: PayrollPer
 }
 
 // A director's payslip uses the month's numbers (used car part = their pay line).
-export const directorFeeOf = (u: User, person: PayrollPerson) => (u.role === 'director' ? { usedCar: person.basic, garage: person.garage ?? 0 } : undefined);
+export const directorFeeOf = (u: User, person: PayrollPerson): DirectorAmounts | undefined => (u.role === 'director' ? { usedCar: person.basic, garage: person.garage ?? 0, usedCarAllowance: person.allowance, garageAllowance: person.garageAllowance ?? 0 } : undefined);
 
 // One payslip from saved numbers, also used after a locked month gets a staff ID.
 export function payslipFor(u: User, person: PayrollPerson, month: string, createdBy: string, now = new Date().toISOString(), year = month.slice(0, 4), mm = month.slice(5, 7)): Payslip {

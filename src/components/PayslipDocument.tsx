@@ -30,7 +30,7 @@ export default function PayslipDocument({ payslip: p, employee, ytd }: {
   ytd: { grossPay: number; deductions: number; netPay: number };
 }) {
   const director = employee.role === 'director';
-  const totalEarnings = p.basicSalary + p.salesCommission + p.performanceBonus + p.allowance + (p.garageFee ?? 0);
+  const totalEarnings = p.basicSalary + p.salesCommission + p.performanceBonus + p.allowance + (p.garageFee ?? 0) + (p.garageAllowance ?? 0);
   const totalDeductions = p.epfEmployee + p.socsoEmployee + p.eisEmployee + p.pcbTax + p.otherDeduction;
   const netPay = totalEarnings - totalDeductions;
   const totalEmployerContrib = p.epfEmployer + p.socsoEmployer + p.eisEmployer;
@@ -76,11 +76,12 @@ export default function PayslipDocument({ payslip: p, employee, ytd }: {
             <span className="text-[10px] text-gray-500 uppercase">Amount (RM)</span>
           </div>
           {director ? <>
-            <LineItem label="Director Fee (Used car)" value={p.basicSalary} />
-            <LineItem label="Director Fee (Garage)" value={p.garageFee ?? 0} />
+            {(p.basicSalary > 0 || !(p.garageFee ?? 0)) && <LineItem label="Director Fee (Used car)" value={p.basicSalary} />}
+            {p.allowance > 0 && <LineItem label="Allowance (Used car)" value={p.allowance} />}
+            {(p.garageFee ?? 0) > 0 && <LineItem label="Director Fee (Garage)" value={p.garageFee ?? 0} />}
+            {(p.garageAllowance ?? 0) > 0 && <LineItem label="Allowance (Garage)" value={p.garageAllowance ?? 0} />}
             {p.salesCommission > 0 && <LineItem label="Sales Commission" value={p.salesCommission} />}
             {p.performanceBonus > 0 && <LineItem label="Bonus" value={p.performanceBonus} />}
-            {p.allowance > 0 && <LineItem label="Allowance" value={p.allowance} />}
           </> : <>
             <LineItem label="Basic Salary" value={p.basicSalary} />
             <LineItem label="Sales Commission" value={p.salesCommission} />

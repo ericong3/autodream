@@ -9,7 +9,7 @@ import { supabase } from '../lib/supabase';
 import { financeFrom } from '../lib/privateFinance';
 import { privateFinanceCacheJson } from '../utils/privateFinanceCache';
 import { applyStaffPayFixes, staffPayFixes } from '../lib/staffPayFollowsCar';
-import { payrollLockProblem, type DirectorFee, type PayrollMonth } from '../utils/payrollMonth';
+import { payrollLockProblem, type DirectorAmounts, type DirectorFee, type PayrollMonth } from '../utils/payrollMonth';
 import { carInDateOnLeavingComingSoon } from '../utils/generatePayments';
 import { User, Car, RepairJob, Quotation, Instruction, Customer, TestDrive, PersonalReminder, Dealer, Workshop, Supplier, Merchant, ClaimCategory, LedgerAccount, JournalEntry, JournalLine, MiscCost, ExternalSalesman, Banker, LoanCase, LoanCaseDocument, LoanCaseActivity, Payment, AppNotification, InvestorTransaction, Shipment, CarMovement, KanbanColumn, Payslip, BankStatementUpload, BankTransaction } from '../types';
 import { sendPush } from '../utils/sendPush';
@@ -294,8 +294,8 @@ interface StoreState {
   lockPayrollMonth: (m: PayrollMonth) => Promise<void>;
   unlockPayrollMonth: (month: string) => Promise<void>;
   directorFees: DirectorFee[];
-  saveDirectorFee: (month: string, userId: string, usedCar: number, garage: number) => Promise<void>;
-  setDirectorFeeConfirmed: (month: string, userId: string, paymentId: string | null | false) => Promise<void>;
+  saveDirectorFee: (month: string, userId: string, amounts: DirectorAmounts) => Promise<void>;
+  setDirectorFeeConfirmed: (month: string, userId: string, links: { paymentId: string | null; allowancePaymentId: string | null } | false) => Promise<void>;
   deletePayslip: (id: string) => Promise<void>;
 
   // Notifications
@@ -1297,6 +1297,7 @@ function rowToPayslip(r: any): Payslip {
     performanceBonus: r.performance_bonus,
     allowance: r.allowance,
     garageFee: Number(r.garage_fee ?? 0),
+    garageAllowance: Number(r.garage_allowance ?? 0),
     epfEmployee: r.epf_employee,
     socsoEmployee: r.socso_employee,
     eisEmployee: r.eis_employee,
@@ -1316,7 +1317,8 @@ function rowToPayrollMonth(r: any): PayrollMonth {
     paymentIds: Array.isArray(r.payment_ids) ? r.payment_ids : [], lockedBy: r.locked_by ?? '', lockedAt: r.locked_at ?? '' };
 }
 function rowToDirectorFee(r: any): DirectorFee {
-  return { id: r.id, month: r.month, userId: r.user_id, usedCar: Number(r.used_car ?? 0), garage: Number(r.garage ?? 0), confirmedAt: r.confirmed_at ?? undefined, paymentId: r.payment_id ?? undefined };
+  return { id: r.id, month: r.month, userId: r.user_id, usedCar: Number(r.used_car ?? 0), garage: Number(r.garage ?? 0), usedCarAllowance: Number(r.used_car_allowance ?? 0), garageAllowance: Number(r.garage_allowance ?? 0),
+    confirmedAt: r.confirmed_at ?? undefined, paymentId: r.payment_id ?? undefined, allowancePaymentId: r.allowance_payment_id ?? undefined };
 }
 function payrollMonthToRow(m: PayrollMonth) {
   return { id: m.month, month: m.month, mode: m.mode, total: m.total, people: m.people, payment_ids: m.paymentIds, locked_by: m.lockedBy, locked_at: m.lockedAt };
@@ -1348,6 +1350,7 @@ function payslipToRow(p: Payslip) {
     created_by: p.createdBy ?? null,
     // Only sent when set, so payslips still save before the garage column exists.
     ...(p.garageFee ? { garage_fee: p.garageFee } : {}),
+    ...(p.garageAllowance ? { garage_allowance: p.garageAllowance } : {}),
   };
 }
 
@@ -3251,26 +3254,34 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     const saved = res?.data?.[0] ? rowToPayrollMonth(res.data[0]) : m;
     set((s) => ({ payrollMonths: [saved, ...s.payrollMonths.filter(x => x.month !== saved.month)] }));
   },
-  saveDirectorFee: async (month, userId, usedCar, garage) => {
+  saveDirectorFee: async (month, userId, a) => {
     const actor = get().currentUser?.id;
     const id = `${month}:${userId}`;
-    const exists = get().directorFees.some(f => f.id === id);
-    const res = await confirmFinanceWrite(exists
-      ? financeFrom('director_fees').update({ used_car: usedCar, garage }).eq('id', id)
-      : financeFrom('director_fees').insert({ id, month, user_id: userId, used_car: usedCar, garage }));
-    if (get().currentUser?.id !== actor) return;
     const old = get().directorFees.find(f => f.id === id);
-    const saved = res?.data?.[0]?.id === id ? rowToDirectorFee(res.data[0]) : { ...old, id, month, userId, usedCar, garage };
+    // Allowances are sent when set (or when clearing an old one).
+    const amounts = { used_car: a.usedCar, garage: a.garage,
+      ...(a.usedCarAllowance || old?.usedCarAllowance ? { used_car_allowance: a.usedCarAllowance } : {}),
+      ...(a.garageAllowance || old?.garageAllowance ? { garage_allowance: a.garageAllowance } : {}) };
+    const res = await confirmFinanceWrite(old
+      ? financeFrom('director_fees').update(amounts).eq('id', id)
+      : financeFrom('director_fees').insert({ id, month, user_id: userId, ...amounts }));
+    if (get().currentUser?.id !== actor) return;
+    const saved: DirectorFee = res?.data?.[0]?.id === id ? rowToDirectorFee(res.data[0]) : { ...old, id, month, userId, ...a };
     set((s) => ({ directorFees: [saved, ...s.directorFees.filter(f => f.id !== id)] }));
   },
-  // paymentId: the pay line when confirming (null when no used car part); false = Undo.
-  setDirectorFeeConfirmed: async (month, userId, paymentId) => {
+  // links: the pay lines when confirming (null when that part is 0); false = Undo.
+  setDirectorFeeConfirmed: async (month, userId, links) => {
     const actor = get().currentUser?.id;
     const id = `${month}:${userId}`;
-    const res = await confirmFinanceWrite(financeFrom('director_fees').update(paymentId === false ? { confirmed: false, payment_id: null } : { confirmed: true, payment_id: paymentId }).eq('id', id));
+    const had = !!get().directorFees.find(f => f.id === id)?.allowancePaymentId;
+    const body = links === false
+      ? { confirmed: false, payment_id: null, ...(had ? { allowance_payment_id: null } : {}) }
+      : { confirmed: true, payment_id: links.paymentId, ...(links.allowancePaymentId ? { allowance_payment_id: links.allowancePaymentId } : {}) };
+    const res = await confirmFinanceWrite(financeFrom('director_fees').update(body).eq('id', id));
     if (get().currentUser?.id !== actor) return;
     const row = res?.data?.[0]?.id === id ? res.data[0] : null;
-    set((s) => ({ directorFees: s.directorFees.map(f => f.id !== id ? f : row ? rowToDirectorFee(row) : { ...f, confirmedAt: paymentId === false ? undefined : new Date().toISOString(), paymentId: paymentId || undefined }) }));
+    set((s) => ({ directorFees: s.directorFees.map(f => f.id !== id ? f : row ? rowToDirectorFee(row)
+      : { ...f, confirmedAt: links === false ? undefined : new Date().toISOString(), paymentId: links === false ? undefined : links.paymentId ?? undefined, allowancePaymentId: links === false ? undefined : links.allowancePaymentId ?? undefined }) }));
   },
   deletePayslip: async (id) => {
     const actor = get().currentUser?.id;

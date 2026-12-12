@@ -38,19 +38,22 @@ export async function handlePrivateFinance(req,deps){return respond(req,deps,['P
     b.data={id:r.id,month:r.month,mode:r.mode,total:r.total,people:r.people,payment_ids:r.payment_ids,locked_by:user.id,locked_at:new Date().toISOString()};
    }
   }
-  // Director pay for one month: a used car part and a garage part.
+  // Director pay for one month: used car and garage parts, each with an optional allowance.
   if(b.table==='director_fees'){
    if(b.operation==='delete')throw new ApiError(403,'FORBIDDEN','Set the amount to 0 instead.');
    const r=Array.isArray(b.data)?b.data.length===1?b.data[0]:null:b.data,money=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=10000000&&Math.round(v*100)===v*100;
    const stamp=new Date().toISOString();
    // Confirm or Undo: the database checks the pay line and that it is unpaid.
    if(b.operation==='update'&&r&&Object.hasOwn(r,'confirmed')){
-    if(Object.keys(r).some(k=>!['confirmed','payment_id'].includes(k))||typeof r.confirmed!=='boolean'||!(r.payment_id===null||id(r.payment_id))||!r.confirmed&&r.payment_id!==null)throw new ApiError(400,'INVALID','Reload director pay first.');
-    b.data=r.confirmed?{confirmed_at:stamp,confirmed_by:user.id,payment_id:r.payment_id}:{confirmed_at:null,confirmed_by:null,payment_id:null};
+    const ap=Object.hasOwn(r,'allowance_payment_id');
+    if(Object.keys(r).some(k=>!['confirmed','payment_id','allowance_payment_id'].includes(k))||typeof r.confirmed!=='boolean'||!(r.payment_id===null||id(r.payment_id))||ap&&!(r.allowance_payment_id===null||id(r.allowance_payment_id))||!r.confirmed&&(r.payment_id!==null||ap&&r.allowance_payment_id!==null))throw new ApiError(400,'INVALID','Reload director pay first.');
+    b.data=r.confirmed?{confirmed_at:stamp,confirmed_by:user.id,payment_id:r.payment_id,...(ap?{allowance_payment_id:r.allowance_payment_id}:{})}:{confirmed_at:null,confirmed_by:null,payment_id:null,...(ap?{allowance_payment_id:null}:{})};
    }else{
-   if(!r||Object.keys(r).some(k=>!['id','month','user_id','used_car','garage'].includes(k))||!money(r.used_car)||!money(r.garage)||
+   const extra=['used_car_allowance','garage_allowance'].filter(k=>r&&Object.hasOwn(r,k));
+   if(!r||Object.keys(r).some(k=>!['id','month','user_id','used_car','garage',...extra].includes(k))||!money(r.used_car)||!money(r.garage)||extra.some(k=>!money(r[k]))||
     b.operation==='insert'&&(!payrollMonth(r.month)||!id(r.user_id)||r.id!==r.month+':'+r.user_id)||b.operation==='update'&&(r.id!==undefined||r.month!==undefined||r.user_id!==undefined))throw new ApiError(400,'INVALID','Enter a valid amount.');
-   b.data=b.operation==='insert'?{id:r.id,month:r.month,user_id:r.user_id,used_car:r.used_car,garage:r.garage,updated_by:user.id,updated_at:stamp}:{used_car:r.used_car,garage:r.garage,updated_by:user.id,updated_at:stamp};
+   const amounts={used_car:r.used_car,garage:r.garage,...Object.fromEntries(extra.map(k=>[k,r[k]]))};
+   b.data=b.operation==='insert'?{id:r.id,month:r.month,user_id:r.user_id,...amounts,updated_by:user.id,updated_at:stamp}:{...amounts,updated_by:user.id,updated_at:stamp};
    }
   }
   if(['update','delete'].includes(b.operation)&&!(filters.length===1&&filters[0].op==='eq'&&filters[0].column==='id'&&id(filters[0].value)))throw new ApiError(400,'INVALID','Choose one record to update.');

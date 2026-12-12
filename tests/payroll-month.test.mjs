@@ -384,3 +384,40 @@ test('director pay is saved by the Director only, read by managers only, with va
  assert.deepEqual(await privateFinanceQuery(sb,{table:'director_fees',operation:'select',filters:[],orders:[],range:[0,10],policy:{manager:false}}),{data:[],error:null});
  assert.equal(touched,false);
 });
+
+test('director allowances: used car allowance is its own Allowance pay line in the used car books; garage allowance is payslip only',()=>{
+ const fees=[{...fee('2026-11','d1',4000,4000),usedCarAllowance:500,garageAllowance:300},{...fee('2026-11','d2',0,0),usedCarAllowance:0,garageAllowance:200}];
+ const withId=dirs.map(u=>({...u,employeeId:u.id==='d1'?'D5051':'D5052'}));
+ const card=plain(P.directorMonth({month:'2026-11',users:withId,fees,payslips:[]}));
+ const one=card.find(p=>p.userId==='d1');
+ assert.equal(one.allowance,500);assert.equal(one.garageAllowance,300);assert.equal(one.total,4500,'used car total = salary + allowance (what Pay pays)');
+ // Carried into the next month like the salary.
+ assert.equal(P.directorFeeFor(fees,withId.find(u=>u.id==='d1'),'2026-12').usedCarAllowance,500);
+ const plan=plain(P.collectDirectorConfirm({month:'2026-11',directors:card,users:withId,payments:[],journalEntries:[],payslips:[],createdBy:'d',today:'2026-12-12'}));
+ assert.deepEqual(plan.bills.map(b=>[b.recipientId,b.type,b.amount,b.description]),[['d1','salary',4000,'Director Fee — November 2026'],['d1','allowance',500,'Allowance — November 2026']]);
+ assert.ok(plan.entries.some(e=>e.lines.some(l=>l.accountId==='acct-exp-allowance'&&l.debit===500)),'allowance goes to Allowances');
+ assert.ok(plan.entries.some(e=>e.lines.some(l=>l.accountId==='acct-exp-director-fee'&&l.debit===4000)));
+ const l1=plan.links.find(l=>l.userId==='d1'),l2=plan.links.find(l=>l.userId==='d2');
+ assert.equal(l1.allowancePaymentId,plan.bills[1].id);assert.equal(l2.paymentId,null);assert.equal(l2.allowancePaymentId,null,'garage allowance only: no pay line');
+ const s1=plan.slips.find(s=>s.userId==='d1'),s2=plan.slips.find(s=>s.userId==='d2');
+ assert.deepEqual([s1.basicSalary,s1.allowance,s1.garageFee,s1.garageAllowance],[4000,500,4000,300]);
+ assert.deepEqual([s2.basicSalary,s2.allowance,s2.garageFee,s2.garageAllowance],[0,0,0,200]);
+ // Confirmed: both pay lines belong to the director's month.
+ const done=plain(P.directorMonth({month:'2026-11',users:withId,fees:[{...fees[0],confirmedAt:'x',paymentId:plan.bills[0].id,allowancePaymentId:plan.bills[1].id}],payslips:plan.slips}));
+ assert.deepEqual(done.find(p=>p.userId==='d1').paymentIds,[plan.bills[0].id,plan.bills[1].id]);
+ assert.throws(()=>P.collectDirectorConfirm({month:'2026-11',directors:card,users:withId,payments:[{...plan.bills[1],amount:100}],journalEntries:[],payslips:[],createdBy:'d'}),/already has a November 2026 Allowance/);
+});
+
+test('director allowances: server takes the two allowance amounts and the allowance pay line',async()=>{
+ const d=await fixture('director');
+ const ok={id:'2026-11:d1',month:'2026-11',user_id:'d1',used_car:4000,garage:4000,used_car_allowance:500,garage_allowance:300};
+ assert.equal((await d.run({table:'director_fees',operation:'insert',data:ok})).status,200);
+ assert.equal(d.calls.at(-1).data.used_car_allowance,500);assert.equal(d.calls.at(-1).data.garage_allowance,300);
+ for(const bad of [{...ok,used_car_allowance:-1},{...ok,garage_allowance:'1'},{...ok,used_car_allowance:0.001}])
+  assert.equal((await d.run({table:'director_fees',operation:'insert',data:bad})).status,400,JSON.stringify(bad));
+ assert.equal((await d.run({table:'director_fees',operation:'update',data:{confirmed:true,payment_id:'b1',allowance_payment_id:'b2'},filters:[{op:'eq',column:'id',value:'2026-11:d1'}]})).status,200);
+ assert.equal(d.calls.at(-1).data.allowance_payment_id,'b2');
+ assert.equal((await d.run({table:'director_fees',operation:'update',data:{confirmed:false,payment_id:null,allowance_payment_id:null},filters:[{op:'eq',column:'id',value:'2026-11:d1'}]})).status,200);
+ assert.deepEqual(d.calls.at(-1).data,{confirmed_at:null,confirmed_by:null,payment_id:null,allowance_payment_id:null});
+ assert.equal((await d.run({table:'director_fees',operation:'update',data:{confirmed:false,payment_id:null,allowance_payment_id:'b2'},filters:[{op:'eq',column:'id',value:'2026-11:d1'}]})).status,400);
+});

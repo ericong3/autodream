@@ -105,10 +105,10 @@ export function computePayslipDraft(opts: {
   month: string; // 'YYYY-MM'
   salesCommission: number; // caller computes from cars/customers for this user+month
   campaignBonus?: number; // confirmed campaign earnings; already allocated, never prorated again
-  directorFee?: { usedCar: number; garage: number }; // a director's typed pay for the month
+  directorFee?: { usedCar: number; garage: number; usedCarAllowance?: number; garageAllowance?: number }; // a director's typed pay for the month
 }): Pick<Payslip,
   'userId' | 'payPeriodStart' | 'payPeriodEnd' |
-  'basicSalary' | 'salesCommission' | 'performanceBonus' | 'allowance' | 'garageFee' |
+  'basicSalary' | 'salesCommission' | 'performanceBonus' | 'allowance' | 'garageFee' | 'garageAllowance' |
   'epfEmployee' | 'socsoEmployee' | 'eisEmployee' | 'pcbTax' | 'otherDeduction' |
   'epfEmployer' | 'socsoEmployer' | 'eisEmployer'
 > {
@@ -121,7 +121,8 @@ export function computePayslipDraft(opts: {
   const fee = user.role === 'director' ? opts.directorFee : undefined;
   const basicSalary = fee ? round2(fee.usedCar) : isFullTime ? round2((user.basicSalary ?? 0) * proration) : 0;
   const garageFee = fee ? round2(fee.garage) : 0;
-  const allowance = isFullTime ? round2((user.allowance ?? 0) * proration) : 0;
+  const allowance = fee ? round2(fee.usedCarAllowance ?? 0) : isFullTime ? round2((user.allowance ?? 0) * proration) : 0;
+  const garageAllowance = fee ? round2(fee.garageAllowance ?? 0) : 0;
   const boostActive = isFullTime && !!user.temporaryBoost && !!user.temporaryBoostUntil && month <= user.temporaryBoostUntil;
   const performanceBonus = (isFullTime ? round2(((user.salaryIncrement ?? 0) + (boostActive ? user.temporaryBoost! : 0)) * proration) : 0) + (opts.campaignBonus ?? 0);
   const wage = basicSalary + allowance;
@@ -135,7 +136,7 @@ export function computePayslipDraft(opts: {
     payPeriodStart: `${month}-01`,
     // UTC: local midnight in Malaysia turned into the day before (29 Jun, not 30 Jun).
     payPeriodEnd: `${month}-${String(new Date(Date.UTC(Number(year), Number(monthNum), 0)).getUTCDate()).padStart(2, '0')}`,
-    basicSalary, salesCommission, performanceBonus, allowance, garageFee,
+    basicSalary, salesCommission, performanceBonus, allowance, garageFee, garageAllowance,
     epfEmployee,
     socsoEmployee: deduct ? calcSocsoEmployee(wage) : 0,
     eisEmployee: deduct ? calcEisEmployee(wage) : 0,
@@ -156,7 +157,7 @@ export function computeYtdForPayslip(payslips: Payslip[], userId: string, uptoPa
   const relevant = payslips.filter(
     (p) => p.userId === userId && p.payPeriodStart.startsWith(year) && p.payPeriodStart <= uptoPayPeriodStart
   );
-  const grossPay = relevant.reduce((s, p) => s + p.basicSalary + p.salesCommission + p.performanceBonus + p.allowance + (p.garageFee ?? 0), 0);
+  const grossPay = relevant.reduce((s, p) => s + p.basicSalary + p.salesCommission + p.performanceBonus + p.allowance + (p.garageFee ?? 0) + (p.garageAllowance ?? 0), 0);
   const deductions = relevant.reduce((s, p) => s + p.epfEmployee + p.socsoEmployee + p.eisEmployee + p.pcbTax + p.otherDeduction, 0);
   return { grossPay, deductions, netPay: grossPay - deductions };
 }
