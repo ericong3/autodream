@@ -462,7 +462,8 @@ export default function Payroll() {
           <span aria-live="polite">{label}</span>
           <button type="button" aria-label="Next month" onClick={() => { setMonth((m) => shiftMonth(m, 1)); setSel(null); setSheetOpen(false); }}><ChevronRight size={18} /></button>
         </div>
-        {view === 'uc' && <>
+        {/* Staff buttons: kept in place (hidden) on other cards so the page does not jump. */}
+        <span className={`pr-staff-bar ${view === 'uc' ? '' : 'is-hidden'}`} aria-hidden={view !== 'uc'}>
         {saved ? <span className="pr-chip pr-chip-gold"><LockIcon size={14} />{saved.mode === 'as_is' ? 'Locked as is' : 'Locked'}</span> : <span className="pr-chip pr-chip-grey">Draft</span>}
         <div className="pr-actions">
           {isDirector && payrollMonthsReady && canConfirm && (
@@ -480,7 +481,7 @@ export default function Payroll() {
               : <span className="pr-chip pr-chip-grey">{formatRM(toPayTotal)} to pay</span>)
             : people.length > 0 && <span className="pr-btn-green"><Check size={16} />All paid</span>)}
         </div>
-        </>}
+        </span>
       </div>
 
       <PayrollTabs />
