@@ -359,17 +359,22 @@ export function collectPayslipRefresh(o: { month: string; draft: PayrollDraft; u
   return out;
 }
 
-// The Director card for one month: typed (or carried) amounts, or the confirmed ones.
-export function directorMonth(o: { month: string; users: User[]; fees: DirectorFee[]; payslips: Payslip[] }): PayrollPerson[] {
+// The Director card for one month: typed (or carried) amounts, or the confirmed ones,
+// plus commission on cars a director sold, in the car's commission month.
+export function directorMonth(o: { month: string; users: User[]; fees: DirectorFee[]; payslips: Payslip[]; cars?: Car[]; customers?: Customer[]; payments?: Payment[] }): PayrollPerson[] {
+  const all = (o.cars ?? []).flatMap(c => carPayLines(c, o.customers ?? [], o.payments ?? [])).filter(l => l.month === o.month);
   return o.users.filter(u => u.role === 'director').sort((a, b) => a.name.localeCompare(b.name)).map(u => {
+    const mine = all.filter(l => l.userId === u.id);
+    const commission = sum(mine.map(l => l.amount));
     const row = o.fees.find(f => f.id === `${o.month}:${u.id}`);
     const done = !!row?.confirmedAt;
     const fee = done ? { usedCar: row!.usedCar, garage: row!.garage, usedCarAllowance: row!.usedCarAllowance ?? 0, garageAllowance: row!.garageAllowance ?? 0 } : directorFeeFor(o.fees, u, o.month);
     return {
       userId: u.id, name: u.name, role: u.role, staffId: u.employeeId || undefined, fullTime: false,
-      basic: round2(fee.usedCar), allowance: round2(fee.usedCarAllowance), bonus: 0, commission: 0, total: sum([fee.usedCar, fee.usedCarAllowance]),
+      basic: round2(fee.usedCar), allowance: round2(fee.usedCarAllowance), bonus: 0, commission, total: sum([fee.usedCar, fee.usedCarAllowance, commission]),
       garage: round2(fee.garage), garageAllowance: round2(fee.garageAllowance),
-      confirmed: done, lines: [], paymentIds: done ? [row!.paymentId, row!.allowancePaymentId].filter((x): x is string => !!x) : [],
+      confirmed: done, lines: mine,
+      paymentIds: done ? [...new Set([row!.paymentId, row!.allowancePaymentId, ...mine.map(l => l.billId)].filter((x): x is string => !!x))] : [],
       payslipId: findExistingPayslip(o.payslips, u.id, o.month)?.id,
     };
   });
@@ -378,13 +383,13 @@ export function directorMonth(o: { month: string; users: User[]; fees: DirectorF
 // What Confirm director pay makes: a Director Fee pay line for each used car part
 // and an Allowance pay line for each used car allowance (an old unpaid one for the
 // month is reused), their books entries, and the payslip.
-export function collectDirectorConfirm(o: { month: string; directors: PayrollPerson[]; users: User[]; payments: Payment[]; journalEntries: JournalEntry[]; payslips: Payslip[]; createdBy: string; today?: string }) {
+export function collectDirectorConfirm(o: { month: string; directors: PayrollPerson[]; users: User[]; payments: Payment[]; journalEntries: JournalEntry[]; payslips: Payslip[]; createdBy: string; today?: string; cars?: Car[] }) {
   const label = payrollMonthLabel(o.month), now = new Date().toISOString();
   const bills: Payment[] = [], links: { userId: string; paymentId: string | null; allowancePaymentId: string | null; usedCar: number; garage: number }[] = [], slips: Payslip[] = [];
   const all: Payment[] = [];
   for (const p of o.directors) {
     const u = o.users.find(x => x.id === p.userId);
-    if (!u || p.confirmed || !(p.basic > 0 || p.allowance > 0 || (p.garage ?? 0) > 0 || (p.garageAllowance ?? 0) > 0)) continue;
+    if (!u || p.confirmed || !(p.basic > 0 || p.allowance > 0 || p.commission > 0 || (p.garage ?? 0) > 0 || (p.garageAllowance ?? 0) > 0)) continue;
     const line = (type: 'salary' | 'allowance', amount: number, description: string, what: string, box: string): string | null => {
       if (!(amount > 0)) return null;
       const old = o.payments.find(b => b.type === type && b.recipientId === u.id && b.description === description);
@@ -400,10 +405,27 @@ export function collectDirectorConfirm(o: { month: string; directors: PayrollPer
     };
     const paymentId = line('salary', p.basic, `${basicPayLabel('director')} — ${label}`, 'Director Fee', 'Used car salary');
     const allowancePaymentId = line('allowance', p.allowance, `Allowance — ${label}`, 'Allowance', 'Used car allowance');
+    // Commission on cars the director sold: one bill per car, like staff commission.
+    for (const l of p.lines) {
+      const car = (o.cars ?? []).find(c => c.id === l.carId);
+      if (!car || car.investorFunded || car.investorId || car.consignmentFinanceOpen || car.outgoingConsignment) continue;
+      if (l.kind === 'deal' && (car.isStaffSale || car.waiveCommission)) continue;
+      const { type, word } = LINE_BILL[l.kind];
+      const old = o.payments.find(b => b.type === type && b.carId === car.id) ?? bills.find(b => b.type === type && b.carId === car.id);
+      const what = `${car.year} ${car.make} ${car.model}${car.carPlate ? ` (${car.carPlate})` : ''}`;
+      if (old && (old.recipientId !== u.id || cents(old.amount) !== cents(l.amount))) throw new Error(`${what} already has a ${word.toLowerCase()} record of RM ${old.amount} for ${old.recipientName}. Fix it on the car first.`);
+      const bill: Payment = old ?? {
+        id: generateId(), type, carId: car.id, recipientType: 'user', recipientId: u.id, recipientName: u.name,
+        bankName: u.bankName, accountNumber: u.bankAccountNumber, accountHolder: u.bankAccountHolder,
+        amount: round2(l.amount), description: `${word} — ${what}`, status: 'pending', createdAt: now,
+      };
+      if (!old) bills.push(bill);
+      if (!all.includes(bill)) all.push(bill);
+    }
     links.push({ userId: u.id, paymentId, allowancePaymentId, usedCar: round2(p.basic), garage: round2(p.garage ?? 0) });
     if (u.employeeId && !findExistingPayslip([...o.payslips, ...slips], u.id, o.month)) slips.push(payslipFor(u, p, o.month, o.createdBy, now));
   }
-  const entries = collectPayrollJournal({ month: o.month, bills: all, users: o.users, cars: [], journalEntries: o.journalEntries, createdBy: o.createdBy, today: o.today });
+  const entries = collectPayrollJournal({ month: o.month, bills: all, users: o.users, cars: o.cars ?? [], journalEntries: o.journalEntries, createdBy: o.createdBy, today: o.today });
   return { bills, entries, slips, links };
 }
 

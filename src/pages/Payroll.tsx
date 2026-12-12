@@ -127,7 +127,7 @@ export default function Payroll() {
   }, [saved, draft]);
   // Directors are paid on the Director card; the Used car list is staff only.
   const people = useMemo(() => everyone.filter((p) => p.role !== 'director'), [everyone]);
-  const directors = useMemo(() => directorMonth({ month, users, fees: directorFees, payslips }), [month, users, directorFees, payslips]);
+  const directors = useMemo(() => directorMonth({ month, users, fees: directorFees, payslips, cars, customers, payments }), [month, users, directorFees, payslips, cars, customers, payments]);
   const [view, setView] = useState<PayrollView>(() => (users.find((u) => u.id === params.get('person'))?.role === 'director' ? 'director' : 'uc'));
   const carById = useMemo(() => new Map(cars.map((c) => [c.id, c])), [cars]);
   const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
@@ -309,11 +309,11 @@ export default function Payroll() {
         const row = st.directorFees.find((f) => f.id === `${month}:${p.userId}`);
         const a = { usedCar: p.basic, garage: p.garage ?? 0, usedCarAllowance: p.allowance, garageAllowance: p.garageAllowance ?? 0 };
         const c = (n: number) => Math.round(n * 100);
-        if (!p.confirmed && Object.values(a).some((v) => v > 0) && (!row || c(row.usedCar) !== c(a.usedCar) || c(row.garage) !== c(a.garage) || c(row.usedCarAllowance ?? 0) !== c(a.usedCarAllowance) || c(row.garageAllowance ?? 0) !== c(a.garageAllowance)))
+        if (!p.confirmed && (Object.values(a).some((v) => v > 0) || p.commission > 0) && (!row || c(row.usedCar) !== c(a.usedCar) || c(row.garage) !== c(a.garage) || c(row.usedCarAllowance ?? 0) !== c(a.usedCarAllowance) || c(row.garageAllowance ?? 0) !== c(a.garageAllowance)))
           await saveDirectorFee(month, p.userId, a);
       }
       const now = useStore.getState();
-      const plan = collectDirectorConfirm({ month, directors, users, payments: now.payments, journalEntries: now.journalEntries, payslips: now.payslips, createdBy: currentUser.id });
+      const plan = collectDirectorConfirm({ month, directors, users, payments: now.payments, journalEntries: now.journalEntries, payslips: now.payslips, createdBy: currentUser.id, cars });
       if (!plan.links.length) throw new Error('Type an amount first.');
       if (plan.bills.length) await batchAddPayments(plan.bills);
       if (plan.entries.length) await batchAddJournalEntries(plan.entries);
@@ -335,7 +335,11 @@ export default function Payroll() {
         if (bills.some((bill) => bill && (bill.status === 'transferred' || (bill.bankPaidCents ?? 0) > 0))) throw new Error(`${p.name} is already paid, so it cannot be undone.`);
         for (const billId of p.paymentIds) {
           st = useStore.getState();
-          for (const e of st.journalEntries.filter((j) => !j.voided && (j.sourceType === 'salary' || j.sourceType === 'allowance') && j.sourceId === billId)) await st.voidJournalEntry(e.id, currentUser.id, 'Director pay undone');
+          const bill = st.payments.find((b) => b.id === billId);
+          // Salary and allowance entries point at the bill; commission entries at the car.
+          const mine = (j: { sourceType?: string; sourceId?: string }) => ((j.sourceType === 'salary' || j.sourceType === 'allowance') && j.sourceId === billId)
+            || (!!bill?.carId && j.sourceType === bill.type && j.sourceId === bill.carId);
+          for (const e of st.journalEntries.filter((j) => !j.voided && mine(j))) await st.voidJournalEntry(e.id, currentUser.id, 'Director pay undone');
           if (st.payments.some((b) => b.id === billId)) await st.deletePayment(billId);
         }
         st = useStore.getState();
@@ -661,7 +665,7 @@ export default function Payroll() {
         </div>}>
         <div className="pr-dialog">
           <div className="pr-sum">
-            {([['Used car salary → used car books', (p: PayrollPerson) => p.basic, true], ['Used car allowance → used car books', (p: PayrollPerson) => p.allowance, true],
+            {([['Used car salary → used car books', (p: PayrollPerson) => p.basic, true], ['Used car allowance → used car books', (p: PayrollPerson) => p.allowance, true], ['Commission → used car books', (p: PayrollPerson) => p.commission, true],
               ['Garage salary → payslip only', (p: PayrollPerson) => p.garage ?? 0, false], ['Garage allowance → payslip only', (p: PayrollPerson) => p.garageAllowance ?? 0, false]] as const).map(([label, get, gold]) => {
               const v = directors.filter((p) => !p.confirmed).reduce((s, p) => s + Math.round(get(p) * 100), 0) / 100;
               return v > 0 || label.startsWith('Used car salary') ? <div key={label} className="pr-sum-row"><span>{label}</span><b className={gold ? 'is-gold' : ''}>{formatRM(v)}</b></div> : null;
@@ -864,6 +868,7 @@ function PersonPanel(props: {
         {p.role === 'director' ? <>
           <div className="pr-line"><span>Used car</span><b>{dash(p.basic)}</b></div>
           {p.allowance > 0 && <div className="pr-line"><span>Used car allowance</span><b>{dash(p.allowance)}</b></div>}
+          {p.commission > 0 && <div className="pr-line"><span>Commission</span><b>{dash(p.commission)}</b></div>}
           <div className="pr-line"><span>Garage</span><b>{dash(p.garage ?? 0)}</b></div>
           {(p.garageAllowance ?? 0) > 0 && <div className="pr-line"><span>Garage allowance</span><b>{dash(p.garageAllowance ?? 0)}</b></div>}
         </> : <>
@@ -879,9 +884,10 @@ function PersonPanel(props: {
           <span className="pr-section-title">Cars · {p.lines.length}</span>
           {p.lines.map((l) => {
             const car = carById.get(l.carId);
-            const movable = !locked && isDirector && l.kind === 'deal' && !l.late && !!car;
-            const sourcingChosen = !locked && isDirector && l.kind === 'sourcing' && !l.late && (l.counted || l.kept);
-            const sourcingMove = !locked && isDirector && l.kind === 'sourcing' && !l.late;
+            const staffLine = p.role !== 'director'; // a director's cars only show here
+            const movable = staffLine && !locked && isDirector && l.kind === 'deal' && !l.late && !!car;
+            const sourcingChosen = staffLine && !locked && isDirector && l.kind === 'sourcing' && !l.late && (l.counted || l.kept);
+            const sourcingMove = staffLine && !locked && isDirector && l.kind === 'sourcing' && !l.late;
             const prevM = shiftMonth(props.month, -1), nextM = shiftMonth(props.month, 1);
             return (
               <div key={l.key} className="pr-car">

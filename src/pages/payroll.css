@@ -280,3 +280,12 @@
 .pr-dir-groups { padding-bottom: 0; }
 .pr-dir-grp { grid-column: span 2; text-align: center; color: var(--pr-gold-hi); font-weight: 600; border-bottom: 1px solid rgba(234, 184, 32, 0.3); padding-bottom: 4px; }
 .pr-dir-groups + .pr-dir-row { border-top: 0 !important; }
+/* Commission column: only in months a director sold a car */
+.pr-dir.has-comm .pr-dir-row { grid-template-columns: minmax(0, 1.3fr) repeat(5, minmax(0, 1fr)) minmax(0, .9fr); }
+.pr-dir.has-comm .pr-dir-groups > :nth-child(2) { grid-column: span 3; }
+@media (max-width: 640px) {
+  .pr-dir.has-comm .pr-dir-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "who total" "uc uca" "comm comm" "gar gara"; }
+  .pr-dir.has-comm .pr-dir-row > :nth-child(4) { grid-area: comm; } .pr-dir.has-comm .pr-dir-row > :nth-child(5) { grid-area: gar; }
+  .pr-dir.has-comm .pr-dir-row > :nth-child(6) { grid-area: gara; } .pr-dir.has-comm .pr-dir-row > :nth-child(7) { grid-area: total; }
+  .pr-dir-comm { flex-direction: row !important; justify-content: space-between; align-items: center !important; }
+}

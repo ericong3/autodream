@@ -13,8 +13,8 @@ const LABEL: Record<Key, string> = { usedCar: 'used car', usedCarAllowance: 'use
 const amountsOf = (p: PayrollPerson): DirectorAmounts => ({ usedCar: p.basic, usedCarAllowance: p.allowance, garage: p.garage ?? 0, garageAllowance: p.garageAllowance ?? 0 });
 const textOf = (p: PayrollPerson) => Object.fromEntries(KEYS.map((k) => [k, String(amountsOf(p)[k] || '')])) as Record<Key, string>;
 
-function DirectorRow({ p, editable, pill, staffId, onSave, onOpen }: {
-  p: PayrollPerson; editable: boolean; pill: [string, string]; staffId?: string;
+function DirectorRow({ p, editable, pill, staffId, showComm, onSave, onOpen }: {
+  p: PayrollPerson; editable: boolean; pill: [string, string]; staffId?: string; showComm: boolean;
   onSave: (a: DirectorAmounts) => Promise<void>; onOpen: () => void;
 }) {
   const [v, setV] = useState(() => textOf(p));
@@ -37,7 +37,7 @@ function DirectorRow({ p, editable, pill, staffId, onSave, onOpen }: {
         : <b className="pr-right">{num(v[k]) ? formatRM(num(v[k])!) : '–'}</b>}
     </span>
   );
-  const live = KEYS.reduce((s, k) => s + cents(num(v[k]) ?? 0), 0) / 100;
+  const live = (KEYS.reduce((s, k) => s + cents(num(v[k]) ?? 0), 0) + cents(p.commission)) / 100;
   return (
     <div className="pr-dir-row">
       <button type="button" className="pr-who pr-dir-who" onClick={onOpen}>
@@ -46,6 +46,12 @@ function DirectorRow({ p, editable, pill, staffId, onSave, onOpen }: {
       </button>
       {box('usedCar', 'Used car salary')}
       {box('usedCarAllowance', 'Used car allowance')}
+      {showComm && (
+        <span className="pr-dir-cell pr-dir-comm" data-label="Commission" title={p.lines.map((l) => `${l.plate ?? l.label} · RM ${l.amount}`).join('\n')}>
+          <b className="pr-right">{p.commission > 0 ? formatRM(p.commission) : '–'}</b>
+          {p.lines.length > 0 && <span className="pr-muted" style={{ fontSize: 11.5 }}>{p.lines.length} {p.lines.length === 1 ? 'car' : 'cars'}</span>}
+        </span>
+      )}
       {box('garage', 'Garage salary')}
       {box('garageAllowance', 'Garage allowance')}
       <span className="pr-dir-cell pr-dir-total"><b>{formatRM(live)}</b><span className={`pr-pill ${pill[0]}`}>{pill[1]}</span></span>
@@ -59,22 +65,24 @@ export default function DirectorPayCard({ directors, editable, busy, pillOf, sta
   unpaid: number; onSave: (userId: string, a: DirectorAmounts) => Promise<void>; onOpen: (userId: string) => void; onPay: () => void;
 }) {
   const col = (k: Key) => directors.reduce((s, p) => s + cents(amountsOf(p)[k]), 0) / 100;
-  const all = KEYS.reduce((s, k) => s + cents(col(k)), 0) / 100;
+  const comm = directors.reduce((s, p) => s + cents(p.commission), 0) / 100;
+  const showComm = comm > 0; // only in months a director sold a car
+  const all = (KEYS.reduce((s, k) => s + cents(col(k)), 0) + cents(comm)) / 100;
   const confirmed = directors.filter((p) => p.confirmed);
-  const toConfirm = directors.some((p) => !p.confirmed && KEYS.some((k) => amountsOf(p)[k] > 0));
+  const toConfirm = directors.some((p) => !p.confirmed && (KEYS.some((k) => amountsOf(p)[k] > 0) || p.commission > 0));
   // Undo only while nothing confirmed has been paid.
   const canUndo = confirmed.length > 0 && confirmed.every((p) => pillOf(p)[0] !== 'is-paid' && pillOf(p)[1] !== 'Part paid');
   return (
-    <section className="pr-card pr-list pr-dir" aria-label="Director pay">
+    <section className={`pr-card pr-list pr-dir ${showComm ? 'has-comm' : ''}`} aria-label="Director pay">
       <div className="pr-dir-row pr-dir-head pr-dir-groups" aria-hidden="true"><span /><span className="pr-dir-grp">Used car</span><span className="pr-dir-grp">Garage</span><span /></div>
-      <div className="pr-dir-row pr-dir-head" aria-hidden="true"><span>Director</span><span className="pr-right">Salary</span><span className="pr-right">Allowance</span><span className="pr-right">Salary</span><span className="pr-right">Allowance</span><span className="pr-right">Total</span></div>
+      <div className="pr-dir-row pr-dir-head" aria-hidden="true"><span>Director</span><span className="pr-right">Salary</span><span className="pr-right">Allowance</span>{showComm && <span className="pr-right">Commission</span>}<span className="pr-right">Salary</span><span className="pr-right">Allowance</span><span className="pr-right">Total</span></div>
       {directors.length === 0 && <p className="pr-muted" style={{ padding: 14 }}>No director pay this month.</p>}
       {directors.map((p) => (
-        <DirectorRow key={p.userId} p={p} editable={editable && !p.confirmed} pill={pillOf(p)} staffId={staffIdOf(p)}
+        <DirectorRow key={p.userId} p={p} editable={editable && !p.confirmed} pill={pillOf(p)} staffId={staffIdOf(p)} showComm={showComm}
           onSave={(a) => onSave(p.userId, a)} onOpen={() => onOpen(p.userId)} />
       ))}
       {directors.length > 0 && (
-        <div className="pr-dir-row pr-dir-foot" aria-hidden="true"><span>Total</span>{KEYS.map((k) => <span key={k} className="pr-right">{formatRM(col(k))}</span>)}<span className="pr-right" style={{ color: 'var(--pr-gold)' }}>{formatRM(all)}</span></div>
+        <div className="pr-dir-row pr-dir-foot" aria-hidden="true"><span>Total</span>{KEYS.slice(0, 2).map((k) => <span key={k} className="pr-right">{formatRM(col(k))}</span>)}{showComm && <span className="pr-right">{formatRM(comm)}</span>}{KEYS.slice(2).map((k) => <span key={k} className="pr-right">{formatRM(col(k))}</span>)}<span className="pr-right" style={{ color: 'var(--pr-gold)' }}>{formatRM(all)}</span></div>
       )}
       <div className="pr-dir-actions">
         <span className="pr-muted">Used car → used car books · Garage → garage books</span>

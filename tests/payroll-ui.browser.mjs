@@ -223,13 +223,14 @@ try{
   assert.equal(await uc.inputValue(),'4000','October amount carried forward');
   assert.equal(await gar.inputValue(),'4000');
   assert.equal(await card.getByLabel('Second Director used car (RM)').inputValue(),'2000');
-  await card.getByText('RM 16,000.00').waitFor();
+  await card.getByText('RM 17,500.00').waitFor();
+  assert.equal(await card.locator('.pr-dir-comm').first().innerText().then(t=>t.includes('RM 1,500.00')),true,'commission column shows the car');
   await dp.page.waitForTimeout(700);await shot(dp.page,'20-pc-director.png');
   await uc.fill('3000');await uc.press('Enter');
   for(let i=0;i<50&&!dp.calls.some(c=>c.table==='director_fees');i++)await dp.page.waitForTimeout(100);
   const save=dp.calls.find(c=>c.table==='director_fees');
   assert.equal(save.operation,'insert');assert.deepEqual(save.data,{id:'2026-11:dir',month:'2026-11',user_id:'dir',used_car:3000,garage:4000});
-  await card.getByText('RM 15,000.00').waitFor();
+  await card.getByText('RM 16,500.00').waitFor();
   await gar.fill('5000');await gar.press('Enter');
   for(let i=0;i<50&&dp.calls.filter(c=>c.table==='director_fees').length<2;i++)await dp.page.waitForTimeout(100);
   const upd=dp.calls.filter(c=>c.table==='director_fees')[1];
@@ -242,10 +243,10 @@ try{
   await ga.fill('250');await ga.press('Enter');
   for(let i=0;i<50&&dp.calls.filter(c=>c.table==='director_fees').length<4;i++)await dp.page.waitForTimeout(100);
   assert.deepEqual(dp.calls.filter(c=>c.table==='director_fees')[3].data,{used_car:3000,garage:5000,used_car_allowance:500,garage_allowance:250});
-  await card.getByText('RM 8,750.00').first().waitFor();
+  await card.getByText('RM 10,250.00').first().waitFor();
   await shot(dp.page,'20b-pc-director-allowance.png');
   await card.getByRole('button',{name:/Director Sample/}).click();
-  await dp.page.locator('.pr-detail.is-open').getByText('RM 8,750.00').waitFor();
+  await dp.page.locator('.pr-detail.is-open').getByText('RM 10,250.00').waitFor();
   await dp.page.locator('.pr-detail.is-open').getByText('Used car allowance',{exact:true}).waitFor();
   assert.equal(await dp.page.getByRole('button',{name:'Confirm payroll',exact:true}).count(),0,'staff buttons stay on Used car');
   // Confirm director pay: pay lines in the used car books, then the boxes lock.
@@ -255,9 +256,10 @@ try{
   await dp.page.getByRole('button',{name:'Confirm',exact:true}).last().click();
   await card.getByRole('button',{name:'Undo',exact:true}).waitFor();
   const bills=dp.calls.filter(c=>c.table==='payments'&&c.operation==='insert').flatMap(c=>[].concat(c.data));
-  assert.deepEqual(bills.map(b=>[b.recipient_id,b.type,b.amount]).sort(),[['dir','allowance',500],['dir','salary',3000],['dir2','salary',2000]]);
+  assert.deepEqual(bills.map(b=>[b.recipient_id,b.type,b.amount]).sort(),[['dir','allowance',500],['dir','salary',3000],['dir','salesman_commission',1500],['dir2','salary',2000]]);
   const books=dp.calls.filter(c=>c.table==='journal_entries'&&c.operation==='insert').flatMap(c=>[].concat(c.data));
-  assert.equal(books.length,3);
+  assert.equal(books.length,4);
+  assert.equal(books.filter(e=>e.lines.some(l=>l.accountId==='acct-exp-salesman-comm')).length,1,'commission in the used car books');
   assert.equal(books.filter(e=>e.lines.some(l=>l.accountId==='acct-exp-director-fee')).length,2);
   assert.equal(books.filter(e=>e.lines.some(l=>l.accountId==='acct-exp-allowance')).length,1);
   const slips=dp.calls.filter(c=>c.table==='payslips'&&c.operation==='insert').map(c=>[].concat(c.data)[0]);
@@ -266,7 +268,7 @@ try{
   assert.equal(confirms.length,2);
   const dirConfirm=confirms.find(c=>c.data.allowance_payment_id);assert.ok(dirConfirm,'allowance pay line linked');
   assert.equal(bills.find(b=>b.type==='allowance').id,dirConfirm.data.allowance_payment_id);
-  await card.getByRole('button',{name:'Pay used car · RM 5,500.00'}).waitFor();
+  await card.getByRole('button',{name:'Pay used car · RM 7,000.00'}).waitFor();
   assert.equal(await card.getByLabel('Director Sample used car (RM)').count(),0,'boxes lock once confirmed');
   await card.getByRole('button',{name:/Pay used car/}).waitFor();
   await shot(dp.page,'23-pc-director-confirmed.png');
@@ -274,8 +276,8 @@ try{
   await card.getByRole('button',{name:'Undo',exact:true}).click();
   await dp.page.getByRole('button',{name:'Undo',exact:true}).last().click();
   await card.getByLabel('Director Sample used car (RM)').waitFor();await card.getByLabel('Second Director used car (RM)').waitFor();
-  assert.equal(dp.calls.filter(c=>c.table==='journal_entries'&&c.operation==='update').length,3);
-  assert.equal(dp.calls.filter(c=>c.table==='payments'&&c.operation==='delete').length,3);
+  assert.equal(dp.calls.filter(c=>c.table==='journal_entries'&&c.operation==='update').length,4);
+  assert.equal(dp.calls.filter(c=>c.table==='payments'&&c.operation==='delete').length,4);
   assert.ok(dp.calls.some(c=>c.table==='director_fees'&&c.data?.confirmed===false&&c.data.allowance_payment_id===null),'undo clears the allowance pay line');
   assert.equal(dp.calls.filter(c=>c.table==='payslips'&&c.operation==='delete').length,1);
   assert.equal(dp.calls.filter(c=>c.table==='director_fees'&&c.data?.confirmed===false).length,2);

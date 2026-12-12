@@ -33,12 +33,14 @@ const cars=[
  car('c12','JSW 1188','Perodua','Ativa','jason'),
  // October sourcing (not a trade-in) for Aiman: can move a month back or forward.
  car('c13','VSR 1000','Honda','City','',{status:'available',sourceType:'internal',sourceSalesmanId:'aiman',sourceCommission:1000,dateAdded:'2026-10-08',carInDate:'2026-10-10'}),
+ // A car the director sold (with &fees=1): commission on the Director card.
+ ...(q.get('fees')?[car('c14','QTT 8359','Honda','HR-V','dir')]:[]),
  car('c11','QAC 9691','Naza','Forte','',{status:'available',comingSoonType:'trade_in',tradeInSourceCarId:'c4',sourceType:'internal',sourceSalesmanId:'jason',sourceCommission:500,dateAdded:'2026-11-27',carInDate:'2026-12-02'}),
 ];
 const customers=[
  buyer('c1','2026-11-04T03:00:00Z'),buyer('c2','2026-11-09T03:00:00Z'),buyer('c3','2026-11-17T03:00:00Z'),
  buyer('c4','2026-11-06T03:00:00Z'),buyer('c5','2026-11-14T03:00:00Z'),buyer('c6','2026-11-12T03:00:00Z'),
- buyer('c7','2026-12-02T03:00:00Z'),buyer('c12','2026-06-18T03:00:00Z'),buyer('c8','2026-11-18T03:00:00Z'),buyer('c9','2026-12-03T03:00:00Z'),
+ buyer('c7','2026-12-02T03:00:00Z'),buyer('c14','2026-11-20T03:00:00Z'),buyer('c12','2026-06-18T03:00:00Z'),buyer('c8','2026-11-18T03:00:00Z'),buyer('c9','2026-12-03T03:00:00Z'),
 ];
 useStore.setState({
  currentUser:{...users.find(u=>u.role===role)} as any,users:users as any,cars:cars as any,customers:customers as any,

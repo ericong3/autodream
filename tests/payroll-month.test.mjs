@@ -430,3 +430,31 @@ test('the app reads director pay within the server page limit',async()=>{
  const res=await d.run({table:'director_fees',operation:'select',orders:[{column:'id',ascending:false}],range:[Number(m[1]),Number(m[2])]});
  assert.equal(res.status,200,'server accepts the read the app makes');
 });
+
+test('director commission: cars a director sold count in their commission month, go to the books on Confirm, and stay out of staff payroll',()=>{
+ const cars=[car('dc1',{assignedSalesperson:'d1',salesCommission:1500}),car('dc2',{assignedSalesperson:'d1',salesCommission:1500,commissionSettledOutside:true}),car('sc1')];
+ const customers=[buyer('dc1','2026-03-10'),buyer('dc2','2026-04-05'),buyer('sc1','2026-03-12')];
+ const fees=[fee('2026-03','d1',2000,0)];
+ const staff=draft({month:'2026-03',users:dirs,cars,customers});
+ assert.ok(!staff.people.some(p=>p.userId==='d1'),'not in staff payroll');
+ assert.ok(!staff.noSalesperson.some(l=>l.carId==='dc1'));
+ const card=plain(P.directorMonth({month:'2026-03',users:dirs,fees,payslips:[],cars,customers,payments:[]}));
+ const one=card.find(p=>p.userId==='d1');
+ assert.equal(one.commission,1500);assert.deepEqual(one.lines.map(l=>l.carId),['dc1'],'only the March car');assert.equal(one.total,3500);
+ assert.equal(card.find(p=>p.userId==='d2').commission,0);
+ const april=plain(P.directorMonth({month:'2026-04',users:dirs,fees,payslips:[],cars,customers,payments:[]}));
+ assert.equal(april.find(p=>p.userId==='d1').commission,1500,'a car once marked paid outside is still paid through payroll');
+ const plan=plain(P.collectDirectorConfirm({month:'2026-03',directors:card,users:dirs,payments:[],journalEntries:[],payslips:[],createdBy:'d',today:'2026-12-12',cars}));
+ const comm=plan.bills.find(b=>b.type==='salesman_commission');
+ assert.ok(comm);assert.equal(comm.carId,'dc1');assert.equal(comm.recipientId,'d1');assert.equal(comm.amount,1500);
+ assert.ok(plan.entries.some(e=>e.sourceType==='salesman_commission'&&e.sourceId==='dc1'),'commission in the used car books');
+ assert.equal(plan.slips.find(s=>s.userId==='d1').salesCommission,1500,'on the payslip');
+ // Confirmed: the commission bill is part of what Pay pays.
+ const done=plain(P.directorMonth({month:'2026-03',users:dirs,fees:[{...fees[0],confirmedAt:'x',paymentId:plan.bills.find(b=>b.type==='salary').id}],payslips:plan.slips,cars,customers,payments:plan.bills}));
+ assert.ok(done.find(p=>p.userId==='d1').paymentIds.includes(comm.id));
+ // Commission only, nothing typed: still confirmable.
+ const only=P.directorMonth({month:'2026-04',users:dirs,fees:[],payslips:[],cars,customers,payments:[]});
+ assert.equal(plain(P.collectDirectorConfirm({month:'2026-04',directors:only,users:dirs,payments:[],journalEntries:[],payslips:[],createdBy:'d',today:'2026-12-12',cars})).bills.filter(b=>b.type==='salesman_commission').length,1);
+ // An old commission bill for someone else is never silently taken over.
+ assert.throws(()=>P.collectDirectorConfirm({month:'2026-03',directors:card,users:dirs,payments:[{...comm,id:'old',recipientId:'sp1',recipientName:'Aiman'}],journalEntries:[],payslips:[],createdBy:'d',cars}),/already has a commission record/);
+});
