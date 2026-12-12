@@ -1,6 +1,7 @@
 import './payroll.css';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { isMonth, oneOf, useUrlState } from '../hooks/useUrlState';
 import { AlertCircle, ArrowRightLeft, CalendarDays, Car as CarIcon, Check, ChevronLeft, ChevronRight, Contact, FileText, Lock, Undo2, X } from 'lucide-react';
 import { useStore } from '../store';
 import Modal from '../components/Modal';
@@ -94,8 +95,11 @@ export default function Payroll() {
   const isDirector = currentUser?.role === 'director';
   const [params] = useSearchParams();
   // Team's "Open in Payroll" sends the month and the person.
-  const [month, setMonth] = useState(() => (/^20\d{2}-(0[1-9]|1[0-2])$/.test(params.get('month') ?? '') ? params.get('month')! : defaultPayrollMonth()));
-  const [sel, setSel] = useState<string | null>(() => params.get('person'));
+  // Month, card and person live in the web address, so a refresh keeps your place.
+  const [month, setMonth] = useUrlState('month', defaultPayrollMonth(), isMonth);
+  const [selId, setSelId] = useUrlState<string>('person', '');
+  const sel = selId || null;
+  const setSel = (id: string | null) => setSelId(id ?? '');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [dialog, setDialog] = useState<'confirm' | 'as_is' | 'unlock' | 'dir_confirm' | 'dir_undo' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -128,7 +132,7 @@ export default function Payroll() {
   // Directors are paid on the Director card; the Used car list is staff only.
   const people = useMemo(() => everyone.filter((p) => p.role !== 'director'), [everyone]);
   const directors = useMemo(() => directorMonth({ month, users, fees: directorFees, payslips, cars, customers, payments }), [month, users, directorFees, payslips, cars, customers, payments]);
-  const [view, setView] = useState<PayrollView>(() => (users.find((u) => u.id === params.get('person'))?.role === 'director' ? 'director' : 'uc'));
+  const [view, setView] = useUrlState<PayrollView>('card', users.find((u) => u.id === params.get('person'))?.role === 'director' ? 'director' : 'uc', oneOf(['uc', 'garage', 'director']));
   const carById = useMemo(() => new Map(cars.map((c) => [c.id, c])), [cars]);
   const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   const paymentById = useMemo(() => new Map(payments.map((p) => [p.id, p])), [payments]);
@@ -465,9 +469,9 @@ export default function Payroll() {
       <div className="pr-top">
         <h1 className="pr-title">Payroll</h1>
         <div className="pr-monthnav">
-          <button type="button" aria-label="Previous month" onClick={() => { setMonth((m) => shiftMonth(m, -1)); setSel(null); setSheetOpen(false); }}><ChevronLeft size={18} /></button>
+          <button type="button" aria-label="Previous month" onClick={() => { setMonth(shiftMonth(month, -1)); setSel(null); setSheetOpen(false); }}><ChevronLeft size={18} /></button>
           <span aria-live="polite">{label}</span>
-          <button type="button" aria-label="Next month" onClick={() => { setMonth((m) => shiftMonth(m, 1)); setSel(null); setSheetOpen(false); }}><ChevronRight size={18} /></button>
+          <button type="button" aria-label="Next month" onClick={() => { setMonth(shiftMonth(month, 1)); setSel(null); setSheetOpen(false); }}><ChevronRight size={18} /></button>
         </div>
         {/* Staff buttons: kept in place (hidden) on other cards so the page does not jump. */}
         <span className={`pr-staff-bar ${view === 'uc' ? '' : 'is-hidden'}`} aria-hidden={view !== 'uc'}>

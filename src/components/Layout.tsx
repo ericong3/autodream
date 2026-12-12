@@ -9,7 +9,7 @@ import {
   History, Banknote, Briefcase, Search,
   Loader2, RefreshCw, Database, FolderOpen, Settings, Wallet, Receipt, Landmark,
 } from 'lucide-react';
-import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
+import { NavLink, useNavigate, useLocation, useNavigationType, Outlet } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import ProfileModal from './ProfileModal';
 import CommandPalette from './CommandPalette';
@@ -169,6 +169,31 @@ export default function Layout() {
   const mainRef = useRef<HTMLElement>(null);
   const handleRefresh = useCallback(() => loadAll(true), [loadAll]);
   const { pullDistance, isRefreshing } = usePullToRefresh(mainRef, handleRefresh);
+
+  // Scroll memory: each page (and its tab or month) remembers how far down you
+  // were. After a refresh or Back/Forward it goes back there once the page has
+  // loaded enough; touching or scrolling first cancels it.
+  const navType = useNavigationType();
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    const key = `scroll:${location.pathname}${location.search}`;
+    let want = navType === 'POP' ? Number(sessionStorage.getItem(key) || 0) : 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const started = Date.now();
+    const restore = () => {
+      if (!want) return;
+      if (el.scrollHeight - el.clientHeight >= want || Date.now() - started > 10000) { el.scrollTop = want; want = 0; return; }
+      timer = setTimeout(restore, 200);
+    };
+    restore();
+    const save = () => { if (!want) sessionStorage.setItem(key, String(Math.round(el.scrollTop))); };
+    const cancel = () => { want = 0; if (timer) clearTimeout(timer); };
+    el.addEventListener('scroll', save, { passive: true });
+    el.addEventListener('wheel', cancel, { passive: true });
+    el.addEventListener('touchstart', cancel, { passive: true });
+    return () => { cancel(); el.removeEventListener('scroll', save); el.removeEventListener('wheel', cancel); el.removeEventListener('touchstart', cancel); };
+  }, [location.pathname, location.search, navType]);
 
   const isDirector = currentUser?.role === 'director';
   const isShareHolder = currentUser?.role === 'shareholder';

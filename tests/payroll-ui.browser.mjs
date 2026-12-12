@@ -282,6 +282,18 @@ try{
   assert.equal(dp.calls.filter(c=>c.table==='payslips'&&c.operation==='delete').length,1);
   assert.equal(dp.calls.filter(c=>c.table==='director_fees'&&c.data?.confirmed===false).length,2);
   await dp.page.close();
+  // The month, card and person stay in the web address, so a refresh keeps your place.
+  const rf=await open(1440,1000,'director','&fees=1');
+  await rf.page.getByRole('button',{name:'Previous month'}).click();
+  await rf.page.getByRole('tab',{name:/Director/}).click();
+  await rf.page.locator('section[aria-label="Director pay"]').getByRole('button',{name:/Second Director/}).click();
+  const addr=new URL(rf.page.url()).hash;
+  assert.match(addr,/month=2026-10/);assert.match(addr,/card=director/);assert.match(addr,/person=dir2/);
+  await rf.page.reload();
+  await rf.page.getByText('October 2026',{exact:true}).waitFor();
+  assert.equal(await rf.page.locator('.pr-car-card[aria-selected=true] .pr-car-name').innerText(),'Director','same card after refresh');
+  await rf.page.locator('.pr-detail').getByText('Second Director',{exact:true}).first().waitFor();
+  await rf.page.close();
   // Delivered cars still loading: no Confirm yet, so commission is never left out.
   const ld=await open(1440,1000,'director','&fees=1&loading=1');
   await ld.page.getByRole('tab',{name:/Director/}).click();

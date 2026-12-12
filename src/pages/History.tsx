@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom';
 import { FilterGroup, useLiteGlass } from '../components/GlassBits';
 import './inventory.css';
 import { useParams, useNavigate } from 'react-router-dom';
+import { isMonth, oneOf, useUrlState } from '../hooks/useUrlState';
 import {
   Search,
   Car as CarIcon,
@@ -163,7 +164,8 @@ export default function History() {
   const viewKey = `${currentUser?.id}-history`;
   const view = viewPreference[viewKey] ?? 'grid';
 
-  const [search, setSearch] = useState('');
+  // Month, search and filters live in the web address, so a refresh keeps your place.
+  const [search, setSearch] = useUrlState<string>('q', '');
   const [searchOpen, setSearchOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   useEffect(() => {
@@ -174,7 +176,7 @@ export default function History() {
   }, [filterOpen]);
   // Weak phones get the same look without the live blur on every card.
   const liteGlass = useLiteGlass();
-  const [monthFilter, setMonthFilter] = useState<string>(new Date().toISOString().slice(0, 7));
+  const [monthFilter, setMonthFilter] = useUrlState<string>('month', new Date().toISOString().slice(0, 7), isMonth);
   const [initialLoad, setInitialLoad] = useState(true);
   const [dragActiveId, setDragActiveId] = useState<string | null>(null);
   const [cardOrder, setCardOrder] = useState<string[]>([]);
@@ -196,7 +198,7 @@ export default function History() {
     const d = new Date(y, m - 1 + dir, 1);
     setMonthFilter(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
   };
-  const [filterMake, setFilterMake] = useState('All');
+  const [filterMake, setFilterMake] = useUrlState<string>('brand', 'All');
   const [disbursalCarId, setDisbursalCarId] = useState<string | null>(null);
   const [disbursalReceipt, setDisbursalReceipt] = useState<File | null>(null);
   const [disbursalSaving, setDisbursalSaving] = useState(false);
@@ -403,7 +405,7 @@ export default function History() {
     if (car.consignment && !getConsignmentPaid(car)) return 'payout';
     return 'settled';
   };
-  const [moneyStageFilter, setMoneyStageFilter] = useState<'all' | MoneyStage>('all');
+  const [moneyStageFilter, setMoneyStageFilter] = useUrlState<'all' | MoneyStage>('stage', 'all', oneOf(['awaiting', 'processing', 'payout', 'settled']));
   const moneyStageCounts = useMemo(() => {
     const counts: Record<MoneyStage, number> = { awaiting: 0, processing: 0, payout: 0, settled: 0 };
     for (const c of soldCars) counts[getMoneyStage(c)]++;
@@ -413,7 +415,7 @@ export default function History() {
   const showCases = companyBankPaymentsEnabled && !!currentUser && (isDirectorView || currentUser.role === 'admin');
   const caseQuery = useInvestorQuery(showCases && currentUser ? `car-cases:${currentUser.id}` : null, loadCarCases);
   const caseOf = (id: string) => caseQuery.data?.cars[id]?.state;
-  const [caseFilter, setCaseFilter] = useState<'all' | 'active' | 'closed'>('all');
+  const [caseFilter, setCaseFilter] = useUrlState<'all' | 'active' | 'closed'>('case', 'all', oneOf(['active', 'closed']));
   const caseCounts = useMemo(() => ({ active: soldCars.filter(c => caseOf(c.id) === 'active').length, closed: soldCars.filter(c => caseOf(c.id) === 'closed').length }), [soldCars, caseQuery.data]);
   const filterByStage = <T extends typeof cars[0]>(list: T[]): T[] =>
     list.filter(c => (moneyStageFilter === 'all' || getMoneyStage(c) === moneyStageFilter) && (caseFilter === 'all' || caseOf(c.id) === caseFilter));

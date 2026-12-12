@@ -4,7 +4,7 @@
 // the list and records the payment. Other lines get a short answer that stays
 // with the line, so whoever records it later knows what it was.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { isMonth, oneOf, useUrlState } from '../hooks/useUrlState';
 import { ArrowLeft, Loader2, Upload } from 'lucide-react';
 import { useStore } from '../store';
 import { REPAIR_TYPES, type MiscCost, type Payment, type RepairJob } from '../types';
@@ -52,13 +52,15 @@ export default function BankCheck() {
   const [notice, setNotice] = useState('');
   const [banks, setBanks] = useState<BankRow[]>([]);
   // The Accounting Bank screen can open a bank, a month or one line here.
-  const [params] = useSearchParams();
-  const [bankId, setBankId] = useState(() => params.get('bank') ?? '');
-  const [month, setMonth] = useState(() => params.get('month') ?? '');
-  const [tab, setTab] = useState<Tab>('needs');
-  const [openId, setOpenId] = useState<string | null>(() => params.get('line'));
+  // Bank, month, tab and open line live in the web address, so a refresh keeps your place.
+  const [bankId, setBankId] = useUrlState<string>('bank', '');
+  const [month, setMonth] = useUrlState<string>('month', '', isMonth);
+  const [tab, setTab] = useUrlState<Tab>('tab', 'needs', oneOf(['answered', 'done', 'all']));
+  const [lineId, setLineId] = useUrlState<string>('line', '');
+  const openId = lineId || null;
+  const setOpenId = (id: string | null) => setLineId(id ?? '');
   // Lines from before the bank's start date in the app are a separate area (drafts only).
-  const [view, setView] = useState<'now' | 'before'>(() => (params.get('view') === 'before' ? 'before' : 'now'));
+  const [view, setView] = useUrlState<'now' | 'before'>('view', 'now', oneOf(['before']));
   const [uploading, setUploading] = useState(false);
 
   const reload = useCallback(async () => {

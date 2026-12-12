@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { oneOf, useUrlState } from '../hooks/useUrlState';
 import { Plus, X, Building2, Wrench, Package, ShoppingBag, UserCheck, Landmark, Phone, Mail, Pencil, Trash2, Eye, EyeOff, CreditCard, Paperclip, Download, Check, Loader2, Clock, Tag } from 'lucide-react';
 import { useStore } from '../store';
 import { formatRM, generateId } from '../utils/format';
@@ -31,7 +32,7 @@ export default function Data() {
   const isSalesperson = currentUser?.role === 'salesperson';
   const isAdmin = currentUser?.role === 'admin';
   const isDirectorLike = currentUser?.role === 'director' || currentUser?.role === 'shareholder';
-  const [activeTab, setActiveTab] = useState<Tab>(isSalesperson ? 'bankers' : isAdmin ? 'workshops' : 'dealers');
+  const [activeTab, setActiveTab] = useUrlState<Tab>('tab', isSalesperson ? 'bankers' : isAdmin ? 'workshops' : 'dealers', oneOf(['dealers', 'workshops', 'suppliers', 'misc', 'ext_salesmen', 'bankers', 'claims']));
   const visibleTabs = isSalesperson ? [] : isAdmin ? TABS.filter((t) => t.key === 'workshops' || t.key === 'misc' || t.key === 'claims') : TABS;
   const [error, setError] = useState('');
 

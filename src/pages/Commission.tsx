@@ -2,6 +2,7 @@ import { toast } from '../utils/toast';
 import { deliveredDealPrice } from '../utils/deliveredDealPrice';
 import { salesCommission } from '../utils/salesCommission';
 import { useState, useMemo, useRef } from 'react';
+import { isMonth, oneOf, useUrlState } from '../hooks/useUrlState';
 import { Car, Plus, CheckCircle, Circle, Trash2, Bell, Pencil, Check, X } from 'lucide-react';
 import { useStore } from '../store';
 import Modal from '../components/Modal';
@@ -22,9 +23,12 @@ export default function Commission() {
   const updatePersonalReminder = useStore((s) => s.updatePersonalReminder);
   const deletePersonalReminder = useStore((s) => s.deletePersonalReminder);
   const isDirector = currentUser?.role === 'director';
-  const [tab, setTab] = useState<'commission' | 'reminders'>('commission');
-  const [salesFilter, setSalesFilter] = useState<string>(isDirector ? '' : (currentUser?.id ?? ''));
-  const [monthFilter, setMonthFilter] = useState<string>(new Date().toISOString().slice(0, 7));
+  // Tab, person and month live in the web address, so a refresh keeps your place.
+  const [tab, setTab] = useUrlState<'commission' | 'reminders'>('tab', 'commission', oneOf(['reminders']));
+  const [salesFilter, setSalesFilter] = useUrlState<string>('person', isDirector ? '' : (currentUser?.id ?? ''));
+  const [monthParam, setMonthParam] = useUrlState<string>('month', new Date().toISOString().slice(0, 7), (v) => isMonth(v) || v === 'all');
+  const monthFilter = monthParam === 'all' ? '' : monthParam;
+  const setMonthFilter = (v: string) => setMonthParam(v || 'all'); // '' = all months
   const [showReminderModal, setShowReminderModal] = useState(false);
   const [reminderForm, setReminderForm] = useState({ title: '', dueAt: '' });
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; label: string } | null>(null);

@@ -4,6 +4,7 @@
 import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
+import { isMonth, useUrlState } from '../hooks/useUrlState';
 import { useStore } from '../store';
 import Payments from './Payments';
 import { companyBankPaymentsEnabled } from '../lib/companyBankPayments';
@@ -55,10 +56,13 @@ export default function Finance() {
   };
 
   const now = new Date();
-  const [selectedYear, setSelectedYear] = useState(now.getFullYear());
-  const [selectedMonth, setSelectedMonth] = useState(now.getMonth()); // 0-indexed
-  const prevMonth = () => { if (selectedMonth === 0) { setSelectedMonth(11); setSelectedYear((y) => y - 1); } else setSelectedMonth((m) => m - 1); };
-  const nextMonth = () => { if (selectedMonth === 11) { setSelectedMonth(0); setSelectedYear((y) => y + 1); } else setSelectedMonth((m) => m + 1); };
+  // The month lives in the web address too, so a refresh keeps it.
+  const [monthParam, setMonthParam] = useUrlState<string>('month', `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`, isMonth);
+  const selectedYear = Number(monthParam.slice(0, 4));
+  const selectedMonth = Number(monthParam.slice(5, 7)) - 1; // 0-indexed
+  const shift = (by: number) => { const d = new Date(selectedYear, selectedMonth + by, 1); setMonthParam(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`); };
+  const prevMonth = () => shift(-1);
+  const nextMonth = () => shift(1);
   const monthKey = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}`;
 
   // What we own and owe, from every entry that still counts.
