@@ -1,0 +1,31 @@
+# AutoDream — how to work with Eric
+
+AutoDream is the user's car dealership app (used car + garage). Live: https://autodream.vercel.app
+The user (Eric) is a director of the company. He is not a programmer.
+
+## Talking
+- Simple, short English. No jargon. Say "payslip", "pay", "transfer", never "bill" for staff pay.
+- Talk first: restate what you understood and get a "yes" before building anything new.
+- Make a mock-up (HTML in the scratchpad, opened in the browser) when the look is not settled.
+- Stay on the current goal. Park side topics; don't propose extra builds unless asked.
+
+## Safety
+- Never delete, cancel or overwrite real data without an explicit "yes" to the exact list.
+- In the live app, only look. Never press Save, Confirm, Undo, Approve or Pay on real data without a "yes".
+- The bank date wins: records are keyed in after the money moves.
+- All pay goes through the payslip; Pay must equal the payslip total.
+
+## SQL
+- The user runs all SQL himself in the Supabase SQL editor.
+- Write it to a .sql file, copy it to the clipboard and open it in Notepad:
+  `Get-Content $f -Raw | Set-Clipboard; Start-Process notepad.exe $f`
+- Rehearse risky SQL first (PGlite 0.4.6), and give read-only SQL when you only need to look.
+
+## Building
+- App screens: few words, numbers, one action per row. No explanation paragraphs.
+- Look: black glass with bright gold #EAB820 and bright status colours. Show phone AND computer.
+- Before saying done: `npm test`, `npm run build`, and the browser test for the page if there is one
+  (e.g. `node tests/payroll-ui.browser.mjs`).
+- Commit and push to master; wait for Vercel to be READY; then check the live page in
+  Claude in Chrome (hard refresh first, look only) and say what you saw.
+- Some files use CRLF line endings: keep them as they are.
