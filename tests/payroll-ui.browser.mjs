@@ -209,8 +209,14 @@ try{
   const list=dp.page.locator('section[aria-label="Staff pay"]');
   await list.getByText('Aiman Hakim').waitFor();
   assert.equal(await list.getByText('Director Sample').count(),0,'directors are not on the Used car list');
-  await dp.page.getByRole('tab',{name:/Garage/}).click();
+  // ‹ › under the cards move one card and loop round.
+  const picked=async()=>dp.page.locator('.pr-car-card[aria-selected=true] .pr-car-name').innerText();
+  await dp.page.getByRole('button',{name:'Next',exact:true}).click();assert.equal(await picked(),'Garage');
   await dp.page.getByText('Garage payroll',{exact:true}).waitFor();
+  await dp.page.getByRole('button',{name:'Next',exact:true}).click();assert.equal(await picked(),'Director');
+  await dp.page.getByRole('button',{name:'Next',exact:true}).click();assert.equal(await picked(),'Used car','loops round');
+  await dp.page.getByRole('button',{name:'Previous',exact:true}).click();assert.equal(await picked(),'Director');
+  await dp.page.getByRole('button',{name:'Previous',exact:true}).click();assert.equal(await picked(),'Garage');
   await dp.page.getByRole('tab',{name:/Director/}).click();
   const card=dp.page.locator('section[aria-label="Director pay"]');
   const uc=card.getByLabel('Director Sample used car (RM)'),gar=card.getByLabel('Director Sample garage (RM)');
