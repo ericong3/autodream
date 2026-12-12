@@ -3237,8 +3237,9 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
       set({ payrollMonths: (res?.data ?? []).map(rowToPayrollMonth), payrollMonthsReady: true });
       // Director pay rows; missing until its one-time setup is run, then simply empty.
       try {
-        const fees = await financeFrom('director_fees').select('*').order('id', { ascending: false }).range(0, 1999);
-        if (!fees?.error && get().currentUser?.id === actor) set({ directorFees: (fees?.data ?? []).map(rowToDirectorFee) });
+        const fees = await financeFrom('director_fees').select('*').order('id', { ascending: false }).range(0, 999);
+        if (fees?.error) throw fees.error;
+        if (get().currentUser?.id === actor) set({ directorFees: (fees?.data ?? []).map(rowToDirectorFee) });
       } catch (err) { console.warn('Director pay not loaded:', err); }
       return true;
     } catch (err) {

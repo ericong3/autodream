@@ -421,3 +421,12 @@ test('director allowances: server takes the two allowance amounts and the allowa
  assert.deepEqual(d.calls.at(-1).data,{confirmed_at:null,confirmed_by:null,payment_id:null,allowance_payment_id:null});
  assert.equal((await d.run({table:'director_fees',operation:'update',data:{confirmed:false,payment_id:null,allowance_payment_id:'b2'},filters:[{op:'eq',column:'id',value:'2026-11:d1'}]})).status,400);
 });
+
+test('the app reads director pay within the server page limit',async()=>{
+ const src=readFileSync(new URL('../src/store/index.ts',import.meta.url),'utf8');
+ const m=src.match(/financeFrom\('director_fees'\)\.select\('\*'\)[^;]*\.range\((\d+), (\d+)\)/);
+ assert.ok(m,'director pay read found');
+ const d=await fixture('director');
+ const res=await d.run({table:'director_fees',operation:'select',orders:[{column:'id',ascending:false}],range:[Number(m[1]),Number(m[2])]});
+ assert.equal(res.status,200,'server accepts the read the app makes');
+});
