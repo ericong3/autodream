@@ -16,7 +16,7 @@ import { basicPayLabel, getsPayslip, isFreelanceIn, isTradeInCar } from '../util
 import { computePayslipDraft, computeYtdForPayslip, findExistingPayslip, generatePayslipNo } from '../utils/payslip';
 import {
   FULL_CONFIRM_FROM, carPayLines, defaultPayrollMonth, collectConfirmBills, collectConfirmPayslips, collectPayslipRefresh, collectPayrollJournal, draftPayroll,
-  directorFeeOf, paidInMonth, payrollMonthLabel, payrollSnapshot, realDeliveryDate, savedLineMonths, shiftMonth,
+  collectDirectorConfirm, directorFeeOf, directorMonth, paidInMonth, payrollMonthLabel, payrollSnapshot, realDeliveryDate, savedLineMonths, shiftMonth,
   type PayLine, type PayrollPerson, type TradeInChoice,
 } from '../utils/payrollMonth';
 import { toast } from '../utils/toast';
@@ -97,7 +97,7 @@ export default function Payroll() {
   const [month, setMonth] = useState(() => (/^20\d{2}-(0[1-9]|1[0-2])$/.test(params.get('month') ?? '') ? params.get('month')! : defaultPayrollMonth()));
   const [sel, setSel] = useState<string | null>(() => params.get('person'));
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [dialog, setDialog] = useState<'confirm' | 'as_is' | 'unlock' | null>(null);
+  const [dialog, setDialog] = useState<'confirm' | 'as_is' | 'unlock' | 'dir_confirm' | 'dir_undo' | null>(null);
   const [busy, setBusy] = useState(false);
   const [dialogError, setDialogError] = useState('');
   const [payslipTarget, setPayslipTarget] = useState<User | null>(null);
@@ -127,14 +127,14 @@ export default function Payroll() {
   }, [saved, draft]);
   // Directors are paid on the Director card; the Used car list is staff only.
   const people = useMemo(() => everyone.filter((p) => p.role !== 'director'), [everyone]);
-  const directors = useMemo(() => everyone.filter((p) => p.role === 'director'), [everyone]);
+  const directors = useMemo(() => directorMonth({ month, users, fees: directorFees, payslips }), [month, users, directorFees, payslips]);
   const [view, setView] = useState<PayrollView>(() => (users.find((u) => u.id === params.get('person'))?.role === 'director' ? 'director' : 'uc'));
   const carById = useMemo(() => new Map(cars.map((c) => [c.id, c])), [cars]);
   const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   const paymentById = useMemo(() => new Map(payments.map((p) => [p.id, p])), [payments]);
 
   const payStateOf = (p: PayrollPerson): PayState => {
-    if (!saved) return 'draft';
+    if (p.role === 'director' ? !p.confirmed : !saved) return 'draft';
     const bills = p.paymentIds.map((id) => paymentById.get(id)).filter(Boolean);
     if (!bills.length) return 'none';
     const paid = bills.filter((b) => b!.status === 'transferred').length;
@@ -298,6 +298,55 @@ export default function Payroll() {
     }
   };
 
+  // ── Director pay: its own Confirm and Undo ─────────────────────────
+  // Each step skips what is already done, so pressing again after a failure is safe.
+  const runDirectorConfirm = async () => {
+    if (!currentUser) return;
+    setBusy(true); setDialogError('');
+    try {
+      const st = useStore.getState();
+      for (const p of directors) {
+        const row = st.directorFees.find((f) => f.id === `${month}:${p.userId}`);
+        if (!p.confirmed && (p.basic > 0 || (p.garage ?? 0) > 0) && (!row || Math.round(row.usedCar * 100) !== Math.round(p.basic * 100) || Math.round(row.garage * 100) !== Math.round((p.garage ?? 0) * 100)))
+          await saveDirectorFee(month, p.userId, p.basic, p.garage ?? 0);
+      }
+      const now = useStore.getState();
+      const plan = collectDirectorConfirm({ month, directors, users, payments: now.payments, journalEntries: now.journalEntries, payslips: now.payslips, createdBy: currentUser.id });
+      if (!plan.links.length) throw new Error('Type an amount first.');
+      if (plan.bills.length) await batchAddPayments(plan.bills);
+      if (plan.entries.length) await batchAddJournalEntries(plan.entries);
+      for (const slip of plan.slips) await addPayslip(slip);
+      for (const l of plan.links) await useStore.getState().setDirectorFeeConfirmed(month, l.userId, l.paymentId);
+      setDialog(null);
+      toast.success(`Director pay ${short} confirmed`);
+    } catch (err) {
+      setDialogError(err instanceof Error ? err.message : 'Not saved. Try again.');
+    } finally { setBusy(false); }
+  };
+  const runDirectorUndo = async () => {
+    if (!currentUser) return;
+    setBusy(true); setDialogError('');
+    try {
+      for (const p of directors.filter((d) => d.confirmed)) {
+        const st = useStore.getState();
+        const billId = p.paymentIds[0];
+        const bill = billId ? st.payments.find((b) => b.id === billId) : undefined;
+        if (bill && (bill.status === 'transferred' || (bill.bankPaidCents ?? 0) > 0)) throw new Error(`${p.name} is already paid, so it cannot be undone.`);
+        if (billId) {
+          for (const e of st.journalEntries.filter((j) => !j.voided && j.sourceType === 'salary' && j.sourceId === billId)) await st.voidJournalEntry(e.id, currentUser.id, 'Director pay undone');
+          if (bill) await st.deletePayment(billId);
+        }
+        const slip = findExistingPayslip(st.payslips, p.userId, month);
+        if (slip) await st.deletePayslip(slip.id);
+        await st.setDirectorFeeConfirmed(month, p.userId, false);
+      }
+      setDialog(null);
+      toast.success(`Director pay ${short} undone`);
+    } catch (err) {
+      setDialogError(err instanceof Error ? err.message : 'Not undone. Try again.');
+    } finally { setBusy(false); }
+  };
+
   // ── Payslips ───────────────────────────────────────────────────────
   const slipDraftFor = (p: PayrollPerson) => {
     const u = userById.get(p.userId);
@@ -413,6 +462,7 @@ export default function Payroll() {
           <span aria-live="polite">{label}</span>
           <button type="button" aria-label="Next month" onClick={() => { setMonth((m) => shiftMonth(m, 1)); setSel(null); setSheetOpen(false); }}><ChevronRight size={18} /></button>
         </div>
+        {view === 'uc' && <>
         {saved ? <span className="pr-chip pr-chip-gold"><LockIcon size={14} />{saved.mode === 'as_is' ? 'Locked as is' : 'Locked'}</span> : <span className="pr-chip pr-chip-grey">Draft</span>}
         <div className="pr-actions">
           {isDirector && payrollMonthsReady && canConfirm && (
@@ -430,6 +480,7 @@ export default function Payroll() {
               : <span className="pr-chip pr-chip-grey">{formatRM(toPayTotal)} to pay</span>)
             : people.length > 0 && <span className="pr-btn-green"><Check size={16} />All paid</span>)}
         </div>
+        </>}
       </div>
 
       <PayrollTabs />
@@ -513,8 +564,10 @@ export default function Payroll() {
         {view === 'director' ? (
           <DirectorPayCard
             directors={directors}
-            editable={isDirector && !saved}
-            locked={!!saved}
+            editable={isDirector}
+            busy={busy}
+            onConfirm={() => { setDialogError(''); setDialog('dir_confirm'); }}
+            onUndo={() => { setDialogError(''); setDialog('dir_undo'); }}
             pillOf={(p) => PILL[payStateOf(p)]}
             staffIdOf={staffIdOf}
             unpaid={directors.reduce((s, p) => s + Math.round(unpaidOf(p) * 100), 0) / 100}
@@ -565,7 +618,7 @@ export default function Payroll() {
             month={month}
             short={short}
             nextOpenShort={shortMonth(nextOpen)}
-            locked={!!saved}
+            locked={current.role === 'director' ? !!current.confirmed : !!saved}
             pill={PILL[payStateOf(current)]}
             isDirector={isDirector}
             carById={carById}
@@ -595,6 +648,31 @@ export default function Payroll() {
         )}
       </div>
       </>}
+
+      {/* Director pay: confirm and undo */}
+      <Modal isOpen={dialog === 'dir_confirm'} onClose={closeDialog} title={`Confirm director pay · ${short}?`}
+        footer={<div className="flex gap-3">
+          <button type="button" onClick={closeDialog} disabled={busy} className="flex-1 px-4 py-2.5 btn-ghost rounded-lg text-sm">Cancel</button>
+          <button type="button" onClick={runDirectorConfirm} disabled={busy} className="flex-[1.4] px-4 py-2.5 btn-gold rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-2"><LockIcon size={15} />{busy ? 'Saving…' : 'Confirm'}</button>
+        </div>}>
+        <div className="pr-dialog">
+          <div className="pr-sum">
+            <div className="pr-sum-row"><span>Used car → used car books</span><b className="is-gold">{formatRM(directors.filter((p) => !p.confirmed).reduce((s, p) => s + Math.round(p.basic * 100), 0) / 100)}</b></div>
+            <div className="pr-sum-row"><span>Garage → payslip only</span><b>{formatRM(directors.filter((p) => !p.confirmed).reduce((s, p) => s + Math.round((p.garage ?? 0) * 100), 0) / 100)}</b></div>
+          </div>
+          {dialogError && <p className="pr-note pr-note-red" style={{ margin: 0 }}>{dialogError}</p>}
+        </div>
+      </Modal>
+      <Modal isOpen={dialog === 'dir_undo'} onClose={closeDialog} title={`Undo director pay · ${short}?`}
+        footer={<div className="flex gap-3">
+          <button type="button" onClick={closeDialog} disabled={busy} className="flex-1 px-4 py-2.5 btn-ghost rounded-lg text-sm">Cancel</button>
+          <button type="button" onClick={runDirectorUndo} disabled={busy} className="flex-[1.4] px-4 py-2.5 btn-gold rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-2"><Undo2 size={15} />{busy ? 'Undoing…' : 'Undo'}</button>
+        </div>}>
+        <div className="pr-dialog">
+          <p className="pr-muted" style={{ margin: 0 }}>Removed from the books. Boxes open again.</p>
+          {dialogError && <p className="pr-note pr-note-red" style={{ margin: 0 }}>{dialogError}</p>}
+        </div>
+      </Modal>
 
       {/* Confirm and lock */}
       <Modal isOpen={dialog === 'confirm'} onClose={closeDialog} title={`Confirm ${label} payroll?`}

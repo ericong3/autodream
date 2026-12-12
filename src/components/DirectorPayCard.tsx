@@ -41,19 +41,23 @@ function DirectorRow({ p, editable, usedCarLocked, pill, staffId, onSave, onOpen
   );
 }
 
-export default function DirectorPayCard({ directors, editable, locked, pillOf, staffIdOf, unpaid, onSave, onOpen, onPay }: {
-  directors: PayrollPerson[]; editable: boolean; locked: boolean;
+export default function DirectorPayCard({ directors, editable, busy, pillOf, staffIdOf, unpaid, onSave, onOpen, onPay, onConfirm, onUndo }: {
+  directors: PayrollPerson[]; editable: boolean; busy: boolean; onConfirm: () => void; onUndo: () => void;
   pillOf: (p: PayrollPerson) => [string, string]; staffIdOf: (p: PayrollPerson) => string | undefined;
   unpaid: number; onSave: (userId: string, usedCar: number, garage: number) => Promise<void>; onOpen: (userId: string) => void; onPay: () => void;
 }) {
   const uc = directors.reduce((s, p) => s + cents(p.basic), 0) / 100;
   const gar = directors.reduce((s, p) => s + cents(p.garage ?? 0), 0) / 100;
+  const confirmed = directors.filter((p) => p.confirmed);
+  const toConfirm = directors.some((p) => !p.confirmed && (p.basic > 0 || (p.garage ?? 0) > 0));
+  // Undo only while nothing confirmed has been paid.
+  const canUndo = confirmed.length > 0 && confirmed.every((p) => pillOf(p)[0] !== 'is-paid' && pillOf(p)[1] !== 'Part paid');
   return (
     <section className="pr-card pr-list pr-dir" aria-label="Director pay">
       <div className="pr-dir-row pr-dir-head" aria-hidden="true"><span>Director</span><span className="pr-right">Used car</span><span className="pr-right">Garage</span><span className="pr-right">Total</span></div>
       {directors.length === 0 && <p className="pr-muted" style={{ padding: 14 }}>No director pay this month.</p>}
       {directors.map((p) => (
-        <DirectorRow key={p.userId} p={p} editable={editable} usedCarLocked={p.paymentIds.length > 0} pill={pillOf(p)} staffId={staffIdOf(p)}
+        <DirectorRow key={p.userId} p={p} editable={editable && !p.confirmed} usedCarLocked={false} pill={pillOf(p)} staffId={staffIdOf(p)}
           onSave={(a, b) => onSave(p.userId, a, b)} onOpen={() => onOpen(p.userId)} />
       ))}
       {directors.length > 0 && (
@@ -61,7 +65,12 @@ export default function DirectorPayCard({ directors, editable, locked, pillOf, s
       )}
       <div className="pr-dir-actions">
         <span className="pr-muted">Used car → used car books · Garage → garage books</span>
-        {locked && unpaid > 0 && <button type="button" className="pr-btn-gold" onClick={onPay}>Pay used car part · {formatRM(unpaid)}</button>}
+        <span className="pr-dir-btns">
+          {editable && canUndo && <button type="button" className="pr-btn-glass" disabled={busy} onClick={onUndo}>Undo</button>}
+          {editable && toConfirm && <button type="button" className="pr-btn-gold" disabled={busy} onClick={onConfirm}>Confirm</button>}
+          {editable && confirmed.length > 0 && unpaid > 0 && <button type="button" className="pr-btn-gold" disabled={busy} onClick={onPay}>Pay used car · {formatRM(unpaid)}</button>}
+          {confirmed.length > 0 && !toConfirm && unpaid === 0 && confirmed.some((p) => p.paymentIds.length) && <span className="pr-pill is-paid">All paid</span>}
+        </span>
       </div>
     </section>
   );

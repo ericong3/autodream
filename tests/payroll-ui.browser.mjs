@@ -230,6 +230,32 @@ try{
   assert.equal(upd.operation,'update');assert.deepEqual(upd.data,{used_car:3000,garage:5000});
   await card.getByRole('button',{name:/Director Sample/}).click();
   await dp.page.locator('.pr-detail.is-open').getByText('RM 8,000.00').waitFor();
+  assert.equal(await dp.page.getByRole('button',{name:'Confirm payroll',exact:true}).count(),0,'staff buttons stay on Used car');
+  // Confirm director pay: pay lines in the used car books, then the boxes lock.
+  await card.getByRole('button',{name:'Confirm',exact:true}).click();
+  await dp.page.getByText('Used car → used car books',{exact:true}).waitFor();
+  await shot(dp.page,'22-pc-director-confirm.png');
+  await dp.page.getByRole('button',{name:'Confirm',exact:true}).last().click();
+  await card.getByRole('button',{name:'Undo',exact:true}).waitFor();
+  const bills=dp.calls.filter(c=>c.table==='payments'&&c.operation==='insert').flatMap(c=>[].concat(c.data));
+  assert.deepEqual(bills.map(b=>[b.recipient_id,b.type,b.amount]).sort(),[['dir','salary',3000],['dir2','salary',2000]]);
+  const books=dp.calls.filter(c=>c.table==='journal_entries'&&c.operation==='insert').flatMap(c=>[].concat(c.data));
+  assert.equal(books.length,2);assert.ok(books.every(e=>e.lines.some(l=>l.accountId==='acct-exp-director-fee')));
+  const slips=dp.calls.filter(c=>c.table==='payslips'&&c.operation==='insert').map(c=>[].concat(c.data)[0]);
+  assert.equal(slips.length,1,'payslip for the director with a staff ID');assert.equal(slips[0].garage_fee,6000);
+  const confirms=dp.calls.filter(c=>c.table==='director_fees'&&c.data?.confirmed===true);
+  assert.equal(confirms.length,2);
+  assert.equal(await card.getByLabel('Director Sample used car (RM)').count(),0,'boxes lock once confirmed');
+  await card.getByRole('button',{name:/Pay used car/}).waitFor();
+  await shot(dp.page,'23-pc-director-confirmed.png');
+  // Undo: books entries voided, pay lines and payslip removed, boxes open again.
+  await card.getByRole('button',{name:'Undo',exact:true}).click();
+  await dp.page.getByRole('button',{name:'Undo',exact:true}).last().click();
+  await card.getByLabel('Director Sample used car (RM)').waitFor();await card.getByLabel('Second Director used car (RM)').waitFor();
+  assert.equal(dp.calls.filter(c=>c.table==='journal_entries'&&c.operation==='update').length,2);
+  assert.equal(dp.calls.filter(c=>c.table==='payments'&&c.operation==='delete').length,2);
+  assert.equal(dp.calls.filter(c=>c.table==='payslips'&&c.operation==='delete').length,1);
+  assert.equal(dp.calls.filter(c=>c.table==='director_fees'&&c.data?.confirmed===false).length,2);
   await dp.page.close();
   const ph=await open(390,844,'director','&fees=1');
   await ph.page.getByRole('tab',{name:/Director/}).click();
@@ -243,5 +269,5 @@ try{
  await share.page.getByText('November 2026',{exact:true}).waitFor();
  assert.equal(await share.page.getByRole('button',{name:'Confirm payroll',exact:true}).count(),0);
  await share.page.close();
- console.log('PASS isolated real-browser payroll: check, count in month, confirm and lock (bills, pay entries, payslips, then lock), unlock, phone sheet, shareholder view, director pay card. All saves intercepted.');
+ console.log('PASS isolated real-browser payroll: check, count in month, confirm and lock (bills, pay entries, payslips, then lock), unlock, phone sheet, shareholder view, director pay card with its own Confirm and Undo. All saves intercepted.');
 }finally{await browser?.close();await server.close();}

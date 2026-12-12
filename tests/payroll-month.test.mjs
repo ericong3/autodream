@@ -324,39 +324,38 @@ test('a payslip already made takes the locked numbers; its number and other dedu
 const dirs=[...users,{id:'d1',name:'Dir One',role:'director',employeeId:'ADU-0001',basicSalary:2000},{id:'d2',name:'Dir Two',role:'director'}];
 const fee=(month,userId,usedCar,garage)=>({id:month+':'+userId,month,userId,usedCar,garage});
 
-test('director pay: typed amounts, last month carried forward, garage part never billed',()=>{
+test('director pay: own month, typed amounts carried forward, staff payroll leaves directors out',()=>{
  const fees=[fee('2026-10','d1',3000,4000),fee('2026-11','d2',4000,4000)];
- const d=P.draftPayroll({users:dirs,payments:[],payslips:[],locked:[],customers:[],cars:[],month:'2026-11',directorFees:fees});
- const one=d.people.find(p=>p.userId==='d1'),two=d.people.find(p=>p.userId==='d2');
- assert.equal(one.basic,3000,'October amount carries into November');assert.equal(one.garage,4000);
- assert.equal(one.total,3000,'used car total only');
+ const staffDraft=P.draftPayroll({users:dirs,payments:[],payslips:[],locked:[],customers:[],cars:[],month:'2026-11',directorFees:fees});
+ assert.ok(!staffDraft.people.some(p=>p.role==='director'),'directors are not in staff payroll');
+ assert.ok(!plain(P.collectConfirmBills({month:'2026-11',draft:staffDraft,users:dirs,cars:[],customers:[],payments:[]})).some(b=>b.recipientId.startsWith('d')),'staff Confirm makes no director pay');
+ const card=plain(P.directorMonth({month:'2026-11',users:dirs,fees,payslips:[]}));
+ const one=card.find(p=>p.userId==='d1'),two=card.find(p=>p.userId==='d2');
+ assert.equal(one.basic,3000,'October carries into November');assert.equal(one.garage,4000);assert.equal(one.confirmed,false);
  assert.equal(two.basic,4000);assert.equal(two.garage,4000);
  assert.equal(P.directorFeeFor([],dirs.find(u=>u.id==='d2'),'2026-11').usedCar,0,'no amount typed and no rate: nothing');
- const bills=plain(P.collectConfirmBills({month:'2026-11',draft:d,users:dirs,cars:[],customers:[],payments:[]}));
- const dirBills=bills.filter(b=>b.recipientId==='d1'||b.recipientId==='d2');
- assert.deepEqual(dirBills.map(b=>[b.recipientId,b.type,b.amount,b.description]).sort(),[['d1','salary',3000,'Director Fee — November 2026'],['d2','salary',4000,'Director Fee — November 2026']]);
- const again=P.draftPayroll({users:dirs,payments:bills,payslips:[],locked:[],customers:[],cars:[],month:'2026-11',directorFees:fees});
- assert.equal(P.collectConfirmBills({month:'2026-11',draft:again,users:dirs,cars:[],customers:[],payments:bills}).filter(b=>b.recipientId.startsWith('d')).length,0,'pressing again makes nothing new');
- const books=plain(P.collectPayrollJournal({month:'2026-11',bills:dirBills,users:dirs,cars:[],journalEntries:[],createdBy:'d',today:'2026-12-11'}));
- assert.equal(books.length,2);
- for(const e of books){assert.ok(e.lines.some(l=>l.accountId==='acct-exp-director-fee'),'used car books: director fee');assert.equal(e.lines.reduce((s,l)=>s+(l.debit??0),0),dirBills.find(b=>b.id===e.sourceId).amount,'garage part not in the books');}
- const snap=P.payrollSnapshot(again,'confirmed','d');
- assert.equal(snap.people.find(p=>p.userId==='d1').garage,4000,'saved with the month');
- assert.equal(snap.total,snap.people.reduce((t,p)=>t+p.total,0));assert.equal(snap.people.filter(p=>p.role==='director').reduce((t,p)=>t+p.total,0),7000,'locked total is used car pay only');
 });
 
-test('director payslip shows both parts; a director with only a garage part still gets one',()=>{
- const fees=[fee('2026-11','d1',4000,4000),fee('2026-11','d2',0,5000)];
+test('Confirm director pay: one used car pay line each, books entry, payslip; garage never billed; pressing again makes nothing new',()=>{
+ const fees=[fee('2026-01','d1',2000,4000),fee('2026-01','d2',0,5000)];
  const withId=dirs.map(u=>u.id==='d2'?{...u,employeeId:'ADU-0002'}:u);
- const d=P.draftPayroll({users:withId,payments:[],payslips:[],locked:[],customers:[],cars:[],month:'2026-11',directorFees:fees});
- const slips=plain(P.collectConfirmPayslips({month:'2026-11',draft:d,users:withId,payslips:[],createdBy:'d'}));
- const s1=slips.find(s=>s.userId==='d1'),s2=slips.find(s=>s.userId==='d2');
- assert.equal(s1.basicSalary,4000);assert.equal(s1.garageFee,4000);
- assert.equal(s2.basicSalary,0);assert.equal(s2.garageFee,5000);
- assert.ok(P.payrollSnapshot(d,'confirmed','d').people.some(p=>p.userId==='d2'),'kept in the locked month');
- const changed=P.draftPayroll({users:withId,payments:[],payslips:slips,locked:[],customers:[],cars:[],month:'2026-11',directorFees:[fee('2026-11','d1',4000,4500),fee('2026-11','d2',0,5000)]});
- const fresh=plain(P.collectPayslipRefresh({month:'2026-11',draft:changed,users:withId,payslips:slips}));
- assert.equal(fresh.length,1);assert.equal(fresh[0].garageFee,4500);assert.equal(fresh[0].payslipNo,s1.payslipNo);
+ const card=P.directorMonth({month:'2026-01',users:withId,fees,payslips:[]});
+ const plan=plain(P.collectDirectorConfirm({month:'2026-01',directors:card,users:withId,payments:[],journalEntries:[],payslips:[],createdBy:'d',today:'2026-12-12'}));
+ assert.deepEqual(plan.bills.map(b=>[b.recipientId,b.type,b.amount,b.description]),[['d1','salary',2000,'Director Fee — January 2026']]);
+ assert.equal(plan.entries.length,1);assert.equal(plan.entries[0].date,'2026-01-31','dated in the pay month');
+ assert.ok(plan.entries[0].lines.some(l=>l.accountId==='acct-exp-director-fee'&&l.debit===2000),'used car books: director fee only');
+ assert.deepEqual(plan.links.map(l=>[l.userId,l.paymentId===plan.bills[0].id?'bill':l.paymentId,l.garage]),[['d1','bill',4000],['d2',null,5000]]);
+ const s1=plan.slips.find(x=>x.userId==='d1'),s2=plan.slips.find(x=>x.userId==='d2');
+ assert.equal(s1.basicSalary,2000);assert.equal(s1.garageFee,4000);assert.equal(s2.basicSalary,0);assert.equal(s2.garageFee,5000);
+ // A retry after a failure reuses the saved pay line and books entry.
+ const again=plain(P.collectDirectorConfirm({month:'2026-01',directors:card,users:withId,payments:plan.bills,journalEntries:plan.entries,payslips:plan.slips,createdBy:'d',today:'2026-12-12'}));
+ assert.equal(again.bills.length,0);assert.equal(again.entries.length,0);assert.equal(again.slips.length,0);assert.equal(again.links[0].paymentId,plan.bills[0].id);
+ // An old Director Fee with a different amount is never silently changed.
+ assert.throws(()=>P.collectDirectorConfirm({month:'2026-01',directors:card,users:withId,payments:[{...plan.bills[0],amount:1500}],journalEntries:[],payslips:[],createdBy:'d'}),/already has a January 2026 Director Fee/);
+ // Confirmed: locked amounts and the pay line.
+ const done=plain(P.directorMonth({month:'2026-01',users:withId,fees:[{...fees[0],confirmedAt:'x',paymentId:plan.bills[0].id},{...fees[1],confirmedAt:'x'}],payslips:plan.slips}));
+ assert.ok(done.every(p=>p.confirmed));assert.deepEqual(done.find(p=>p.userId==='d1').paymentIds,[plan.bills[0].id]);
+ assert.equal(P.collectDirectorConfirm({month:'2026-01',directors:done,users:withId,payments:[],journalEntries:[],payslips:[],createdBy:'d'}).links.length,0);
 });
 
 test('director pay is saved by the Director only, read by managers only, with valid amounts',async()=>{
@@ -371,6 +370,12 @@ test('director pay is saved by the Director only, read by managers only, with va
  assert.equal(upd.status,200);assert.deepEqual(Object.keys(d.calls.at(-1).data).sort(),['garage','updated_at','updated_by','used_car']);
  assert.equal((await d.run({table:'director_fees',operation:'update',data:{used_car:1,garage:1,month:'2026-10'},filters:[{op:'eq',column:'id',value:'2026-11:d1'}]})).status,400);
  assert.equal((await d.run({table:'director_fees',operation:'delete',filters:[{op:'eq',column:'id',value:'2026-11:d1'}]})).status,403);
+ const conf=await d.run({table:'director_fees',operation:'update',data:{confirmed:true,payment_id:'bill-1'},filters:[{op:'eq',column:'id',value:'2026-11:d1'}]});
+ assert.equal(conf.status,200);const cd=d.calls.at(-1).data;assert.equal(cd.confirmed_by,d.user.id);assert.equal(cd.payment_id,'bill-1');assert.ok(cd.confirmed_at);
+ await d.run({table:'director_fees',operation:'update',data:{confirmed:false,payment_id:null},filters:[{op:'eq',column:'id',value:'2026-11:d1'}]});
+ assert.deepEqual(d.calls.at(-1).data,{confirmed_at:null,confirmed_by:null,payment_id:null});
+ for(const bad of [{confirmed:false,payment_id:'bill-1'},{confirmed:'yes',payment_id:null},{confirmed:true,payment_id:null,used_car:1}])
+  assert.equal((await d.run({table:'director_fees',operation:'update',data:bad,filters:[{op:'eq',column:'id',value:'2026-11:d1'}]})).status,400,JSON.stringify(bad));
  d.repo.privateFinance=async()=>({data:null,error:{message:'DIRECTOR_FEE_LOCKED',code:'P0001'}});
  const locked=await d.run({table:'director_fees',operation:'update',data:{used_car:1,garage:1},filters:[{op:'eq',column:'id',value:'2026-11:d1'}]});
  assert.equal(locked.status,409);assert.equal(locked.body.error.code,'DIRECTOR_FEE_LOCKED');

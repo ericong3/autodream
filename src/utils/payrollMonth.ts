@@ -46,12 +46,13 @@ export interface PayrollPerson {
   commission: number;
   total: number;          // used car pay only
   garage?: number;        // director's garage part: payslip only, never in the used car books
+  confirmed?: boolean;    // director pay: confirmed on the Director card
   lines: PayLine[];
   paymentIds: string[];
   payslipId?: string;
 }
 // A director's pay for one month, typed on the Director card.
-export interface DirectorFee { id: string; month: string; userId: string; usedCar: number; garage: number }
+export interface DirectorFee { id: string; month: string; userId: string; usedCar: number; garage: number; confirmedAt?: string; paymentId?: string }
 export interface PayrollMonth {
   id: string;
   month: string;
@@ -209,7 +210,8 @@ export function draftPayroll(o: {
   const lines = all
     .filter(l => !saved.has(l.key) && (l.month === o.month || (l.month < o.month && lockedMonths.has(l.month) && firstOpenAfter(l.month, lockedMonths) === o.month)))
     .map(l => (l.month === o.month ? l : { ...l, late: true }));
-  const staff = o.users.filter(u => PAYROLL_ELIGIBLE_ROLES.includes(u.role)).sort((a, b) => a.name.localeCompare(b.name));
+  // Directors are paid on the Director card, with their own Confirm.
+  const staff = o.users.filter(u => PAYROLL_ELIGIBLE_ROLES.includes(u.role) && u.role !== 'director').sort((a, b) => a.name.localeCompare(b.name));
   const people = staff.map(u => personPay(u, o.month, lines, o.payments, o.payslips, o.directorFees));
   const next = shiftMonth(o.month, 1);
   const early = lockedMonths.has(next) ? [] : all.filter(l => {
@@ -259,7 +261,7 @@ export function collectConfirmBills(o: { month: string; draft: PayrollDraft; use
   const users = new Map(o.users.map(u => [u.id, u]));
   const out = collectMonthlyPayroll({ month: o.month, users: o.users, payments: o.payments, cars: o.cars, customers: o.customers })
     .filter(p => p.type === 'salary' || p.type === 'allowance')
-    // A director's pay is the typed used car part, added below.
+    // Directors are paid from the Director card.
     .filter(p => !(p.type === 'salary' && users.get(p.recipientId)?.role === 'director'))
     .map(p => {
       // The allowance follows the joining month like the payslip does.
@@ -268,18 +270,6 @@ export function collectConfirmBills(o: { month: string; draft: PayrollDraft; use
     })
     .filter(p => p.amount > 0);
   const now = new Date().toISOString();
-  const label = payrollMonthLabel(o.month);
-  for (const person of o.draft.people) {
-    const u = users.get(person.userId);
-    if (u?.role !== 'director' || !(person.basic > 0)) continue;
-    const description = `${basicPayLabel('director')} — ${label}`;
-    if (o.payments.some(p => p.type === 'salary' && p.recipientId === u.id && p.description === description)) continue;
-    out.push({
-      id: generateId(), type: 'salary', recipientType: 'user', recipientId: u.id, recipientName: u.name,
-      bankName: u.bankName, accountNumber: u.bankAccountNumber, accountHolder: u.bankAccountHolder,
-      amount: round2(person.basic), description, notes: 'Used car part', status: 'pending', createdAt: now,
-    });
-  }
   for (const person of o.draft.people) for (const l of person.lines) {
     if (l.billId) continue;
     const { type, word } = LINE_BILL[l.kind];
@@ -365,6 +355,51 @@ export function collectPayslipRefresh(o: { month: string; draft: PayrollDraft; u
     out.push(fresh);
   }
   return out;
+}
+
+// The Director card for one month: typed (or carried) amounts, or the confirmed ones.
+export function directorMonth(o: { month: string; users: User[]; fees: DirectorFee[]; payslips: Payslip[] }): PayrollPerson[] {
+  return o.users.filter(u => u.role === 'director').sort((a, b) => a.name.localeCompare(b.name)).map(u => {
+    const row = o.fees.find(f => f.id === `${o.month}:${u.id}`);
+    const done = !!row?.confirmedAt;
+    const fee = done ? { usedCar: row!.usedCar, garage: row!.garage } : directorFeeFor(o.fees, u, o.month);
+    return {
+      userId: u.id, name: u.name, role: u.role, staffId: u.employeeId || undefined, fullTime: false,
+      basic: round2(fee.usedCar), allowance: 0, bonus: 0, commission: 0, total: round2(fee.usedCar), garage: round2(fee.garage),
+      confirmed: done, lines: [], paymentIds: done && row!.paymentId ? [row!.paymentId] : [],
+      payslipId: findExistingPayslip(o.payslips, u.id, o.month)?.id,
+    };
+  });
+}
+
+// What Confirm director pay makes: a Director Fee pay line for each used car part
+// (an old unpaid one for the month is reused), its books entry, and the payslip.
+export function collectDirectorConfirm(o: { month: string; directors: PayrollPerson[]; users: User[]; payments: Payment[]; journalEntries: JournalEntry[]; payslips: Payslip[]; createdBy: string; today?: string }) {
+  const label = payrollMonthLabel(o.month), now = new Date().toISOString();
+  const bills: Payment[] = [], links: { userId: string; paymentId: string | null; usedCar: number; garage: number }[] = [], slips: Payslip[] = [];
+  const all: Payment[] = [];
+  for (const p of o.directors) {
+    const u = o.users.find(x => x.id === p.userId);
+    if (!u || p.confirmed || !(p.basic > 0 || (p.garage ?? 0) > 0)) continue;
+    let paymentId: string | null = null;
+    if (p.basic > 0) {
+      const description = `${basicPayLabel('director')} — ${label}`;
+      const old = o.payments.find(b => b.type === 'salary' && b.recipientId === u.id && b.description === description);
+      if (old && cents(old.amount) !== cents(p.basic)) throw new Error(`${u.name} already has a ${label} Director Fee of RM ${old.amount}. Change the Used car box to match, or remove that old one first.`);
+      const bill: Payment = old ?? {
+        id: generateId(), type: 'salary', recipientType: 'user', recipientId: u.id, recipientName: u.name,
+        bankName: u.bankName, accountNumber: u.bankAccountNumber, accountHolder: u.bankAccountHolder,
+        amount: round2(p.basic), description, notes: 'Used car part', status: 'pending', createdAt: now,
+      };
+      if (!old) bills.push(bill);
+      all.push(bill);
+      paymentId = bill.id;
+    }
+    links.push({ userId: u.id, paymentId, usedCar: round2(p.basic), garage: round2(p.garage ?? 0) });
+    if (u.employeeId && !findExistingPayslip([...o.payslips, ...slips], u.id, o.month)) slips.push(payslipFor(u, p, o.month, o.createdBy, now));
+  }
+  const entries = collectPayrollJournal({ month: o.month, bills: all, users: o.users, cars: [], journalEntries: o.journalEntries, createdBy: o.createdBy, today: o.today });
+  return { bills, entries, slips, links };
 }
 
 // A director's payslip uses the month's numbers (used car part = their pay line).

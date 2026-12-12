@@ -267,3 +267,4 @@
 }
 .pr-car-card.is-jump { transition: none; animation: pr-car-fade .45s ease; }
 @keyframes pr-car-fade { from { opacity: 0; } }
+.pr-dir-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
