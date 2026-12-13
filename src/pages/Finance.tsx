@@ -20,6 +20,7 @@ import AccountingOwnOwe from '../components/AccountingOwnOwe';
 import AccountingEntries, { type EntryProblem } from '../components/AccountingEntries';
 import AccountingRepairTools from '../components/AccountingRepairTools';
 import MoneyIn from '../components/MoneyIn';
+import ShortOver from '../components/ShortOver';
 
 type Tab = 'check' | 'overview' | 'payments' | 'banks' | 'balance_sheet' | 'ledger';
 const TABS: { key: Tab; label: string }[] = [
@@ -56,7 +57,7 @@ export default function Finance() {
   const go = (next: Tab, opts: { start?: 'documents' | 'deletes'; problem?: EntryProblem } = {}) => {
     setPaymentsStart(opts.start);
     if (opts.problem !== undefined) setProblem(opts.problem);
-    setParams((previous) => { const p = new URLSearchParams(previous); if (next === home) p.delete('tab'); else p.set('tab', next); return p; });
+    setParams((previous) => { const p = new URLSearchParams(previous); p.delete('see'); if (next === home) p.delete('tab'); else p.set('tab', next); return p; });
     window.scrollTo({ top: 0 });
   };
 
@@ -123,7 +124,9 @@ export default function Finance() {
         })}
       </nav>
 
-      {tab === 'check' && <MoneyIn />}
+      {tab === 'check' && (params.get('see') === 'gaps'
+        ? <ShortOver onClose={() => setParams((previous) => { const p = new URLSearchParams(previous); p.delete('see'); return p; })} />
+        : <MoneyIn onGaps={() => setParams((previous) => { const p = new URLSearchParams(previous); p.set('see', 'gaps'); return p; })} />)}
 
       {tab === 'overview' && (
         <AccountingThisMonth

@@ -10,7 +10,9 @@ import { PIECE_LABEL, METHOD_LABEL, claimRequest, type PaymentClaim } from '../l
 import { carSum, carsToCheck, customerPartCents, isDay, savePlan, sentDay, type Answer, type CarSum, type CarToCheck, type Item } from '../lib/moneyIn';
 import { bookingCustomerOf, bookingDealOf, dealCustomerOf, moneyDealOf } from '../lib/customerMoney';
 import { companyCollectionBalance } from '../lib/companyBankReceipts';
-import { customerMoneyLeft, moneyInCheck, type MoneyLine, type OwedIn } from '../lib/soldCarPage';
+import type { MoneyLine, OwedIn } from '../lib/soldCarPage';
+import { customerInCents } from '../lib/moneyGaps';
+import { useMoneyGaps } from './ShortOver';
 import PdfView from './PdfView';
 import { downloadSlip } from '../lib/slipFile';
 import './moneyIn.css';
@@ -27,7 +29,19 @@ const BACK_REASONS = ['Wrong amount', 'Wrong date', 'Not in the bank', 'Wrong ca
 type Saved = { carId: string; plate: string; done: { id: string; action: 'confirm' | 'send_back' }[]; what: string; undone?: boolean };
 type Slip = { url: string; pdf: boolean } | 'error';
 
-export default function MoneyIn() {
+// Start screen box: cars whose customer money is short or over.
+function GapsBox({ onOpen }: { onOpen: () => void }) {
+  const { gaps, error } = useMoneyGaps();
+  const left = gaps ? gaps.filter((g) => !g.answered).length : null;
+  return <div className="mi-g mi-big">
+    <span className="mi-mut">Short / Over</span>
+    <b>{left ?? (error ? '?' : '…')}</b>
+    <span className="mi-mut">{gaps ? `${gaps.length} cars · ${left} to answer` : error ? 'Could not load' : 'Loading…'}</span>
+    <button type="button" className="mi-go" disabled={!gaps} onClick={onOpen}>Open</button>
+  </div>;
+}
+
+export default function MoneyIn({ onGaps }: { onGaps?: () => void } = {}) {
   const [phase, setPhase] = useState<'home' | 'car' | 'review' | 'end'>('home');
   const owner = useStore((s) => s.currentUser?.id ?? '');
   const [claims, setClaims] = useState<PaymentClaim[] | null>(() => (lastWaiting?.owner === owner ? lastWaiting.claims : null));
@@ -194,6 +208,7 @@ export default function MoneyIn() {
           <span className="mi-mut">{claims ? `cars · ${pays} payments` : 'Loading…'}</span>
           <button type="button" className="mi-go" disabled={!claims || !count || busy} onClick={() => void start()}>Start</button>
         </div>
+        {onGaps && <GapsBox onOpen={onGaps} />}
         <div className="mi-g mi-big mi-soon">
           <span className="mi-mut">Money out</span>
           <b>—</b>
@@ -248,9 +263,9 @@ export default function MoneyIn() {
   const bank = inBank[car.carId];
   const found = dealOf(car.carId);
   const dueCents = found ? customerPartCents(found.deal) : null;
-  // Already in: the customer's part less what is still owed, the same sum as the salesman's list.
+  // Already in: the same sum as the salesman's list and Short and over (money beyond the deal counts too).
   const inBankCents = !found || !bank || bank === 'error' ? null : 'coveredCents' in bank ? bank.coveredCents
-    : dueCents! - customerMoneyLeft(moneyInCheck(found.deal, bank.owed, bank.money, !!found.c.moneyReceived || found.c.disbursementStatus === 'disbursed')).reduce((s, p) => s + p.cents, 0);
+    : customerInCents(found.deal, bank.owed, bank.money, !!found.c.moneyReceived || found.c.disbursementStatus === 'disbursed').inCents;
   const sum: CarSum = carSum(car, answers, dueCents, inBankCents);
   const sumBox = <div className="mi-g mi-sumbox" aria-label="Customer money">
     <div><span className="mi-mut">Customer pays</span><b>{sum.dueCents === null ? '—' : rm(sum.dueCents)}</b></div>

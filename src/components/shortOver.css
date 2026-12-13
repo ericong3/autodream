@@ -1,0 +1,81 @@
+/* Accounting > To check · Short and over. Minimal liquid glass (see CLAUDE.md). */
+.so{--gold:#EAB820;--mut:rgba(245,245,247,.55);--green:#34d399;--orange:#FF9F0A;--red:#FF453A;position:relative;color:#F5F5F7;max-width:980px;margin:0 auto;padding-bottom:40px}
+.so::before{content:"";position:absolute;inset:-90px -80px auto;height:600px;pointer-events:none;z-index:0;
+ background:radial-gradient(closest-side at 50% 20%,rgba(234,184,32,.2),transparent)}
+.so>*{position:relative;z-index:1}
+.so button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.so button:disabled{cursor:default}
+.so-g{background:linear-gradient(180deg,rgba(255,255,255,.085),rgba(255,255,255,.025));backdrop-filter:blur(26px) saturate(170%);-webkit-backdrop-filter:blur(26px) saturate(170%);
+ border:1px solid rgba(255,255,255,.11);box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 30px 70px rgba(0,0,0,.55);border-radius:30px}
+.so-mut{color:var(--mut)}.so-center{text-align:center;padding:30px 0}
+.so-head{display:flex;align-items:baseline;gap:16px;margin-bottom:22px}
+.so-head h2{margin:0;font-weight:300;font-size:28px;flex:1}
+.so .so-back{color:var(--mut);font-size:14px}.so .so-back:hover{color:#fff}
+.so-left{color:var(--mut);font-size:14px;white-space:nowrap}
+.so-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;vertical-align:1px;background:var(--orange)}
+.so-dot.g{background:var(--green)}
+.so-scale{padding:28px 26px 18px}
+.so-totals{display:grid;grid-template-columns:1fr 1fr;margin-bottom:22px}
+.so-tot{padding:0 18px;min-width:0}.so-tot:first-child{text-align:right;border-right:1px solid rgba(255,255,255,.14)}
+.so-tot span{display:block;color:var(--mut);font-size:14px}
+.so-tot b{display:block;font-weight:200;font-size:46px;letter-spacing:-.01em;line-height:1.1;font-variant-numeric:tabular-nums}
+.so-tot.o b{color:#FFC46B}.so-tot.r b{color:#FF8A80}
+.so-rows{position:relative}
+.so-rows::before{content:"";position:absolute;left:50%;top:-6px;bottom:-6px;width:1px;background:linear-gradient(180deg,transparent,rgba(234,184,32,.7) 10%,rgba(234,184,32,.7) 90%,transparent)}
+.so-pair{display:grid;grid-template-columns:1fr 1fr}
+.so-empty{min-height:56px}
+.so .so-car{display:flex;align-items:center;min-height:56px;border-radius:16px;width:100%;padding:7px 16px;text-align:left;min-width:0}
+.so .so-car:hover{background:rgba(255,255,255,.045)}
+.so .so-car:focus-visible{outline:none;box-shadow:0 0 0 1px rgba(234,184,32,.7)}
+.so-stack{display:flex;flex-direction:column;gap:5px;min-width:0;width:100%}
+.so-car.l .so-stack{align-items:flex-end}
+.so-who{min-width:0;max-width:100%}.so-car.l .so-who{text-align:right}
+.so-who b{display:block;font-weight:600;font-size:15px;letter-spacing:.02em}
+.so-who small{display:block;color:var(--mut);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.so-nb{display:flex;align-items:center;gap:10px;width:100%}.so-car.l .so-nb{justify-content:flex-end}
+.so-num{font-weight:300;font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.so-barline{display:block;height:10px;border-radius:6px;flex:none;max-width:62%}
+.so-car.l .so-barline{background:linear-gradient(270deg,rgba(255,159,10,.95),rgba(255,159,10,.35))}
+.so-car.r .so-barline{background:linear-gradient(90deg,rgba(255,69,58,.95),rgba(255,69,58,.35))}
+.so .so-car.is-done{opacity:.45}
+.so .so-car.is-done .so-barline{background:var(--green)}
+.so-foot{color:var(--mut);font-size:12.5px;text-align:center;margin-top:18px}
+.so-err{color:#FF8A80;font-size:14px;margin:10px 0}
+.so .so-link{color:var(--mut);text-decoration:underline;font-size:14px;margin-top:8px}
+
+.so-veil{position:fixed;inset:0;background:rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .25s;z-index:60}
+.so-veil.is-on{opacity:1;pointer-events:auto}
+.so-sheet{position:fixed;z-index:61;top:18px;right:18px;bottom:18px;width:400px;padding:26px 26px 22px;display:flex;flex-direction:column;overflow:auto;
+ background:linear-gradient(180deg,rgba(40,40,44,.82),rgba(18,18,20,.88));animation:so-in .32s cubic-bezier(.2,.8,.2,1)}
+@keyframes so-in{from{transform:translateX(440px)}to{transform:none}}
+.so .so-x{position:absolute;top:14px;right:18px;color:var(--mut);font-size:24px;width:36px;height:36px}
+.so-plate{font-size:28px;font-weight:300;letter-spacing:.04em;margin:0}
+.so-sub{color:var(--mut);margin:2px 0 20px;font-size:14px}
+.so-sum{border-radius:22px;background:rgba(0,0,0,.32);border:1px solid rgba(255,255,255,.07);padding:16px 18px}
+.so-ln{display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-variant-numeric:tabular-nums}
+.so-ln span:first-child{color:var(--mut)}
+.so-res{display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid rgba(255,255,255,.12);margin-top:8px;padding-top:12px}
+.so-res b{font-weight:200;font-size:34px}
+.so-res.o,.so-res.o b{color:#FFC46B}.so-res.r,.so-res.r b{color:#FF8A80}
+.so-more{margin-top:14px;font-size:14px}.so-more summary{cursor:pointer;padding:6px 0;color:var(--mut)}
+.so-gap{height:10px}
+.so-was{font-size:13px;color:var(--mut);margin:14px 0 0}
+.so-q{margin:20px 0 10px;color:var(--mut);font-size:14px}
+.so-opts{display:flex;flex-wrap:wrap;gap:8px}
+.so .so-opt{padding:10px 15px;border-radius:16px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);font-size:14.5px}
+.so .so-opt.on{border-color:var(--gold);background:rgba(234,184,32,.13)}
+.so-why{width:100%;margin-top:10px;padding:11px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.14);background:rgba(0,0,0,.35);color:#fff;font:inherit}
+.so-will{color:var(--mut);font-size:13px;margin:12px 0 0;min-height:18px}
+.so .so-go{margin-top:auto;padding:14px;border-radius:18px;background:var(--gold);color:#111;font-weight:700;font-size:16px;box-shadow:0 10px 30px rgba(234,184,32,.3)}
+.so .so-go:disabled{opacity:.3;box-shadow:none}
+.so .so-undo{margin-top:10px;color:var(--mut)}
+
+@media (max-width:720px){
+ .so-head h2{font-size:22px}
+ .so-scale{padding:20px 6px 12px;border-radius:26px}
+ .so-tot{padding:0 12px}.so-tot b{font-size:28px}.so-tot span{font-size:12.5px}
+ .so .so-car{padding:6px 10px}.so-who b{font-size:13.5px}.so-who small{font-size:11.5px}.so-num{font-size:13.5px}
+ .so-sheet{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:88vh;border-radius:30px 30px 26px 26px;animation-name:so-up}
+ @keyframes so-up{from{transform:translateY(105%)}to{transform:none}}
+}
+@media (prefers-reduced-motion:reduce){.so-sheet{animation:none}.so-veil{transition:none}}

@@ -8,7 +8,7 @@ const PNG=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]);
 function fixture(role){
  const user={id:'private-user',username:'staff',name:'Sample',password:bcrypt.hashSync('sample-password',4),role,business_access:role==='director'?'both':'used_car',enabled:true,registration_status:'active'};
  const sessions=new Map(),calls=[],uploads=[],limits=[];
- const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},car_money:{carId:'car-1',owed:[],money:[]},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
+ const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},car_money:{carId:'car-1',owed:[],money:[]},gaps:{cars:[]},gap_answer:{carId:'car-1',answer:{kind:'remind'}},gap_undo:{carId:'car-1',undone:true},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
  const refuse={};
  const repo={findUserByUsername:async()=>user,findUserById:async()=>user,createSession:async s=>sessions.set(s.tokenHash,s),findSession:async h=>sessions.get(h),touchSession:async()=>{},deleteSession:async h=>sessions.delete(h),deleteExpiredSessions:async()=>{},
   throttleHit:async(key,count,windowSeconds)=>{limits.push({key,count,windowSeconds});return {allowed:true};},throttleClear:async()=>{},
@@ -126,4 +126,33 @@ test('Money in has room to go car after car: car money is a read; Director and a
  const sm=fixture('salesperson'),smc=await sm.login();
  sm.limits.length=0;await sm.call({scope,action:'mine'},smc);
  assert.equal(sm.limits.find(l=>l.key.startsWith('claims:')).count,240);
+});
+
+test('Short and over: Director and admin read; only the Director answers; answers fit short/over',async()=>{
+ const s=fixture('salesperson'),sc=await s.login();
+ assert.equal((await s.call({scope,action:'gaps'},sc)).status,403);
+ assert.equal((await s.call({scope,action:'gap_answer',carId:'car-1',kind:'remind',leftCents:5},sc)).status,403);
+ const a=fixture('admin'),ac=await a.login();
+ assert.equal((await a.call({scope,action:'gaps'},ac)).status,200);
+ assert.equal((await a.call({scope,action:'gap_answer',carId:'car-1',kind:'remind',leftCents:5},ac)).status,403);
+ assert.equal((await a.call({scope,action:'gap_undo',carId:'car-1'},ac)).status,403);
+ const d=fixture('director'),dc=await d.login();
+ assert.equal((await d.call({scope,action:'gaps',x:1},dc)).status,400);
+ assert.equal((await d.call({scope,action:'gap_answer',carId:'car-1',kind:'refund',leftCents:5},dc)).status,400,'refund is for over only');
+ assert.equal((await d.call({scope,action:'gap_answer',carId:'car-1',kind:'remind',leftCents:-5},dc)).status,400,'remind is for short only');
+ assert.equal((await d.call({scope,action:'gap_answer',carId:'car-1',kind:'keep',leftCents:-5},dc)).status,400,'keep needs a reason');
+ assert.equal((await d.call({scope,action:'gap_answer',carId:'car-1',kind:'deal',leftCents:0},dc)).status,400);
+ assert.equal((await d.call({scope,action:'gap_answer',carId:'car-1',kind:'deal',leftCents:'5'},dc)).status,400);
+ assert.equal((await d.call({scope,action:'gap_answer',carId:'bad id!',kind:'deal',leftCents:5},dc)).status,400);
+ const ok=await d.call({scope,action:'gap_answer',carId:'car-1',kind:'keep',note:'rounding',leftCents:-59},dc);
+ assert.equal(ok.status,200);assert.deepEqual(d.calls.at(-1).args,{p_actor:'private-user',p_action:'gap_answer',p_data:{carId:'car-1',kind:'keep',note:'rounding',leftCents:-59}});
+ assert.equal((await d.call({scope,action:'gap_undo',carId:'car-1'},dc)).status,200);
+ d.limits.length=0;await d.call({scope,action:'gaps'},dc);
+ assert.equal(d.limits.find(l=>l.key.startsWith('claims:')).count,600,'the list is a read');
+ const sql=readFileSync(new URL('../supabase/migrations/20261213020000_money_gap_answers.sql',import.meta.url),'utf8');
+ assert.match(sql,/if p_action not in \('gaps','gap_answer','gap_undo'\) then return uc_payment_claim_before_gaps/);
+ assert.match(sql,/if actor\.role<>'director' then raise exception 'NOT_ALLOWED'/);
+ assert.match(sql,/create unique index if not exists uc_money_gap_answers_one on public\.uc_money_gap_answers\(car_id\) where undone_at is null/);
+ assert.match(sql,/enable row level security/);
+ assert.doesNotMatch(sql,/uc_money_received_action|journal|bank_line/i,'an answer never moves money or writes books');
 });
