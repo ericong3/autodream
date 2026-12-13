@@ -10,5 +10,5 @@ const entry=(id:string,date:string,rm:number)=>({id:'money-received:'+id,date,de
  lines:[{accountId:BANK_ACCT,debit:rm,credit:0},{accountId:'acct-money-to-match',debit:0,credit:rm}]});
 useStore.setState({currentUser:boss as any,users:[boss] as any,cars:[],customers:[],payments:[],financeLoaded:true,phase2Loaded:true,
  ledgerAccounts:[{id:BANK_ACCT,name:'Sample Bank',type:'asset'}] as any,
- journalEntries:[entry('m1','2026-11-03',400),entry('m2','2026-11-03',4000),entry('m3','2026-11-03',6000),entry('m4','2026-11-12',2500)] as any} as any);
+ journalEntries:[entry('m1','2026-11-03',400),entry('m2','2026-11-03',4000),entry('m3','2026-11-03',6000),entry('m4','2026-11-12',1500)] as any} as any);
 createRoot(document.getElementById('root')!).render(<main className="min-h-screen bg-obsidian-950 p-3 sm:p-6"><BankTally onClose={()=>{}}/></main>);

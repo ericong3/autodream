@@ -34,7 +34,7 @@ try{
    if(b.scope==='private_finance'&&b.table==='bank_transactions'&&b.operation==='update'){
     const id=b.filters.find(f=>f.column==='id').value;const r=rows.find(x=>x.id===id);Object.assign(r,b.data);updates.push({id,...JSON.parse(JSON.stringify(b.data))});return route.fulfill({json:{data:[r]}});}
    if(b.scope==='payment_claims'&&b.action==='bank_money')return route.fulfill({json:{money:[money('m1','2026-11-03',40000,'AAA 1','transfer'),money('m2','2026-11-03',400000,'BBB 2','cash'),
-    money('m3','2026-11-03',600000,'CCC 3','cash'),money('m4','2026-11-12',250000,'DDD 4','card')]}});
+    money('m3','2026-11-03',600000,'CCC 3','cash'),money('m4','2026-11-12',150000,'DDD 4','card')]}});
    return route.fulfill({status:404,json:{error:{code:'SETUP',message:'not in test'}}});
   });
   await page.goto(server.resolvedUrls.local[0]+'tests/bank-tally-ui/index.html');
@@ -44,7 +44,7 @@ try{
   await page.getByRole('button',{name:'Loan money · 1'}).waitFor();
   const side=page.getByRole('complementary',{name:'App money with no bank line'});
   await side.getByText('Slips, not in this bank · 1').waitFor();
-  await side.getByText('DDD 4 · 2,500.00').waitFor();
+  await side.getByText('DDD 4 · 1,500.00').waitFor();
   if(shots)await page.screenshot({path:join(shots,`banktally-${tag}-list.png`),fullPage:tag==='pc'});
   // L1: same day, same amount: suggested and ticked; nothing saved until Match.
   await page.getByRole('button',{name:/SAMPLE PERSON/}).click();
@@ -70,9 +70,9 @@ try{
   assert.deepEqual(updates[1].details.done.journalIds,['money-received:m2','money-received:m3']);
   // L3: card money with no slip: wait for the salesman; card swap goes to Bank check.
   await page.getByRole('button',{name:/Visa card/}).click();
-  // Card money can come days later: the 2,500 card money of 12 Nov is offered, not ticked (amounts differ).
+  // Card money can come days later: the 1,500 card money of 12 Nov is offered, not ticked (amounts differ).
   await page.getByText('App money around 14 Nov · tick what this is').waitFor();
-  assert.equal(await page.getByRole('checkbox',{name:'DDD 4 2,500.00'}).isChecked(),false);
+  assert.equal(await page.getByRole('checkbox',{name:'DDD 4 1,500.00'}).isChecked(),false);
   await page.getByText('(2 days before)').waitFor();
   assert.match(await page.getByRole('link',{name:'Garage money (card swap)'}).getAttribute('href'),/#\/bank-check\?line=L3/);
   await page.getByRole('button',{name:'Waiting for salesman slip'}).click();
