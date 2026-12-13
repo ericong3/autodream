@@ -48,7 +48,8 @@ export default function BankTally({ onClose }: { onClose: () => void }) {
   const lines = inLines.filter((l) => groupOf(l) === group);
   const shown = lines.filter((l) => show === 'all' || (show === 'done') === isDone(stateOf(l)));
   const count = (g: LineGroup) => inLines.filter((l) => groupOf(l) === g && !isDone(stateOf(l))).length;
-  const orphans = moneyWithoutLine(money, taken, lastDay);
+  // Salesmen's slips only: money keyed on the car without a slip (mostly loan money) comes with the loan step.
+  const orphans = moneyWithoutLine(money, taken, lastDay).filter((m) => m.slips.length > 0);
   const inCents = lines.reduce((s, l) => s + l.cents, 0);
   const done = lines.filter((l) => isDone(stateOf(l))).length;
 
@@ -174,7 +175,7 @@ export default function BankTally({ onClose }: { onClose: () => void }) {
         <div className="bt-g bt-tile"><span>In the bank</span><b>{rm(inCents)}</b></div>
         <div className="bt-g bt-tile"><span><i className="bt-dot g" />Done</span><b>{done}</b></div>
         <div className="bt-g bt-tile"><span><i className="bt-dot r" />To do</span><b>{lines.length - done}</b></div>
-        {group === 'customer' && <div className="bt-g bt-tile"><span><i className="bt-dot o" />App, no bank line</span><b>{orphans.length}</b></div>}
+        {group === 'customer' && <div className="bt-g bt-tile"><span><i className="bt-dot o" />Slips, no bank line</span><b>{orphans.length}</b></div>}
       </div>
       <div className="bt-chips">
         {(['todo', 'done', 'all'] as Show[]).map((s) => <button key={s} type="button" className={`bt-chip ${show === s ? 'on' : ''}`} aria-pressed={show === s} onClick={() => setShow(s)}>
@@ -183,8 +184,8 @@ export default function BankTally({ onClose }: { onClose: () => void }) {
       <div className={`bt-cols ${group === 'customer' ? '' : 'one'}`}>
         <div className="bt-g bt-list">{shown.length ? shown.map(lineEl) : <p className="bt-mut bt-center">{show === 'todo' ? 'All done ✓' : 'Nothing here'}</p>}</div>
         {group === 'customer' && <aside className="bt-g bt-side" aria-label="App money with no bank line">
-          <p className="bt-sideh"><i className="bt-dot o" />In the app, not in this bank · {orphans.length}</p>
-          <p className="bt-mut bt-small">Confirmed money with no matching bank line yet (to {lastDay ? day(lastDay) : '—'}). Card money may be in the garage account.</p>
+          <p className="bt-sideh"><i className="bt-dot o" />Slips, not in this bank · {orphans.length}</p>
+          <p className="bt-mut bt-small">Confirmed salesman slips with no matching bank line yet (to {lastDay ? day(lastDay) : '—'}). Card money may be in the garage account.</p>
           {orphans.map((m) => moneyRow(m))}
           {!orphans.length && <p className="bt-mut bt-small">None ✓</p>}
         </aside>}

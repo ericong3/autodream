@@ -43,6 +43,7 @@ try{
   await page.getByRole('button',{name:'Customer money · 3'}).waitFor();
   await page.getByRole('button',{name:'Loan money · 1'}).waitFor();
   const side=page.getByRole('complementary',{name:'App money with no bank line'});
+  await side.getByText('Slips, not in this bank · 1').waitFor();
   await side.getByText('DDD 4 · 2,500.00').waitFor();
   if(shots)await page.screenshot({path:join(shots,`banktally-${tag}-list.png`),fullPage:tag==='pc'});
   // L1: same day, same amount: suggested and ticked; nothing saved until Match.
