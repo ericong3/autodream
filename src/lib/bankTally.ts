@@ -47,11 +47,11 @@ const dayN = (d: string) => Math.round(new Date(d + 'T00:00:00Z').getTime() / 86
 export const daysApart = (a: string, b: string) => dayN(a) - dayN(b);
 
 /**
- * App money that could be this bank line: not yet on another line, received from
+ * App money that could be this bank line: not more than the line, not yet on another line, received from
  * 7 days before to 3 days after (card money arrives later). Closest first.
  */
 export function candidates(line: BankCheckLine, money: BankMoney[], taken: Set<string>): BankMoney[] {
-  return money.filter((m) => !taken.has(m.journalId) && daysApart(line.date, m.receivedOn) >= -3 && daysApart(line.date, m.receivedOn) <= 7)
+  return money.filter((m) => !taken.has(m.journalId) && m.amountCents <= line.cents && daysApart(line.date, m.receivedOn) >= -3 && daysApart(line.date, m.receivedOn) <= 7)
     .sort((a, b) => Math.abs(daysApart(line.date, a.receivedOn)) - Math.abs(daysApart(line.date, b.receivedOn))
       || Number(b.amountCents === line.cents) - Number(a.amountCents === line.cents) || a.receivedOn.localeCompare(b.receivedOn));
 }

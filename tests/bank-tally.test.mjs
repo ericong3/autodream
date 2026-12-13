@@ -34,6 +34,11 @@ test('suggest: same amount same day first, then same-day money that adds up', ()
   assert.deepEqual(T.suggest(l, T.candidates(l, [money('z', '2026-11-03', 300000)], new Set())), [], 'no guess when nothing adds up');
 });
 
+test('money bigger than the bank line is never offered', () => {
+  const l = line('2026-11-17', 450003, 'x');
+  assert.deepEqual(T.candidates(l, [money('big', '2026-11-17', 3033000), money('ok', '2026-11-17', 450003)], new Set()).map((m) => m.moneyId), ['ok']);
+});
+
 test('money already on another line is not offered again', () => {
   const l = line('2026-11-03', 40000, 'x');
   assert.equal(T.candidates(l, [money('a', '2026-11-03', 40000)], new Set(['money-received:a'])).length, 0);
