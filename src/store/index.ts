@@ -7,6 +7,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { supabase } from '../lib/supabase';
 import { financeFrom } from '../lib/privateFinance';
+import { forgetQueries } from '../lib/investorFinance';
 import { privateFinanceCacheJson } from '../utils/privateFinanceCache';
 import { applyStaffPayFixes, staffPayFixes } from '../lib/staffPayFollowsCar';
 import { payrollLockProblem, type DirectorAmounts, type DirectorFee, type PayrollMonth } from '../utils/payrollMonth';
@@ -85,6 +86,8 @@ async function runBatched<T>(thunks: (() => PromiseLike<T>)[], concurrency: numb
 // `.order('id', ...)` is appended as a stable tie-breaker so page boundaries are
 // deterministic even when a query already orders by a non-unique column (date, created_at).
 const PAGE_SIZE = 1000;
+// The full load now running, and for whom (a different account starts its own).
+let loadAllRunning: { promise: Promise<void>; owner: string } | null = null;
 async function fetchAllRows<T>(
   page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>
 ): Promise<{ data: T[] | null; error: any }> {
@@ -1428,6 +1431,14 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
   lastFetched: null,
 
   loadAll: async (force = false) => {
+    // One full load at a time: a second call while one runs (e.g. window focus
+    // right at startup) shares it. A different account starts its own.
+    const owner = `${get().currentUser?.id ?? ''}:${accountDataGeneration}`;
+    if (loadAllRunning?.owner === owner) return loadAllRunning.promise;
+    let release!: () => void;
+    const running = new Promise<void>((done) => { release = done; });
+    loadAllRunning = { promise: running, owner };
+    try {
     // Investor pages fetch only their private account; never load the staff dataset.
     if (get().currentUser?.role === 'investor') { set({loaded:true,phase2Loaded:true}); return; }
     const { lastFetched, loaded } = get();
@@ -2017,6 +2028,10 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
         }
       })
       .subscribe();
+    } finally {
+      release();
+      if (loadAllRunning?.promise === running) loadAllRunning = null;
+    }
   },
 
   login: async (username, password) => {
@@ -2057,6 +2072,7 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
   // localStorage for instant reload — a shared device must not show the next person
   // who opens the browser this user's cars/customers/payments before they even log in.
   logout: async (options) => {
+    forgetQueries();
     accountDataGeneration++;
     dataLoadGeneration++;
     realtimeSubscribed=false;

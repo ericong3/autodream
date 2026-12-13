@@ -253,7 +253,7 @@ export default function App() {
 
   useEffect(()=>{
     if(import.meta.env.VITE_USED_CAR_PRIVATE_FINANCE!=='1'||!currentUser||currentUser.role==='investor'||currentUser.businessAccess==='garage')return;
-    const refresh=()=>{if(document.visibilityState==='visible'&&!window.location.hash.startsWith('#/garage'))void loadAll(true).catch(()=>undefined);};
+    const refresh=()=>{const last=useStore.getState().lastFetched;if(last&&Date.now()-last<30_000)return;if(document.visibilityState==='visible'&&!window.location.hash.startsWith('#/garage'))void loadAll(true).catch(()=>undefined);};
     window.addEventListener('focus',refresh);
     return()=>window.removeEventListener('focus',refresh);
   },[currentUser?.id]);

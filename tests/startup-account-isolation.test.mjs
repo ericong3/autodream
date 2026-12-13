@@ -15,7 +15,7 @@ function harness(privateFinance=false){
  const scope={get:()=>state,set:change=>{Object.assign(state,typeof change==='function'?change(state):change);},
   runBatched:thunks=>new Promise(resolve=>pending.push(()=>resolve(thunks.map(()=>({data:[]}))))),
   supabase:{from:()=>query,channel:()=>{const channel={on:(_kind,filter,fn)=>{callbacks.push({filter,fn});return channel;},subscribe:()=>channel};return channel;}},
-  mergeBonusRows:(fresh,old)=>[...fresh,...old],mergePendingCars:(rows)=>rows,scheduledNotifAllowed:()=>false,console,setTimeout,Date,channelCleanup:Promise.resolve(),accountDataGeneration:0,dataLoadGeneration:0,realtimeSubscribed:false};
+  mergeBonusRows:(fresh,old)=>[...fresh,...old],mergePendingCars:(rows)=>rows,scheduledNotifAllowed:()=>false,console,setTimeout,Date,channelCleanup:Promise.resolve(),accountDataGeneration:0,dataLoadGeneration:0,realtimeSubscribed:false,loadAllRunning:null,forgetQueries:()=>{}};
  for(const name of new Set(body.match(/\browTo\w+/g)))scope[name]=value=>value;
  const context=vm.createContext(scope);
  vm.runInContext(transformSync(`globalThis.actions={${body}}`,{loader:'ts',define:{'import.meta.env.VITE_USED_CAR_PRIVATE_FINANCE':JSON.stringify(privateFinance?'1':'0')}}).code,context);
@@ -60,3 +60,25 @@ test('server sign-out starts without waiting for realtime cleanup',async()=>{
 
 test('investor startup does not load shared data or subscribe to staff changes',async()=>{const h=harness(true);h.state.currentUser.role='investor';await h.context.actions.loadAll();assert.equal(h.pending.length,0);assert.equal(h.callbacks.length,0);assert.equal(h.state.loaded,true);});
 test('private finance does not subscribe to unfiltered staff or investor transaction rows',async()=>{const h=harness(true),p=h.context.actions.loadAll();h.pending.splice(0).forEach(resolve=>resolve());await p;assert.ok(h.callbacks.length>0);assert.ok(!h.callbacks.some(c=>['users','investor_transactions'].includes(c.filter.table)));});
+
+const drain=async h=>{for(let n=0;n<20;n++){await flush();if(!h.pending.length)continue;h.pending.splice(0).forEach(r=>r());}};
+test('two loads at the same time (startup + window focus) share one trip to the server',async()=>{
+ const one=harness();one.context.actions.loadAll();await flush();const single=one.pending.length;
+ const h=harness();
+ const first=h.context.actions.loadAll(),second=h.context.actions.loadAll(true);
+ await flush();
+ assert.equal(h.pending.length,single,'the second load joined the first');
+ await drain(h);await Promise.all([first,second]);
+ h.context.actions.loadAll(true);await flush();
+ assert.equal(h.pending.length,single,'a new load starts once the first is done');
+ await drain(h);
+});
+
+test('a different account does not reuse the previous account load',async()=>{
+ const one=harness();one.context.actions.loadAll();await flush();const single=one.pending.length;
+ const h=harness();
+ h.context.actions.loadAll();await flush();
+ h.switchAccount('B');
+ h.context.actions.loadAll();await flush();
+ assert.equal(h.pending.length,single*2);
+});

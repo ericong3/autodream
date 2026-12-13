@@ -2,7 +2,8 @@
 // Taps are only ticks. Nothing is saved until "Save car" on the check screen;
 // then each payment is confirmed (money in the bank + books) or sent back.
 // Undo puts the whole car back (money undone the normal way, payments waiting).
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useStore } from '../store';
 import { companyBankRequest } from '../lib/companyBankPayments';
 import { formatCents, type Bank } from '../lib/investorFinance';
 import { PIECE_LABEL, METHOD_LABEL, claimRequest, type PaymentClaim } from '../lib/paymentClaims';
@@ -11,6 +12,14 @@ import PdfView from './PdfView';
 import './moneyIn.css';
 
 const BANK_KEY = 'claims-last-bank';
+
+// The last waiting list, per person (this tab only), shown at once when you come back.
+let lastWaiting: { owner: string; claims: PaymentClaim[] } | null = null;
+// Fetch a slip early so it is already there when its car opens.
+function warm(url: string, pdf: boolean) {
+  if (pdf) { void import('pdfjs-dist').catch(() => undefined); void fetch(url).catch(() => undefined); }
+  else { const img = new Image(); img.src = url; }
+}
 const day = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const shortDay = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const rm = (c: number) => formatCents(c);
@@ -21,7 +30,9 @@ type Slip = { url: string; pdf: boolean } | 'error';
 
 export default function MoneyIn() {
   const [phase, setPhase] = useState<'home' | 'car' | 'review' | 'end'>('home');
-  const [claims, setClaims] = useState<PaymentClaim[] | null>(null);
+  const owner = useStore((s) => s.currentUser?.id ?? '');
+  const [claims, setClaims] = useState<PaymentClaim[] | null>(() => (lastWaiting?.owner === owner ? lastWaiting.claims : null));
+  const asked = useRef(new Set<string>()).current;
   const [loadError, setLoadError] = useState('');
   const [banks, setBanks] = useState<Bank[]>([]);
   const [queue, setQueue] = useState<CarToCheck[]>([]);
@@ -40,9 +51,9 @@ export default function MoneyIn() {
 
   const load = useCallback(async () => {
     setLoadError('');
-    try { const r = await claimRequest<{ claims: PaymentClaim[] }>('waiting'); setClaims(r.claims); return r.claims; }
+    try { const r = await claimRequest<{ claims: PaymentClaim[] }>('waiting'); lastWaiting = { owner, claims: r.claims }; setClaims(r.claims); return r.claims; }
     catch (e) { setLoadError(e instanceof Error ? e.message : 'Could not load. Try again.'); return null; }
-  }, []);
+  }, [owner]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     companyBankRequest<{ banks: Bank[] }>('banks').then((r) => {
@@ -57,17 +68,20 @@ export default function MoneyIn() {
   const car = queue[idx] as CarToCheck | undefined;
   const open = car ? car.items.filter((it) => !answers[it.key]).length : 0;
 
-  // The slips of the car on screen.
+  // The slips of the car on screen, and of the next car (ready before you get there).
+  const nextCar = phase === 'home' ? allCars[0] : (queue[idx + 1] as CarToCheck | undefined);
   useEffect(() => {
-    if (!car || (phase !== 'car' && phase !== 'review')) return;
-    for (const it of car.items) for (const c of it.claims) {
-      if (slips[c.id]) continue;
+    const wanted = [phase === 'car' || phase === 'review' ? car : undefined, nextCar].filter(Boolean) as CarToCheck[];
+    for (const one of wanted) for (const it of one.items) for (const c of it.claims) {
+      if (asked.has(c.id)) continue;
+      asked.add(c.id);
+      const pdf = /\.pdf$/i.test(c.slipName);
       claimRequest<{ url: string; name: string }>('open_slip', { id: c.id })
-        .then((r) => setSlips((s) => ({ ...s, [c.id]: { url: r.url, pdf: /\.pdf$/i.test(c.slipName) } })))
-        .catch(() => setSlips((s) => ({ ...s, [c.id]: 'error' })));
+        .then((r) => { setSlips((s) => ({ ...s, [c.id]: { url: r.url, pdf } })); warm(r.url, pdf); })
+        .catch(() => { asked.delete(c.id); setSlips((s) => ({ ...s, [c.id]: 'error' })); });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [car?.carId, phase]);
+  }, [car?.carId, nextCar?.carId, phase]);
 
   const firstOpen = (c: CarToCheck, a: Record<string, Answer>) => c.items.find((it) => !a[it.key])?.key ?? null;
   const goCar = (q: CarToCheck[], i: number, a: Record<string, Answer> = answers) => {

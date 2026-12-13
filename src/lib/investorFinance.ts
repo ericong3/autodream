@@ -137,19 +137,36 @@ export function useInvestorAction(actorId: string | undefined) {
 }
 
 /** Loader that ignores responses from an earlier actor/account/car selection. */
+// Last answer per key (this tab only, gone on reload) and the request in flight,
+// so a page shows what it had at once and many boxes with one key ask only once.
+const queryMemory = new Map<string, { data: unknown; at: number }>();
+const queryFlight = new Map<string, Promise<unknown>>();
+const FRESH_MS = 20_000;
+export function forgetQueries() { queryMemory.clear(); queryFlight.clear(); }
+function shared<T>(key: string, load: () => Promise<T>): Promise<T> {
+  const running = queryFlight.get(key);
+  if (running) return running as Promise<T>;
+  const p = load().then((d) => { queryMemory.set(key, { data: d, at: Date.now() }); return d; })
+    .finally(() => { if (queryFlight.get(key) === p) queryFlight.delete(key); });
+  queryFlight.set(key, p);
+  return p;
+}
 export function useInvestorQuery<T>(key: string | null, load: () => Promise<T>) {
-  const [data, setData] = useState<T | null>(null);
+  const [data, setData] = useState<T | null>(() => (key !== null ? (queryMemory.get(key)?.data as T | undefined) ?? null : null));
   const [error, setError] = useState<InvestorFinanceError | null>(null);
   const [loading, setLoading] = useState(false);
   const ticket = useRef(0);
   const loadRef = useRef(load);
   loadRef.current = load;
-  const reload = useCallback(async () => {
+  // reload() always asks the server (after a save); soft() reuses an answer under 20s old.
+  const run = useCallback(async (soft: boolean) => {
     const mine = ++ticket.current;
     if (key === null) { setData(null); setError(null); setLoading(false); return; }
-    setLoading(true); setError(null);
+    const kept = queryMemory.get(key);
+    if (soft && kept && Date.now() - kept.at < FRESH_MS) { setData(kept.data as T); setError(null); setLoading(false); return; }
+    setLoading(!kept); setError(null);
     try {
-      const result = await loadRef.current();
+      const result = soft ? await shared(key, () => loadRef.current()) : await (() => { queryFlight.delete(key); return shared(key, () => loadRef.current()); })();
       if (mine === ticket.current) setData(result);
     } catch (e) {
       if (mine === ticket.current) setError(e instanceof InvestorFinanceError ? e : new InvestorFinanceError('Could not load. Try again.', 'UNAVAILABLE', 0, true));
@@ -157,13 +174,14 @@ export function useInvestorQuery<T>(key: string | null, load: () => Promise<T>) 
       if (mine === ticket.current) setLoading(false);
     }
   }, [key]);
+  const reload = useCallback(() => run(false), [run]);
   useEffect(() => {
-    setData(null); void reload();
-    const refresh=()=>{if(document.visibilityState==='visible')void reload();};
+    setData(key !== null ? (queryMemory.get(key)?.data as T | undefined) ?? null : null); void run(true);
+    const refresh=()=>{if(document.visibilityState==='visible')void run(true);};
     window.addEventListener('focus',refresh);
     const timer=window.setInterval(refresh,60000);
     return()=>{++ticket.current;window.removeEventListener('focus',refresh);window.clearInterval(timer);};
-  }, [reload]);
+  }, [run, key]);
   return { data, error, loading, reload };
 }
 
