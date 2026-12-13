@@ -10,9 +10,9 @@ import {decodeProof,cleanFileName} from './investorActivation.mjs';
 export const SCOPE='payment_claims';
 const BODY_MAX=4096,UPLOAD_BODY_MAX=2_100_000;
 export const FIELDS={submit:['carId','piece','amountCents','paidOn','method','note','requestId','fileName','mimeType','base64'],mine:[],waiting:[],list:['carId'],car_money:['carId'],
- gaps:[],gap_answer:['carId','kind','note','leftCents'],gap_undo:['carId'],
+ gaps:[],bank_money:[],gap_answer:['carId','kind','note','leftCents'],gap_undo:['carId'],
  confirm:['id','bankAccountId','bankReference','receivedOn'],send_back:['id','reason'],undo:['id','reason'],open_slip:['id']};
-const READ_ONLY=new Set(['mine','waiting','list','open_slip','car_money','gaps']);
+const READ_ONLY=new Set(['mine','waiting','list','open_slip','car_money','gaps','bank_money']);
 const GAP_SHORT=['remind','monthly','deal'],GAP_OVER=['slip','deal','refund','keep'];
 const PIECES=['deposit','down','balance','other'],METHODS=['transfer','card','cash'];
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -62,7 +62,7 @@ export function validateClaim(user,action,data){
  if(['submit','mine'].includes(action)&&!salesman)throw new ApiError(403,'FORBIDDEN','Only the salesman keys customer payments.');
  if(['confirm','send_back','undo'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director confirms payments.');
  if(['gap_answer','gap_undo'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director answers this.');
- if(['waiting','list','car_money','gaps'].includes(action)&&!['director','admin'].includes(user.role))throw new ApiError(403,'FORBIDDEN','Only the Director or admin can see this.');
+ if(['waiting','list','car_money','gaps','bank_money'].includes(action)&&!['director','admin'].includes(user.role))throw new ApiError(403,'FORBIDDEN','Only the Director or admin can see this.');
  if(action==='open_slip'&&!['director','admin','salesperson'].includes(user.role))throw new ApiError(403,'FORBIDDEN','You cannot open this slip.');
  if(action==='submit'){
   if(typeof data.carId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(data.carId))throw invalid('Open the car again.');

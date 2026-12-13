@@ -21,6 +21,7 @@ import AccountingEntries, { type EntryProblem } from '../components/AccountingEn
 import AccountingRepairTools from '../components/AccountingRepairTools';
 import MoneyIn from '../components/MoneyIn';
 import ShortOver from '../components/ShortOver';
+import BankTally from '../components/BankTally';
 
 type Tab = 'check' | 'overview' | 'payments' | 'banks' | 'balance_sheet' | 'ledger';
 const TABS: { key: Tab; label: string }[] = [
@@ -124,9 +125,12 @@ export default function Finance() {
         })}
       </nav>
 
-      {tab === 'check' && (params.get('see') === 'gaps'
-        ? <ShortOver onClose={() => setParams((previous) => { const p = new URLSearchParams(previous); p.delete('see'); return p; })} />
-        : <MoneyIn onGaps={() => setParams((previous) => { const p = new URLSearchParams(previous); p.set('see', 'gaps'); return p; })} />)}
+      {tab === 'check' && (() => {
+        const see = (v: string | null) => setParams((previous) => { const p = new URLSearchParams(previous); if (v) p.set('see', v); else p.delete('see'); return p; });
+        return params.get('see') === 'gaps' ? <ShortOver onClose={() => see(null)} />
+          : params.get('see') === 'tally' ? <BankTally onClose={() => see(null)} />
+          : <MoneyIn onGaps={() => see('gaps')} onTally={() => see('tally')} />;
+      })()}
 
       {tab === 'overview' && (
         <AccountingThisMonth

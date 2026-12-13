@@ -8,7 +8,7 @@ const PNG=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]);
 function fixture(role){
  const user={id:'private-user',username:'staff',name:'Sample',password:bcrypt.hashSync('sample-password',4),role,business_access:role==='director'?'both':'used_car',enabled:true,registration_status:'active'};
  const sessions=new Map(),calls=[],uploads=[],limits=[];
- const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},car_money:{carId:'car-1',owed:[],money:[]},gaps:{cars:[]},gap_answer:{carId:'car-1',answer:{kind:'remind'}},gap_undo:{carId:'car-1',undone:true},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
+ const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},car_money:{carId:'car-1',owed:[],money:[]},gaps:{cars:[]},bank_money:{money:[]},gap_answer:{carId:'car-1',answer:{kind:'remind'}},gap_undo:{carId:'car-1',undone:true},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
  const refuse={};
  const repo={findUserByUsername:async()=>user,findUserById:async()=>user,createSession:async s=>sessions.set(s.tokenHash,s),findSession:async h=>sessions.get(h),touchSession:async()=>{},deleteSession:async h=>sessions.delete(h),deleteExpiredSessions:async()=>{},
   throttleHit:async(key,count,windowSeconds)=>{limits.push({key,count,windowSeconds});return {allowed:true};},throttleClear:async()=>{},
@@ -155,4 +155,20 @@ test('Short and over: Director and admin read; only the Director answers; answer
  assert.match(sql,/create unique index if not exists uc_money_gap_answers_one on public\.uc_money_gap_answers\(car_id\) where undone_at is null/);
  assert.match(sql,/enable row level security/);
  assert.doesNotMatch(sql,/uc_money_received_action|journal|bank_line/i,'an answer never moves money or writes books');
+});
+
+test('Bank tally money list: Director and admin read only',async()=>{
+ const s=fixture('salesperson'),sc=await s.login();
+ assert.equal((await s.call({scope,action:'bank_money'},sc)).status,403);
+ const d=fixture('director'),dc=await d.login();
+ assert.equal((await d.call({scope,action:'bank_money',x:1},dc)).status,400);
+ assert.equal((await d.call({scope,action:'bank_money'},dc)).status,200);
+ assert.deepEqual(d.calls.at(-1).args,{p_actor:'private-user',p_action:'bank_money',p_data:{}});
+ const a=fixture('admin'),ac=await a.login();
+ a.limits.length=0;assert.equal((await a.call({scope,action:'bank_money'},ac)).status,200);
+ assert.equal(a.limits.find(l=>l.key.startsWith('claims:')).count,600,'a read');
+ const sql=readFileSync(new URL('../supabase/migrations/20261213030000_bank_tally_money.sql',import.meta.url),'utf8');
+ assert.match(sql,/if p_action<>'bank_money' then return uc_payment_claim_before_bank_money/);
+ assert.match(sql,/where not m\.before_opening/);
+ assert.doesNotMatch(sql,/\b(insert|update|delete)\s/i);
 });

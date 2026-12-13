@@ -41,7 +41,7 @@ function GapsBox({ onOpen }: { onOpen: () => void }) {
   </div>;
 }
 
-export default function MoneyIn({ onGaps }: { onGaps?: () => void } = {}) {
+export default function MoneyIn({ onGaps, onTally }: { onGaps?: () => void; onTally?: () => void } = {}) {
   const [phase, setPhase] = useState<'home' | 'car' | 'review' | 'end'>('home');
   const owner = useStore((s) => s.currentUser?.id ?? '');
   const [claims, setClaims] = useState<PaymentClaim[] | null>(() => (lastWaiting?.owner === owner ? lastWaiting.claims : null));
@@ -209,11 +209,16 @@ export default function MoneyIn({ onGaps }: { onGaps?: () => void } = {}) {
           <button type="button" className="mi-go" disabled={!claims || !count || busy} onClick={() => void start()}>Start</button>
         </div>
         {onGaps && <GapsBox onOpen={onGaps} />}
-        <div className="mi-g mi-big mi-soon">
+        {onTally ? <div className="mi-g mi-big">
+          <span className="mi-mut">Bank tally</span>
+          <b>⇄</b>
+          <span className="mi-mut">Bank lines vs app</span>
+          <button type="button" className="mi-go" onClick={onTally}>Open</button>
+        </div> : <div className="mi-g mi-big mi-soon">
           <span className="mi-mut">Money out</span>
           <b>—</b>
           <span className="mi-mut">Soon</span>
-        </div>
+        </div>}
       </div>
       {loadError && <p role="alert" className="mi-err">{loadError}</p>}
       {claims && !count && <p className="mi-mut mi-center">Nothing waiting ✓</p>}

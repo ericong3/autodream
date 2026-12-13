@@ -4,7 +4,7 @@
 import type { JournalEntry } from '../types';
 
 export type BankCheckAnswer = { kind: string; type?: string; userId?: string; car?: string; month?: string; note?: string; at: string; by: string };
-export type BankCheckDone = { how: 'recorded' | 'marked'; bankPaymentId?: string; journalIds?: string[]; at: string; by: string };
+export type BankCheckDone = { how: 'recorded' | 'marked'; bankPaymentId?: string; journalIds?: string[]; at: string; by: string; from?: 'tally' };
 export type BankCheckDetails = {
   bankId?: string;
   seq?: number;          // order on the statement
