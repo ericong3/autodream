@@ -7,6 +7,7 @@ import { companyBankRequest } from '../lib/companyBankPayments';
 import { formatCents, type Bank } from '../lib/investorFinance';
 import { PIECE_LABEL, METHOD_LABEL, claimRequest, type PaymentClaim } from '../lib/paymentClaims';
 import { carsToCheck, isDay, savePlan, sentDay, type Answer, type CarToCheck, type Item } from '../lib/moneyIn';
+import PdfView from './PdfView';
 import './moneyIn.css';
 
 const BANK_KEY = 'claims-last-bank';
@@ -230,7 +231,7 @@ export default function MoneyIn() {
     if (!s) return <div className={`mi-slip ${small ? 'sm' : ''}`}><span className="mi-mut">Loading slip…</span></div>;
     if (s === 'error') return <div className={`mi-slip ${small ? 'sm' : ''}`}><span className="mi-mut">Slip not found</span></div>;
     return s.pdf
-      ? <a className={`mi-slip ${small ? 'sm' : ''}`} href={s.url} target="_blank" rel="noopener noreferrer"><span>PDF · open ↗</span></a>
+      ? <div className={`mi-slip is-pdf ${small ? 'sm' : ''}`}><PdfView url={s.url} small={small} />{!small && <a className="mi-open" href={s.url} target="_blank" rel="noopener noreferrer">Open ↗</a>}</div>
       : <a className={`mi-slip ${small ? 'sm' : ''}`} href={s.url} target="_blank" rel="noopener noreferrer"><img src={s.url} alt="Slip" /></a>;
   };
   const dateBox = (it: Item, onPick: (d: string) => void) => {

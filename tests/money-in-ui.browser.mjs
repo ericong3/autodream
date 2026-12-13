@@ -6,6 +6,7 @@ import {createServer} from 'vite';
 import {chromium} from 'playwright';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
+import {PDFDocument,StandardFonts} from 'pdf-lib';
 const shots=process.env.MONEYIN_SHOTS;
 const server=await createServer({root:fileURLToPath(new URL('../',import.meta.url)),server:{host:'127.0.0.1',port:0},logLevel:'error'});
 const id=n=>`00000000-0000-4000-8000-0000000000${String(n).padStart(2,'0')}`;
@@ -13,6 +14,9 @@ const BANK='11111111-1111-4111-8111-111111111111';
 const k=(n,car,plate,piece,cents,paidOn,sentAt,extra={})=>({id:id(n),carId:car,piece,amountCents:cents,paidOn,method:'transfer',note:'',slipName:'slip.png',submittedBy:'Sample Salesman',submittedAt:sentAt,
  state:'waiting',reviewedBy:null,reviewedAt:null,reason:null,moneyId:null,carPlate:plate,carName:'Sample Car',...extra});
 const PNG=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
+// A one-page sample PDF slip.
+const pdfDoc=await PDFDocument.create();const pg=pdfDoc.addPage([300,400]);pg.drawText('SAMPLE BANK SLIP RM 1,000',{x:20,y:350,size:14,font:await pdfDoc.embedFont(StandardFonts.Helvetica)});
+const PDF=Buffer.from(await pdfDoc.save());
 let browser;
 try{
  await server.listen();
@@ -23,15 +27,15 @@ try{
   const calls=[];
   // AAA 1: a double (same amount twice) + one payment dated on the day it was sent. BBB 2: one plain payment.
   let waiting=[k(1,'c1','AAA 1','deposit',450000,'2026-12-09','2026-12-09T02:00:00Z'),k(2,'c1','AAA 1','down',450000,'2026-12-09','2026-12-09T02:05:00Z'),
-   k(3,'c1','AAA 1','balance',85000,'2026-12-09','2026-12-09T03:00:00Z'),k(4,'c2','BBB 2','deposit',100000,'2026-11-20','2026-11-21T03:00:00Z')];
+   k(3,'c1','AAA 1','balance',85000,'2026-12-09','2026-12-09T03:00:00Z'),k(4,'c2','BBB 2','deposit',100000,'2026-11-20','2026-11-21T03:00:00Z',{slipName:'slip.pdf'})];
   const all=[...waiting];
-  await page.route('**/*',route=>{const u=new URL(route.request().url());if(u.hostname==='slips.example')return route.fulfill({contentType:'image/png',body:PNG});return u.hostname==='127.0.0.1'?route.continue():route.abort();});
+  await page.route('**/*',route=>{const u=new URL(route.request().url());if(u.hostname==='slips.example')return route.fulfill({headers:{'access-control-allow-origin':'*'},contentType:u.pathname.endsWith('.pdf')?'application/pdf':'image/png',body:u.pathname.endsWith('.pdf')?PDF:PNG});return u.hostname==='127.0.0.1'?route.continue():route.abort();});
   await page.route('**/api/**',route=>{
    const b=route.request().postDataJSON()??{};
    if(b.scope==='company_bank_payments'&&b.action==='banks')return route.fulfill({json:{banks:[{id:BANK,name:'Sample Bank',openingDate:'2026-11-01',openingCents:0}]}});
    if(b.scope!=='payment_claims')return route.fulfill({status:404,json:{error:{code:'SETUP',message:'not in test'}}});
    if(b.action==='waiting')return route.fulfill({json:{claims:waiting}});
-   if(b.action==='open_slip')return route.fulfill({json:{url:'https://slips.example/'+b.id+'.png',name:'slip.png'}});
+   if(b.action==='open_slip'){const pdf=waiting.concat(all).find(x=>x.id===b.id)?.slipName.endsWith('.pdf');return route.fulfill({json:{url:'https://slips.example/'+b.id+(pdf?'.pdf':'.png'),name:pdf?'slip.pdf':'slip.png'}});}
    calls.push({action:b.action,id:b.id,...(b.receivedOn?{receivedOn:b.receivedOn}:{}),...(b.reason?{reason:b.reason}:{}),...(b.bankAccountId?{bank:b.bankAccountId}:{})});
    if(b.action==='confirm'||b.action==='send_back'){waiting=waiting.filter(x=>x.id!==b.id);return route.fulfill({json:{claim:{id:b.id,state:b.action==='confirm'?'confirmed':'sent_back'}}});}
    if(b.action==='undo'){waiting=all.filter(x=>waiting.includes(x)||x.id===b.id);return route.fulfill({json:{claim:{id:b.id,state:'waiting'}}});}
@@ -44,6 +48,10 @@ try{
   // Oldest money first: BBB 2 (20 Nov) before AAA 1 (9 Dec). Skip it.
   await page.getByText('BBB 2',{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:/Check & save/}).isDisabled(),true);
+  // Its PDF slip shows right on the page (drawn, no click needed).
+  await page.locator('.mi-slipbox .mi-pdf-pages canvas').first().waitFor();
+  assert.ok(await page.locator('.mi-slipbox .mi-pdf-pages canvas').first().evaluate(c=>c.width>100&&c.height>100));
+  if(shots)await page.screenshot({path:join(shots,`moneyin-${tag}-pdf.png`),fullPage:true});
   await page.getByRole('button',{name:'Skip car'}).click();
   await page.getByText('AAA 1',{exact:true}).waitFor();
   assert.equal(await page.getByText('2 to answer').count(),1,'the double counts as one thing to answer');
