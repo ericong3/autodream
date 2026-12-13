@@ -23,7 +23,11 @@ The user (Eric) is a director of the company. He is not a programmer.
 
 ## Building
 - App screens: few words, numbers, one action per row. No explanation paragraphs.
-- Look: black glass with bright gold #EAB820 and bright status colours. Show phone AND computer.
+- Look (whole app, every new or changed screen): minimal LIQUID GLASS — black background with a soft gold
+  glow behind, frosted glass panels (blur + saturate, thin white edge, shine on the top edge, big rounded
+  corners), big light-weight numbers, one short word per label, gold #EAB820 only for the main action,
+  small status dots (green done / orange waiting / red problem). Easy to understand at a glance.
+  Show phone AND computer.
 - Before saying done: `npm test`, `npm run build`, and the browser test for the page if there is one
   (e.g. `node tests/payroll-ui.browser.mjs`).
 - Commit and push to master; wait for Vercel to be READY; then check the live page in
