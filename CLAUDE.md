@@ -29,3 +29,11 @@ The user (Eric) is a director of the company. He is not a programmer.
 - Commit and push to master; wait for Vercel to be READY; then check the live page in
   Claude in Chrome (hard refresh first, look only) and say what you saw.
 - Some files use CRLF line endings: keep them as they are.
+
+## Parked list — remember and remind
+@PARKED.md
+- PARKED.md holds everything Eric skipped, left for later, or still has to answer.
+- When Eric says "later", "skip", "leave it", or a side topic is parked: add a dated line to PARKED.md right away.
+- At the start of every new chat: show the parked list in a few short lines, then ask what to do today.
+- When an item is done or Eric drops it: remove the line.
+- When Eric says "remember this": save it in memory (or CLAUDE.md if it is a rule).

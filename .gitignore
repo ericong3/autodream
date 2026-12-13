@@ -12,3 +12,6 @@ work/pg-rehearsal/
 
 .vercel
 .env*
+
+# Private business notes for Claude (not in git)
+PARKED.md
