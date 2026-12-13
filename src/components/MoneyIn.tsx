@@ -10,6 +10,7 @@ import { PIECE_LABEL, METHOD_LABEL, claimRequest, type PaymentClaim } from '../l
 import { carSum, carsToCheck, customerPartCents, isDay, savePlan, sentDay, type Answer, type CarSum, type CarToCheck, type Item } from '../lib/moneyIn';
 import { bookingCustomerOf, bookingDealOf, dealCustomerOf, moneyDealOf } from '../lib/customerMoney';
 import { companyCollectionBalance } from '../lib/companyBankReceipts';
+import { customerMoneyLeft, moneyInCheck, type MoneyLine, type OwedIn } from '../lib/soldCarPage';
 import PdfView from './PdfView';
 import './moneyIn.css';
 
@@ -38,8 +39,9 @@ export default function MoneyIn() {
   const loadedAt = useRef(0);
   const storeCars = useStore((s) => s.cars);
   const customers = useStore((s) => s.customers);
-  // Customer money already in the bank, per car (asked for this car and the next).
-  const [inBank, setInBank] = useState<Record<string, number | 'error'>>({});
+  // The car's money due and money recorded (same as the salesman's list), per car,
+  // asked for this car and the next. 'old' = the database step is not run yet: bank balance instead.
+  const [inBank, setInBank] = useState<Record<string, { owed: OwedIn[]; money: MoneyLine[] } | { coveredCents: number } | 'error'>>({});
   const [loadError, setLoadError] = useState('');
   const [banks, setBanks] = useState<Bank[]>([]);
   const [queue, setQueue] = useState<CarToCheck[]>([]);
@@ -81,8 +83,10 @@ export default function MoneyIn() {
     const wanted = [phase === 'car' || phase === 'review' ? car : undefined, nextCar].filter(Boolean) as CarToCheck[];
     for (const one of wanted) if (!asked.has('bal:' + one.carId)) {
       asked.add('bal:' + one.carId);
-      companyCollectionBalance(one.carId)
-        .then((b) => setInBank((m) => ({ ...m, [one.carId]: b.customerCoveredCents })))
+      claimRequest<{ owed: OwedIn[]; money: MoneyLine[] }>('car_money', { carId: one.carId })
+        .then((r) => setInBank((m) => ({ ...m, [one.carId]: { owed: r.owed, money: r.money } })))
+        .catch(() => companyCollectionBalance(one.carId)
+          .then((b) => setInBank((m) => ({ ...m, [one.carId]: { coveredCents: b.customerCoveredCents } }))))
         .catch(() => { asked.delete('bal:' + one.carId); setInBank((m) => ({ ...m, [one.carId]: 'error' })); });
     }
     for (const one of wanted) for (const it of one.items) for (const c of it.claims) {
@@ -218,16 +222,21 @@ export default function MoneyIn() {
     </select></label>;
 
   // ── Does the customer's money add up ───────────────────
-  const dueOf = (carId: string): number | null => {
+  const dealOf = (carId: string) => {
     const c = storeCars.find((x) => x.id === carId);
     if (!c) return null;
     const buyer = dealCustomerOf(c, customers);
     const booked = buyer ? undefined : bookingCustomerOf(c, customers);
     const deal = buyer ? moneyDealOf(c, buyer, false) : booked ? bookingDealOf(booked) : null;
-    return deal ? customerPartCents(deal) : null;
+    return deal ? { c, deal } : null;
   };
   const bank = inBank[car.carId];
-  const sum: CarSum = carSum(car, answers, dueOf(car.carId), typeof bank === 'number' ? bank : null);
+  const found = dealOf(car.carId);
+  const dueCents = found ? customerPartCents(found.deal) : null;
+  // Already in: the customer's part less what is still owed, the same sum as the salesman's list.
+  const inBankCents = !found || !bank || bank === 'error' ? null : 'coveredCents' in bank ? bank.coveredCents
+    : dueCents! - customerMoneyLeft(moneyInCheck(found.deal, bank.owed, bank.money, !!found.c.moneyReceived || found.c.disbursementStatus === 'disbursed')).reduce((s, p) => s + p.cents, 0);
+  const sum: CarSum = carSum(car, answers, dueCents, inBankCents);
   const sumBox = <div className="mi-g mi-sumbox" aria-label="Customer money">
     <div><span className="mi-mut">Customer pays</span><b>{sum.dueCents === null ? '—' : rm(sum.dueCents)}</b></div>
     <div><span className="mi-mut">Already in bank</span><b>{bank === 'error' ? '?' : sum.inBankCents === null ? '…' : rm(sum.inBankCents)}</b></div>

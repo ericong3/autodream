@@ -36,6 +36,8 @@ try{
    if(b.scope==='company_bank_receipts'&&b.action==='balance')return route.fulfill({json:{carId:b.carId,customerCoveredCents:b.carId==='c1'?1000000:0,loanCoveredCents:0}});
    if(b.scope!=='payment_claims')return route.fulfill({status:404,json:{error:{code:'SETUP',message:'not in test'}}});
    if(b.action==='waiting')return route.fulfill({json:{claims:waiting}});
+   // The car's money due and money recorded: AAA 1 owes 20,000, 10,000 already in.
+   if(b.action==='car_money')return route.fulfill({json:{carId:b.carId,owed:b.carId==='c1'?[{id:'p1',type:'customer_collection',amountCents:2000000,leftCents:1000000}]:[],money:[]}});
    if(b.action==='open_slip'){const pdf=waiting.concat(all).find(x=>x.id===b.id)?.slipName.endsWith('.pdf');return route.fulfill({json:{url:'https://slips.example/'+b.id+(pdf?'.pdf':'.png'),name:pdf?'slip.pdf':'slip.png'}});}
    calls.push({action:b.action,id:b.id,...(b.receivedOn?{receivedOn:b.receivedOn}:{}),...(b.reason?{reason:b.reason}:{}),...(b.bankAccountId?{bank:b.bankAccountId}:{})});
    if(b.action==='confirm'||b.action==='send_back'){waiting=waiting.filter(x=>x.id!==b.id);return route.fulfill({json:{claim:{id:b.id,state:b.action==='confirm'?'confirmed':'sent_back'}}});}

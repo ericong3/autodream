@@ -8,7 +8,7 @@ const PNG=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]);
 function fixture(role){
  const user={id:'private-user',username:'staff',name:'Sample',password:bcrypt.hashSync('sample-password',4),role,business_access:role==='director'?'both':'used_car',enabled:true,registration_status:'active'};
  const sessions=new Map(),calls=[],uploads=[];
- const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
+ const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},car_money:{carId:'car-1',owed:[],money:[]},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
  const refuse={};
  const repo={findUserByUsername:async()=>user,findUserById:async()=>user,createSession:async s=>sessions.set(s.tokenHash,s),findSession:async h=>sessions.get(h),touchSession:async()=>{},deleteSession:async h=>sessions.delete(h),deleteExpiredSessions:async()=>{},
   throttleHit:async()=>({allowed:true}),throttleClear:async()=>{},
@@ -98,4 +98,20 @@ test('undo puts the payment back to waiting and undoes its money the normal way;
  assert.match(sql,/insert into uc_payment_claim_undos/);
  assert.match(sql,/raise exception 'SENT_AGAIN'/);
  assert.match(sql,/create trigger uc_payment_claim_undos_fixed before update or delete/);
+});
+
+test('a car\'s customer money (Money in sum): Director and admin only, read only',async()=>{
+ const s=fixture('salesperson'),sc=await s.login();
+ assert.equal((await s.call({scope,action:'car_money',carId:'car-1'},sc)).status,403);
+ const d=fixture('director'),dc=await d.login();
+ assert.equal((await d.call({scope,action:'car_money',carId:'bad id!'},dc)).status,400);
+ assert.equal((await d.call({scope,action:'car_money',carId:'car-1',x:1},dc)).status,400);
+ const ok=await d.call({scope,action:'car_money',carId:'car-1'},dc);
+ assert.equal(ok.status,200);assert.deepEqual(d.calls.at(-1).args,{p_actor:'private-user',p_action:'car_money',p_data:{carId:'car-1'}});
+ const a=fixture('admin'),ac=await a.login();
+ assert.equal((await a.call({scope,action:'car_money',carId:'car-1'},ac)).status,200);
+ const sql=readFileSync(new URL('../supabase/migrations/20261213010000_payment_claim_car_money.sql',import.meta.url),'utf8');
+ assert.match(sql,/if p_action<>'car_money' then return uc_payment_claim_before_car_money/);
+ assert.match(sql,/actor\.role in \('director','admin'\)/);
+ assert.doesNotMatch(sql,/\b(insert|update|delete)\s/i);
 });
