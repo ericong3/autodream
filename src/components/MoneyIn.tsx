@@ -7,22 +7,18 @@ import { useStore } from '../store';
 import { companyBankRequest } from '../lib/companyBankPayments';
 import { formatCents, type Bank } from '../lib/investorFinance';
 import { PIECE_LABEL, METHOD_LABEL, claimRequest, type PaymentClaim } from '../lib/paymentClaims';
-import { carSum, carsToCheck, isPdf, customerPartCents, isDay, savePlan, sentDay, type Answer, type CarSum, type CarToCheck, type Item } from '../lib/moneyIn';
+import { carSum, carsToCheck, customerPartCents, isDay, savePlan, sentDay, type Answer, type CarSum, type CarToCheck, type Item } from '../lib/moneyIn';
 import { bookingCustomerOf, bookingDealOf, dealCustomerOf, moneyDealOf } from '../lib/customerMoney';
 import { companyCollectionBalance } from '../lib/companyBankReceipts';
 import { customerMoneyLeft, moneyInCheck, type MoneyLine, type OwedIn } from '../lib/soldCarPage';
 import PdfView from './PdfView';
+import { downloadSlip } from '../lib/slipFile';
 import './moneyIn.css';
 
 const BANK_KEY = 'claims-last-bank';
 
 // The last waiting list, per person (this tab only), shown at once when you come back.
 let lastWaiting: { owner: string; claims: PaymentClaim[] } | null = null;
-// Fetch a slip early so it is already there when its car opens.
-function warm(url: string, pdf: boolean) {
-  if (pdf) { void import('pdfjs-dist').catch(() => undefined); void fetch(url).catch(() => undefined); }
-  else { const img = new Image(); img.src = url; }
-}
 const day = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const shortDay = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const rm = (c: number) => formatCents(c);
@@ -37,6 +33,17 @@ export default function MoneyIn() {
   const [claims, setClaims] = useState<PaymentClaim[] | null>(() => (lastWaiting?.owner === owner ? lastWaiting.claims : null));
   const asked = useRef(new Set<string>()).current;
   const loadedAt = useRef(0);
+  // Downloaded slips (kept in this tab), freed when Money in closes.
+  const files = useRef<string[]>([]);
+  const [again, setAgain] = useState(0);
+  useEffect(() => () => { for (const u of files.current) URL.revokeObjectURL(u); }, []);
+  // "Open": a fresh link at the moment of the click (the tab opens first so it is not blocked).
+  const openSlip = (id: string) => {
+    const tab = window.open('about:blank', '_blank');
+    claimRequest<{ url: string }>('open_slip', { id })
+      .then((r) => { if (tab) tab.location.href = r.url; else window.location.assign(r.url); })
+      .catch(() => { tab?.close(); setError('Could not open the slip. Try again.'); });
+  };
   const storeCars = useStore((s) => s.cars);
   const customers = useStore((s) => s.customers);
   // The car's money due and money recorded (same as the salesman's list), per car,
@@ -93,11 +100,14 @@ export default function MoneyIn() {
       if (asked.has(c.id)) continue;
       asked.add(c.id);
       claimRequest<{ url: string; name: string }>('open_slip', { id: c.id })
-        .then((r) => { const pdf = isPdf(r.url, c.slipName); setSlips((s) => ({ ...s, [c.id]: { url: r.url, pdf } })); warm(r.url, pdf); })
+        .then((r) => downloadSlip(r.url))
+        // One more try with a fresh link (the link lasts 60 seconds).
+        .catch(() => claimRequest<{ url: string; name: string }>('open_slip', { id: c.id }).then((r) => downloadSlip(r.url)))
+        .then((file) => { files.current.push(file.url); setSlips((s) => ({ ...s, [c.id]: file })); if (file.pdf) void import('pdfjs-dist').catch(() => undefined); })
         .catch(() => { asked.delete(c.id); setSlips((s) => ({ ...s, [c.id]: 'error' })); });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [car?.carId, nextCar?.carId, phase]);
+  }, [car?.carId, nextCar?.carId, phase, again]);
 
   const firstOpen = (c: CarToCheck, a: Record<string, Answer>) => c.items.find((it) => !a[it.key])?.key ?? null;
   // Open one payment and show its slip (the slip always follows the open payment).
@@ -287,10 +297,11 @@ export default function MoneyIn() {
   const slipBox = (id: string, small = false) => {
     const s = slips[id];
     if (!s) return <div className={`mi-slip ${small ? 'sm' : ''}`}><span className="mi-mut">Loading slip…</span></div>;
-    if (s === 'error') return <div className={`mi-slip ${small ? 'sm' : ''}`}><span className="mi-mut">Slip not found</span></div>;
+    if (s === 'error') return <div className={`mi-slip ${small ? 'sm' : ''}`}><span className="mi-mut">Slip not found</span>
+      {!small && <button type="button" className="mi-link" onClick={() => { asked.delete(id); setSlips((m) => { const n = { ...m }; delete n[id]; return n; }); setAgain((n) => n + 1); }}>Try again</button>}</div>;
     return s.pdf
-      ? <div className={`mi-slip is-pdf ${small ? 'sm' : ''}`}><PdfView url={s.url} small={small} fallback={<img src={s.url} alt="Slip" style={{ width: '100%' }} />} />{!small && <a className="mi-open" href={s.url} target="_blank" rel="noopener noreferrer">Open ↗</a>}</div>
-      : <a className={`mi-slip ${small ? 'sm' : ''}`} href={s.url} target="_blank" rel="noopener noreferrer"><img src={s.url} alt="Slip" /></a>;
+      ? <div className={`mi-slip is-pdf ${small ? 'sm' : ''}`}><PdfView url={s.url} small={small} />{!small && <button type="button" className="mi-open" onClick={() => openSlip(id)}>Open ↗</button>}</div>
+      : <button type="button" className={`mi-slip ${small ? 'sm' : ''}`} onClick={() => openSlip(id)} aria-label="Open slip"><img src={s.url} alt="Slip" data-slip={id} /></button>;
   };
   const dateBox = (it: Item, onPick: (d: string) => void) => {
     const a = answers[it.key];

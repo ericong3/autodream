@@ -24,12 +24,15 @@ try{
  for(const [w,h,tag] of [[1440,1000,'pc'],[390,844,'phone']]){
   const page=await browser.newPage({viewport:{width:w,height:h}});
   await page.clock.install({time:new Date('2026-12-13T10:00:00+08:00')});
-  const calls=[];
+  const calls=[];let slipAsks=0;
   // AAA 1: the same amount twice (both real) + one payment dated on the day it was sent. BBB 2: one plain payment, no deal.
   let waiting=[k(1,'c1','AAA 1','deposit',450000,'2026-12-09','2026-12-09T02:00:00Z'),k(2,'c1','AAA 1','down',450000,'2026-12-09','2026-12-09T02:05:00Z'),
    k(3,'c1','AAA 1','balance',85000,'2026-12-09','2026-12-09T03:00:00Z',{slipName:'photo-named.pdf'}),k(4,'c2','BBB 2','deposit',100000,'2026-11-20','2026-11-21T03:00:00Z',{slipName:'slip.pdf'})];
   const all=[...waiting];
-  await page.route('**/*',route=>{const u=new URL(route.request().url());if(u.hostname==='slips.example')return route.fulfill({headers:{'access-control-allow-origin':'*'},contentType:u.pathname.endsWith('.pdf')?'application/pdf':'image/png',body:u.pathname.endsWith('.pdf')?PDF:PNG});return u.hostname==='127.0.0.1'?route.continue():route.abort();});
+  // Like the real storage: each slip link works once here (real links expire after 60 s).
+  const used=new Set();
+  await page.route('**/*',route=>{const u=new URL(route.request().url());if(u.hostname==='slips.example'&&!u.searchParams.has('open')){if(used.has(u.href))return route.fulfill({status:400,body:'expired'});used.add(u.href);}
+   if(u.hostname==='slips.example')return route.fulfill({headers:{'access-control-allow-origin':'*'},contentType:u.pathname.endsWith('.pdf')?'application/pdf':'image/png',body:u.pathname.endsWith('.pdf')?PDF:PNG});return u.hostname==='127.0.0.1'?route.continue():route.abort();});
   await page.route('**/api/**',route=>{
    const b=route.request().postDataJSON()??{};
    if(b.scope==='company_bank_payments'&&b.action==='banks')return route.fulfill({json:{banks:[{id:BANK,name:'Sample Bank',openingDate:'2026-11-01',openingCents:0}]}});
@@ -38,7 +41,7 @@ try{
    if(b.action==='waiting')return route.fulfill({json:{claims:waiting}});
    // The car's money due and money recorded: AAA 1 owes 20,000, 10,000 already in.
    if(b.action==='car_money')return route.fulfill({json:{carId:b.carId,owed:b.carId==='c1'?[{id:'p1',type:'customer_collection',amountCents:2000000,leftCents:1000000}]:[],money:[]}});
-   if(b.action==='open_slip'){const pdf=b.id!==id(3)&&waiting.concat(all).find(x=>x.id===b.id)?.slipName.endsWith('.pdf');return route.fulfill({json:{url:'https://slips.example/'+b.id+(pdf?'.pdf':'.png'),name:pdf?'slip.pdf':'slip.png'}});}
+   if(b.action==='open_slip'){const pdf=b.id!==id(3)&&waiting.concat(all).find(x=>x.id===b.id)?.slipName.endsWith('.pdf');slipAsks++;return route.fulfill({json:{url:'https://slips.example/'+b.id+(pdf?'.pdf':'.png')+'?t='+slipAsks,name:pdf?'slip.pdf':'slip.png'}});}
    calls.push({action:b.action,id:b.id,...(b.receivedOn?{receivedOn:b.receivedOn}:{}),...(b.reason?{reason:b.reason}:{}),...(b.bankAccountId?{bank:b.bankAccountId}:{})});
    if(b.action==='confirm'||b.action==='send_back'){waiting=waiting.filter(x=>x.id!==b.id);return route.fulfill({json:{claim:{id:b.id,state:b.action==='confirm'?'confirmed':'sent_back'}}});}
    if(b.action==='undo'){waiting=all.filter(x=>waiting.includes(x)||x.id===b.id);return route.fulfill({json:{claim:{id:b.id,state:'waiting'}}});}
@@ -70,14 +73,23 @@ try{
   await sumBox.getByText('Short').waitFor();
   await sumBox.getByText('RM 150.00').waitFor();
   // Both RM 4,500 are real: In the bank, one after the other. The slip box follows the open payment.
-  assert.match(await page.locator('.mi-slipbox img').getAttribute('src'),new RegExp(id(1)));
+  await page.waitForFunction(n=>document.querySelector('.mi-slipbox img')?.dataset.slip===n,id(1));
+  assert.match(await page.locator('.mi-slipbox img').getAttribute('src'),/^blob:/,'the slip file is kept in the tab, not the short link');
   await page.getByRole('button',{name:'In the bank',exact:true}).click();
-  await page.waitForFunction(n=>document.querySelector('.mi-slipbox img')?.src.includes(n),id(2));
+  await page.waitForFunction(n=>document.querySelector('.mi-slipbox img')?.dataset.slip===n,id(2));
+  // Open asks for a fresh link at the click.
+  const before=slipAsks;
+  const [tab]=await Promise.all([page.waitForEvent('popup'),page.getByRole('button',{name:'Open slip'}).click()]);
+  await page.waitForFunction(()=>true);assert.ok(slipAsks>before,'a fresh link was asked for');await tab.close();
+  // Going back to the first payment: still shows (kept file), even though its link was used.
+  await page.getByRole('button',{name:/^Deposit/}).click();
+  await page.waitForFunction(n=>document.querySelector('.mi-slipbox img')?.dataset.slip===n&&document.querySelector('.mi-slipbox img').naturalWidth>0,id(1));
+  await page.getByRole('button',{name:/^Down payment/}).click();
   await page.getByRole('button',{name:'In the bank',exact:true}).click();
   // The balance: dated the day it was sent → flagged; a mis-click "Send back" is changed to In the bank with the slip date.
   await page.getByText(/Date = the day it was sent/).waitFor();
   // Its slip is a photo the phone named ".pdf": shown as a picture, not sent to the PDF viewer.
-  await page.waitForFunction(n=>document.querySelector('.mi-slipbox img')?.src.includes(n),id(3));
+  await page.waitForFunction(n=>document.querySelector('.mi-slipbox img')?.dataset.slip===n,id(3));
   assert.equal(await page.locator('.mi-slipbox .mi-pdf').count(),0);
   await page.getByRole('button',{name:'Send back'}).click();
   await page.getByRole('button',{name:'Wrong amount'}).click();

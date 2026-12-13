@@ -60,6 +60,7 @@
 .mi-slip{display:grid;place-items:center;border-radius:14px;background:rgba(0,0,0,.3);min-height:300px;overflow:hidden;color:var(--mut)}
 .mi-slip.sm{min-height:0;height:110px;margin-bottom:8px}
 .mi-slip img{width:100%;height:100%;object-fit:contain;max-height:460px}
+button.mi-slip{border:0;padding:0;width:100%;cursor:zoom-in;font:inherit}button.mi-open{border:0;cursor:pointer}
 .mi-slip.sm img{max-height:110px}
 .mi-slip.is-pdf{display:block;position:relative;max-height:620px;overflow:auto;background:#fff;place-items:initial}
 .mi-slip.is-pdf.sm{height:110px;overflow:hidden}

@@ -67,3 +67,11 @@ test('PDF or photo comes from the stored file, not the name the phone gave it', 
   assert.equal(isPdf('https://x.supabase.co/storage/v1/object/sign/finance-evidence/payment-claims/c1/abc.jpg?token=1', 'slip'), false);
   assert.equal(isPdf('not a url', 'slip.pdf'), true);
 });
+
+test('PDF or photo from inside the file: a PDF starts with %PDF', async () => {
+  const { looksLikePdf } = await import('../src/lib/slipFile.ts');
+  assert.equal(looksLikePdf(new TextEncoder().encode('%PDF-1.7')), true);
+  assert.equal(looksLikePdf(new Uint8Array([0x89, 0x50, 0x4e, 0x47])), false);
+  assert.equal(looksLikePdf(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), false);
+  assert.equal(looksLikePdf(new Uint8Array([])), false);
+});
