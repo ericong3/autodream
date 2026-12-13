@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { carsToCheck, savePlan, sentDay } from '../src/lib/moneyIn.ts';
+import { carSum, carsToCheck, customerPartCents, savePlan, sentDay } from '../src/lib/moneyIn.ts';
 
 const k = (id, car, cents, paidOn, sentAt, extra = {}) => ({ id, carId: car, piece: 'deposit', amountCents: cents, paidOn, method: 'transfer', note: '', slipName: 's.png',
   submittedBy: 'Voon', submittedAt: sentAt, state: 'waiting', reviewedBy: null, reviewedAt: null, reason: null, moneyId: null, carPlate: car.toUpperCase(), carName: 'Sample', ...extra });
@@ -17,11 +17,27 @@ test('payments are grouped by car, oldest money first; answered ones are left ou
   assert.equal(cars[1].totalCents, 650000);
 });
 
-test('same car + same amount is one double to pick from', () => {
-  const [car] = carsToCheck([k('a', 'pqq', 100000, '2026-12-12', '2026-12-12T02:00:00Z'), k('b', 'pqq', 100000, '2026-12-12', '2026-12-12T03:00:00Z')]);
-  assert.equal(car.items.length, 1);
-  assert.equal(car.items[0].double, true);
-  assert.equal(car.items[0].claims.length, 2);
+test('same car + same amount stays two lines: monthly payments are real', () => {
+  const [car] = carsToCheck([k('a', 'vfh', 41000, '2026-08-03', '2026-12-05T02:00:00Z'), k('b', 'vfh', 41000, '2026-09-18', '2026-12-05T02:01:00Z')]);
+  assert.equal(car.items.length, 2);
+  assert.deepEqual(car.items.map((i) => i.claims.length), [1, 1]);
+});
+
+test('customer sum: pays less loan and trade-in; short, exact, over; sent back slips do not count', () => {
+  const deal = { priceCents: 4480000, addOns: [], totalCents: 4651591, depositCents: 10000, depositProof: false, downCents: 0, loan: { bank: 'Bank', cents: 4390000 }, trade: null, receiptUploaded: false, refundSent: false };
+  assert.equal(customerPartCents(deal), 261591);
+  assert.equal(customerPartCents({ ...deal, trade: { label: 'Trade', cents: 61591 } }), 200000);
+  const [car] = carsToCheck([k('a', 'vfh', 10000, '2026-05-06', '2026-12-05T02:00:00Z'), k('b', 'vfh', 1591, '2026-07-15', '2026-12-05T02:00:00Z'),
+    ...[1, 2, 3, 4].map((n) => k('m' + n, 'vfh', 41000, `2026-0${n + 4}-03`, '2026-12-05T02:0' + n + ':00Z'))]);
+  const short = carSum(car, {}, 261591, 0);
+  assert.deepEqual([short.slipsCents, short.leftCents, short.state], [175591, 86000, 'short']);
+  assert.equal(carSum(car, {}, 175591, 0).state, 'exact');
+  const over = carSum(car, {}, 175591, 41000);
+  assert.deepEqual([over.leftCents, over.state], [-41000, 'over']);
+  const back = carSum(car, { m4: { kind: 'back', reason: 'Wrong car' } }, 175591, 41000);
+  assert.equal(back.state, 'exact');
+  assert.equal(carSum(car, {}, null, 0).state, 'missing');
+  assert.equal(carSum(car, {}, 261591, null).state, 'loading');
 });
 
 test('a paid date equal to the day it was sent (Malaysia time) is flagged', () => {
@@ -30,22 +46,17 @@ test('a paid date equal to the day it was sent (Malaysia time) is flagged', () =
   assert.deepEqual(car.items.map((i) => i.uploadDay), [false, true]);
 });
 
-test('Save car plan: send-backs first, then money with the chosen bank date; a kept double sends the other back as "Sent twice"', () => {
+test('Save car plan: send-backs first, then money with the chosen bank date', () => {
   const [car] = carsToCheck([
     k('a', 'qkl', 450000, '2026-12-09', '2026-12-09T02:00:00Z'),
     k('b', 'qkl', 450000, '2026-12-09', '2026-12-09T02:05:00Z', { piece: 'down' }),
     k('c', 'qkl', 85000, '2026-12-02', '2026-12-09T02:00:00Z'),
   ]);
-  const [double, single] = [car.items.find((i) => i.double), car.items.find((i) => !i.double)];
   assert.throws(() => savePlan(car, {}), /Answer every payment/);
-  const steps = savePlan(car, { [double.key]: { kind: 'keep', keepId: 'b', date: '2026-10-14' }, [single.key]: { kind: 'back', reason: 'Wrong amount' } });
+  const steps = savePlan(car, { a: { kind: 'back', reason: 'Wrong car' }, b: { kind: 'in', date: '2026-10-14' }, c: { kind: 'in', date: '2026-11-30' } });
   assert.deepEqual(steps, [
-    { claimId: 'c', action: 'send_back', reason: 'Wrong amount' },
-    { claimId: 'a', action: 'send_back', reason: 'Sent twice' },
+    { claimId: 'a', action: 'send_back', reason: 'Wrong car' },
+    { claimId: 'c', action: 'confirm', receivedOn: '2026-11-30' },
     { claimId: 'b', action: 'confirm', receivedOn: '2026-10-14' },
   ]);
-  const both = savePlan(car, { [double.key]: { kind: 'both' }, [single.key]: { kind: 'in', date: '2026-11-30' } });
-  assert.equal(both.length, 3);
-  assert.ok(both.every((s) => s.action === 'confirm'));
-  assert.equal(both.find((s) => s.claimId === 'c').receivedOn, '2026-11-30');
 });

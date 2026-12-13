@@ -25,7 +25,7 @@ try{
   const page=await browser.newPage({viewport:{width:w,height:h}});
   await page.clock.install({time:new Date('2026-12-13T10:00:00+08:00')});
   const calls=[];
-  // AAA 1: a double (same amount twice) + one payment dated on the day it was sent. BBB 2: one plain payment.
+  // AAA 1: the same amount twice (both real) + one payment dated on the day it was sent. BBB 2: one plain payment, no deal.
   let waiting=[k(1,'c1','AAA 1','deposit',450000,'2026-12-09','2026-12-09T02:00:00Z'),k(2,'c1','AAA 1','down',450000,'2026-12-09','2026-12-09T02:05:00Z'),
    k(3,'c1','AAA 1','balance',85000,'2026-12-09','2026-12-09T03:00:00Z'),k(4,'c2','BBB 2','deposit',100000,'2026-11-20','2026-11-21T03:00:00Z',{slipName:'slip.pdf'})];
   const all=[...waiting];
@@ -33,6 +33,7 @@ try{
   await page.route('**/api/**',route=>{
    const b=route.request().postDataJSON()??{};
    if(b.scope==='company_bank_payments'&&b.action==='banks')return route.fulfill({json:{banks:[{id:BANK,name:'Sample Bank',openingDate:'2026-11-01',openingCents:0}]}});
+   if(b.scope==='company_bank_receipts'&&b.action==='balance')return route.fulfill({json:{carId:b.carId,customerCoveredCents:b.carId==='c1'?1000000:0,loanCoveredCents:0}});
    if(b.scope!=='payment_claims')return route.fulfill({status:404,json:{error:{code:'SETUP',message:'not in test'}}});
    if(b.action==='waiting')return route.fulfill({json:{claims:waiting}});
    if(b.action==='open_slip'){const pdf=waiting.concat(all).find(x=>x.id===b.id)?.slipName.endsWith('.pdf');return route.fulfill({json:{url:'https://slips.example/'+b.id+(pdf?'.pdf':'.png'),name:pdf?'slip.pdf':'slip.png'}});}
@@ -52,30 +53,44 @@ try{
   await page.locator('.mi-slipbox .mi-pdf-pages canvas').first().waitFor();
   assert.ok(await page.locator('.mi-slipbox .mi-pdf-pages canvas').first().evaluate(c=>c.width>100&&c.height>100));
   if(shots)await page.screenshot({path:join(shots,`moneyin-${tag}-pdf.png`),fullPage:true});
+  // No deal keyed in: no total, never a made-up number.
+  await page.getByText('Deal missing').waitFor();
   await page.getByRole('button',{name:'Skip car'}).click();
   await page.getByText('AAA 1',{exact:true}).waitFor();
-  assert.equal(await page.getByText('2 to answer').count(),1,'the double counts as one thing to answer');
-  // The double is open first: two slips side by side, keep the 2nd.
-  await page.getByRole('button',{name:/Keep this/}).nth(1).click();
+  // Same amount twice is NOT a double: each slip is its own line.
+  assert.equal(await page.getByText('3 to answer').count(),1,'every slip is its own line');
+  assert.equal(await page.getByText(/Keep this|Sent twice|All are real/).count(),0);
+  // Customer pays 20,000 · in bank 10,000 · these slips 9,850 → short 150.
+  const sumBox=page.getByLabel('Customer money');
+  await sumBox.getByText('RM 20,000.00').waitFor();
+  await sumBox.getByText('RM 10,000.00').waitFor();
+  await sumBox.getByText('RM 9,850.00').waitFor();
+  await sumBox.getByText('Short').waitFor();
+  await sumBox.getByText('RM 150.00').waitFor();
+  // Both RM 4,500 are real: In the bank, one after the other.
+  await page.getByRole('button',{name:'In the bank',exact:true}).click();
+  await page.getByRole('button',{name:'In the bank',exact:true}).click();
   // The balance: dated the day it was sent → flagged; a mis-click "Send back" is changed to In the bank with the slip date.
-  // After the double is answered, the next one opens by itself.
   await page.getByText(/Date = the day it was sent/).waitFor();
   await page.getByRole('button',{name:'Send back'}).click();
   await page.getByRole('button',{name:'Wrong amount'}).click();
   assert.equal(calls.length,0,'ticks only: nothing saved yet');
+  // Sent back, it no longer counts: short 150 + 850.
+  await sumBox.getByText('RM 1,000.00').waitFor();
   await page.getByRole('button',{name:/Balance/}).click();
   await page.getByLabel('In bank on').fill('2026-10-14');
-  await page.getByRole('button',{name:'In the bank'}).click();
+  await page.getByRole('button',{name:'In the bank',exact:true}).click();
   if(shots)await page.screenshot({path:join(shots,`moneyin-${tag}-car.png`),fullPage:true});
   await page.getByRole('button',{name:/Check & save/}).click();
   await page.getByText('Check before saving').waitFor();
-  assert.equal(await page.getByText('RM 5,350.00').count(),1,'into the bank: kept RM 4,500 + RM 850');
+  assert.equal(await page.getByText('RM 9,850.00').count(),2,'into the bank: RM 4,500 + RM 4,500 + RM 850 (and the same in these slips)');
+  await page.getByLabel('Customer money').getByText('Short').waitFor();
   if(shots)await page.screenshot({path:join(shots,`moneyin-${tag}-review.png`),fullPage:true});
   assert.equal(calls.length,0,'still nothing saved before Save car');
   await page.getByRole('button',{name:'Save car'}).click();
   await page.getByText(/Saved AAA 1/).waitFor();
   assert.deepEqual(calls,[
-   {action:'send_back',id:id(1),reason:'Sent twice'},
+   {action:'confirm',id:id(1),receivedOn:'2026-12-09',bank:BANK},
    {action:'confirm',id:id(2),receivedOn:'2026-12-09',bank:BANK},
    {action:'confirm',id:id(3),receivedOn:'2026-10-14',bank:BANK},
   ]);
@@ -89,5 +104,5 @@ try{
   await page.getByText('Undone').waitFor();
   await page.close();
  }
- console.log('PASS isolated real-browser Money in: car by car, oldest first, double side by side, upload-day date flagged, ticks only until Save car, send-backs then money with the bank date, Undo of the whole car. All saves intercepted.');
+ console.log('PASS isolated real-browser Money in: car by car, oldest first, same amount twice kept as real lines, customer sum (pays / in bank / slips / short), deal missing shown, upload-day date flagged, ticks only until Save car, send-backs then money with the bank date, Undo of the whole car. All saves intercepted.');
 }finally{await browser?.close();await server.close();}

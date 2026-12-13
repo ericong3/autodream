@@ -7,7 +7,9 @@ import { useStore } from '../store';
 import { companyBankRequest } from '../lib/companyBankPayments';
 import { formatCents, type Bank } from '../lib/investorFinance';
 import { PIECE_LABEL, METHOD_LABEL, claimRequest, type PaymentClaim } from '../lib/paymentClaims';
-import { carsToCheck, isDay, savePlan, sentDay, type Answer, type CarToCheck, type Item } from '../lib/moneyIn';
+import { carSum, carsToCheck, customerPartCents, isDay, savePlan, sentDay, type Answer, type CarSum, type CarToCheck, type Item } from '../lib/moneyIn';
+import { bookingCustomerOf, bookingDealOf, dealCustomerOf, moneyDealOf } from '../lib/customerMoney';
+import { companyCollectionBalance } from '../lib/companyBankReceipts';
 import PdfView from './PdfView';
 import './moneyIn.css';
 
@@ -33,6 +35,11 @@ export default function MoneyIn() {
   const owner = useStore((s) => s.currentUser?.id ?? '');
   const [claims, setClaims] = useState<PaymentClaim[] | null>(() => (lastWaiting?.owner === owner ? lastWaiting.claims : null));
   const asked = useRef(new Set<string>()).current;
+  const loadedAt = useRef(0);
+  const storeCars = useStore((s) => s.cars);
+  const customers = useStore((s) => s.customers);
+  // Customer money already in the bank, per car (asked for this car and the next).
+  const [inBank, setInBank] = useState<Record<string, number | 'error'>>({});
   const [loadError, setLoadError] = useState('');
   const [banks, setBanks] = useState<Bank[]>([]);
   const [queue, setQueue] = useState<CarToCheck[]>([]);
@@ -51,7 +58,7 @@ export default function MoneyIn() {
 
   const load = useCallback(async () => {
     setLoadError('');
-    try { const r = await claimRequest<{ claims: PaymentClaim[] }>('waiting'); lastWaiting = { owner, claims: r.claims }; setClaims(r.claims); return r.claims; }
+    try { const r = await claimRequest<{ claims: PaymentClaim[] }>('waiting'); lastWaiting = { owner, claims: r.claims }; loadedAt.current = Date.now(); setClaims(r.claims); return r.claims; }
     catch (e) { setLoadError(e instanceof Error ? e.message : 'Could not load. Try again.'); return null; }
   }, [owner]);
   useEffect(() => { void load(); }, [load]);
@@ -72,6 +79,12 @@ export default function MoneyIn() {
   const nextCar = phase === 'home' ? allCars[0] : (queue[idx + 1] as CarToCheck | undefined);
   useEffect(() => {
     const wanted = [phase === 'car' || phase === 'review' ? car : undefined, nextCar].filter(Boolean) as CarToCheck[];
+    for (const one of wanted) if (!asked.has('bal:' + one.carId)) {
+      asked.add('bal:' + one.carId);
+      companyCollectionBalance(one.carId)
+        .then((b) => setInBank((m) => ({ ...m, [one.carId]: b.customerCoveredCents })))
+        .catch(() => { asked.delete('bal:' + one.carId); setInBank((m) => ({ ...m, [one.carId]: 'error' })); });
+    }
     for (const one of wanted) for (const it of one.items) for (const c of it.claims) {
       if (asked.has(c.id)) continue;
       asked.add(c.id);
@@ -91,7 +104,7 @@ export default function MoneyIn() {
     document.querySelector('main')?.scrollTo({ top: 0 });
   };
   const start = async () => {
-    const fresh = await load();
+    const fresh = claims && Date.now() - loadedAt.current < 20_000 ? claims : await load();
     if (!fresh) return;
     const q = carsToCheck(fresh);
     setQueue(q); setAnswers({}); goCar(q, 0, {});
@@ -117,6 +130,7 @@ export default function MoneyIn() {
       try { localStorage.setItem(BANK_KEY, bankId); } catch { /* viewer only */ }
       const kept = done.filter((d) => d.action === 'confirm').length, back = done.length - kept;
       const entry: Saved = { carId: car.carId, plate: car.plate, done, what: [kept ? `${kept} in the bank` : '', back ? `${back} sent back` : ''].filter(Boolean).join(' · ') };
+      asked.delete('bal:' + car.carId); setInBank((m) => { const n = { ...m }; delete n[car.carId]; return n; });
       setToast(log.length); setLog([...log, entry]);
       goCar(queue, idx + 1);
       void load();
@@ -203,21 +217,36 @@ export default function MoneyIn() {
       <option value="">Choose…</option>{banks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
     </select></label>;
 
+  // ── Does the customer's money add up ───────────────────
+  const dueOf = (carId: string): number | null => {
+    const c = storeCars.find((x) => x.id === carId);
+    if (!c) return null;
+    const buyer = dealCustomerOf(c, customers);
+    const booked = buyer ? undefined : bookingCustomerOf(c, customers);
+    const deal = buyer ? moneyDealOf(c, buyer, false) : booked ? bookingDealOf(booked) : null;
+    return deal ? customerPartCents(deal) : null;
+  };
+  const bank = inBank[car.carId];
+  const sum: CarSum = carSum(car, answers, dueOf(car.carId), typeof bank === 'number' ? bank : null);
+  const sumBox = <div className="mi-g mi-sumbox" aria-label="Customer money">
+    <div><span className="mi-mut">Customer pays</span><b>{sum.dueCents === null ? '—' : rm(sum.dueCents)}</b></div>
+    <div><span className="mi-mut">Already in bank</span><b>{bank === 'error' ? '?' : sum.inBankCents === null ? '…' : rm(sum.inBankCents)}</b></div>
+    <div><span className="mi-mut">These slips ({car.items.filter((it) => answers[it.key]?.kind !== 'back').length})</span><b>{rm(sum.slipsCents)}</b></div>
+    <div className={`mi-res-line is-${sum.state}`}><i className={`mi-dot ${sum.state === 'exact' ? 'g' : sum.state === 'over' ? 'r' : 'o'}`} />
+      <span>{sum.state === 'exact' ? 'Exact' : sum.state === 'short' ? 'Short' : sum.state === 'over' ? 'Over' : sum.state === 'missing' ? 'Deal missing' : bank === 'error' ? 'Could not check bank' : 'Checking…'}</span>
+      {sum.leftCents !== null && sum.leftCents !== 0 && <b>{rm(Math.abs(sum.leftCents))}</b>}
+      {sum.state === 'exact' && <b>✓</b>}</div>
+  </div>;
+
   // ── Check before saving ─────────────────────────────────
   if (phase === 'review') {
     const ans = (it: Item) => {
       const a = answers[it.key];
       if (!a) return 'Not answered';
       if (a.kind === 'in') return `In the bank · ${day(a.date)}`;
-      if (a.kind === 'back') return `Send back · ${a.reason}`;
-      if (a.kind === 'both') return `All ${it.claims.length} in the bank`;
-      return `Keep one · ${day(a.date)} · other sent back`;
+      return `Send back · ${a.reason}`;
     };
-    const inCents = car.items.reduce((s, it) => {
-      const a = answers[it.key];
-      if (!a || a.kind === 'back') return s;
-      return s + (a.kind === 'both' ? it.claims.length : 1) * it.claims[0].amountCents;
-    }, 0);
+    const inCents = car.items.reduce((s, it) => (answers[it.key]?.kind === 'in' ? s + it.claims[0].amountCents : s), 0);
     return <div className="mi">
       {toastEl}{top}
       <div className="mi-g mi-solo">
@@ -225,9 +254,10 @@ export default function MoneyIn() {
         <h2 className="mi-h2">{car.plate} · {car.name}</h2>
         {car.items.map((it) => <div key={it.key} className="mi-li">
           <i className={`mi-dot ${answers[it.key]?.kind === 'back' ? 'r' : 'g'}`} />
-          <span className="mi-w">{PIECE_LABEL[it.claims[0].piece]} · {rm(it.claims[0].amountCents)}{it.double ? ` ×${it.claims.length}` : ''}<small>{ans(it)}</small></span>
+          <span className="mi-w">{PIECE_LABEL[it.claims[0].piece]} · {rm(it.claims[0].amountCents)}<small>{ans(it)}</small></span>
         </div>)}
         <div className="mi-sum"><span className="mi-mut">Into the bank</span><b className="mi-in">{rm(inCents)}</b></div>
+        {sumBox}
         {bankPick}
         <p className="mi-will">Save car: <b>writes to the books and the bank</b> · Undo stays possible</p>
         {error && <p role="alert" className="mi-err">{error}</p>}
@@ -266,9 +296,9 @@ export default function MoneyIn() {
         <div className="mi-g mi-lines">
           {car.items.map((it) => {
             const c = it.claims[0], a = answers[it.key], isOpen = openKey === it.key;
-            const red = it.double || it.uploadDay;
-            const label = !a ? null : a.kind === 'in' ? `In the bank · ${shortDay(a.date)}` : a.kind === 'back' ? 'Send back' : a.kind === 'both' ? 'All real' : 'Kept one';
-            const sub = it.double ? `Sent ${it.claims.length} times · pick one` : `${METHOD_LABEL[c.method]} · ${shortDay(c.paidOn)} · ${c.submittedBy ?? ''}`;
+            const red = it.uploadDay;
+            const label = !a ? null : a.kind === 'in' ? `In the bank · ${shortDay(a.date)}` : 'Send back';
+            const sub = `${METHOD_LABEL[c.method]} · ${shortDay(c.paidOn)} · ${c.submittedBy ?? ''}`;
             return <div key={it.key} className={`mi-ln ${isOpen ? 'is-open' : ''}`}>
               <button type="button" className="mi-lh" aria-expanded={isOpen} onClick={() => { setOpenKey(isOpen ? null : it.key); setShowSlip(c.id); setBackFor(null); }}>
                 <i className={`mi-dot ${a ? 'g' : red ? 'r' : 'o'}`} />
@@ -276,21 +306,8 @@ export default function MoneyIn() {
                 {a ? <span className="mi-res">✓ {label}</span> : <span className="mi-amt">{rm(c.amountCents)}</span>}
               </button>
               {isOpen && <div className="mi-body">
-                {it.uploadDay && !it.double && <p className="mi-why">● Date = the day it was sent ({shortDay(sentDay(c))}). Check the slip.</p>}
-                {it.double && <>
-                  <div className="mi-pick">
-                    {it.claims.map((k) => <button key={k.id} type="button" className={`mi-opt ${a?.kind === 'keep' && a.keepId === k.id ? 'on' : ''}`}
-                      onClick={() => tick(it, { kind: 'keep', keepId: k.id, date: dateOf(it) })} onMouseEnter={() => setShowSlip(k.id)}>
-                      {slipBox(k.id, true)}
-                      <b>{rm(k.amountCents)}</b><small>{shortDay(k.paidOn)} · {METHOD_LABEL[k.method]} · sent {shortDay(sentDay(k))}</small>
-                      <span className="mi-keep">Keep this</span>
-                    </button>)}
-                  </div>
-                  <div className="mi-acts">{dateBox(it, (d) => a?.kind === 'keep' && tick(it, { ...a, date: d }))}
-                    <span className="mi-gap" /><button type="button" className={`mi-btn ${a?.kind === 'both' ? 'on' : ''}`} onClick={() => tick(it, { kind: 'both' })}>All are real</button></div>
-                  <p className="mi-will">Keep one: <b>the other goes back to the salesman as "Sent twice"</b> · nothing deleted</p>
-                </>}
-                {!it.double && <>
+                {it.uploadDay && <p className="mi-why">● Date = the day it was sent ({shortDay(sentDay(c))}). Check the slip.</p>}
+                {<>
                   <div className="mi-acts">{dateBox(it, (d) => a?.kind === 'in' && tick(it, { kind: 'in', date: d }))}</div>
                   <div className="mi-acts">
                     <button type="button" className={`mi-yes ${a?.kind === 'in' ? 'on' : ''}`} onClick={() => tick(it, { kind: 'in', date: dateOf(it) })}>In the bank</button>
@@ -316,10 +333,7 @@ export default function MoneyIn() {
       </div>
       <div className="mi-side">
         <div className="mi-g mi-slipbox">{showSlip ? slipBox(showSlip) : null}</div>
-        <div className="mi-g mi-sumbox">
-          <div><span className="mi-mut">Payments</span><b>{car.items.reduce((s, it) => s + it.claims.length, 0)}</b></div>
-          <div><span className="mi-mut">Sent in total</span><b>{rm(car.totalCents)}</b></div>
-        </div>
+        {sumBox}
       </div>
     </div>
   </div>;
