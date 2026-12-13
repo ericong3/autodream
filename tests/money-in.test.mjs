@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { carSum, carsToCheck, customerPartCents, savePlan, sentDay } from '../src/lib/moneyIn.ts';
+import { carSum, carsToCheck, isPdf, customerPartCents, savePlan, sentDay } from '../src/lib/moneyIn.ts';
 
 const k = (id, car, cents, paidOn, sentAt, extra = {}) => ({ id, carId: car, piece: 'deposit', amountCents: cents, paidOn, method: 'transfer', note: '', slipName: 's.png',
   submittedBy: 'Voon', submittedAt: sentAt, state: 'waiting', reviewedBy: null, reviewedAt: null, reason: null, moneyId: null, carPlate: car.toUpperCase(), carName: 'Sample', ...extra });
@@ -59,4 +59,11 @@ test('Save car plan: send-backs first, then money with the chosen bank date', ()
     { claimId: 'c', action: 'confirm', receivedOn: '2026-11-30' },
     { claimId: 'b', action: 'confirm', receivedOn: '2026-10-14' },
   ]);
+});
+
+test('PDF or photo comes from the stored file, not the name the phone gave it', () => {
+  assert.equal(isPdf('https://x.supabase.co/storage/v1/object/sign/finance-evidence/payment-claims/c1/abc.png?token=1', 'receipt.pdf'), false);
+  assert.equal(isPdf('https://x.supabase.co/storage/v1/object/sign/finance-evidence/payment-claims/c1/abc.pdf?token=1', 'IMG_001.jpg'), true);
+  assert.equal(isPdf('https://x.supabase.co/storage/v1/object/sign/finance-evidence/payment-claims/c1/abc.jpg?token=1', 'slip'), false);
+  assert.equal(isPdf('not a url', 'slip.pdf'), true);
 });

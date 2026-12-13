@@ -74,3 +74,10 @@ export function carSum(car: CarToCheck, answers: Record<string, Answer>, dueCent
   const leftCents = dueCents - inBankCents - slipsCents;
   return { dueCents, inBankCents, slipsCents, leftCents, state: leftCents === 0 ? 'exact' : leftCents > 0 ? 'short' : 'over' };
 }
+
+// PDF or photo: the stored file's own type (its address ends .pdf/.png/.jpg), not the
+// name the phone gave it — some phones call a photo "x.pdf".
+export function isPdf(url: string, name: string): boolean {
+  try { const ext = new URL(url).pathname.toLowerCase().match(/\.(pdf|png|jpe?g)$/)?.[1]; if (ext) return ext === 'pdf'; } catch { /* not a full address */ }
+  return /\.pdf$/i.test(name);
+}

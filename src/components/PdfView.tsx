@@ -1,10 +1,10 @@
 // Shows a PDF slip right on the page (first pages as pictures), on phone and computer.
 // The PDF library loads only when a PDF is shown.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 const MAX_PAGES = 3;
 
-export default function PdfView({ url, small = false }: { url: string; small?: boolean }) {
+export default function PdfView({ url, small = false, fallback }: { url: string; small?: boolean; fallback?: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading');
 
@@ -41,6 +41,6 @@ export default function PdfView({ url, small = false }: { url: string; small?: b
   return <div className="mi-pdf">
     <div ref={box} className="mi-pdf-pages" />
     {state === 'loading' && <span className="mi-mut">Loading PDF…</span>}
-    {state === 'error' && <span className="mi-mut">Could not show the PDF</span>}
+    {state === 'error' && (fallback ?? <span className="mi-mut">Could not show the PDF</span>)}
   </div>;
 }

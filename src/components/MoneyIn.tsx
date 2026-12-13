@@ -7,7 +7,7 @@ import { useStore } from '../store';
 import { companyBankRequest } from '../lib/companyBankPayments';
 import { formatCents, type Bank } from '../lib/investorFinance';
 import { PIECE_LABEL, METHOD_LABEL, claimRequest, type PaymentClaim } from '../lib/paymentClaims';
-import { carSum, carsToCheck, customerPartCents, isDay, savePlan, sentDay, type Answer, type CarSum, type CarToCheck, type Item } from '../lib/moneyIn';
+import { carSum, carsToCheck, isPdf, customerPartCents, isDay, savePlan, sentDay, type Answer, type CarSum, type CarToCheck, type Item } from '../lib/moneyIn';
 import { bookingCustomerOf, bookingDealOf, dealCustomerOf, moneyDealOf } from '../lib/customerMoney';
 import { companyCollectionBalance } from '../lib/companyBankReceipts';
 import { customerMoneyLeft, moneyInCheck, type MoneyLine, type OwedIn } from '../lib/soldCarPage';
@@ -92,9 +92,8 @@ export default function MoneyIn() {
     for (const one of wanted) for (const it of one.items) for (const c of it.claims) {
       if (asked.has(c.id)) continue;
       asked.add(c.id);
-      const pdf = /\.pdf$/i.test(c.slipName);
       claimRequest<{ url: string; name: string }>('open_slip', { id: c.id })
-        .then((r) => { setSlips((s) => ({ ...s, [c.id]: { url: r.url, pdf } })); warm(r.url, pdf); })
+        .then((r) => { const pdf = isPdf(r.url, c.slipName); setSlips((s) => ({ ...s, [c.id]: { url: r.url, pdf } })); warm(r.url, pdf); })
         .catch(() => { asked.delete(c.id); setSlips((s) => ({ ...s, [c.id]: 'error' })); });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -290,7 +289,7 @@ export default function MoneyIn() {
     if (!s) return <div className={`mi-slip ${small ? 'sm' : ''}`}><span className="mi-mut">Loading slip…</span></div>;
     if (s === 'error') return <div className={`mi-slip ${small ? 'sm' : ''}`}><span className="mi-mut">Slip not found</span></div>;
     return s.pdf
-      ? <div className={`mi-slip is-pdf ${small ? 'sm' : ''}`}><PdfView url={s.url} small={small} />{!small && <a className="mi-open" href={s.url} target="_blank" rel="noopener noreferrer">Open ↗</a>}</div>
+      ? <div className={`mi-slip is-pdf ${small ? 'sm' : ''}`}><PdfView url={s.url} small={small} fallback={<img src={s.url} alt="Slip" style={{ width: '100%' }} />} />{!small && <a className="mi-open" href={s.url} target="_blank" rel="noopener noreferrer">Open ↗</a>}</div>
       : <a className={`mi-slip ${small ? 'sm' : ''}`} href={s.url} target="_blank" rel="noopener noreferrer"><img src={s.url} alt="Slip" /></a>;
   };
   const dateBox = (it: Item, onPick: (d: string) => void) => {
