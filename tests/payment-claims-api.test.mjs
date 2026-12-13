@@ -7,18 +7,18 @@ const origin='https://app.example',scope='payment_claims',bankId='55555555-5555-
 const PNG=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]);
 function fixture(role){
  const user={id:'private-user',username:'staff',name:'Sample',password:bcrypt.hashSync('sample-password',4),role,business_access:role==='director'?'both':'used_car',enabled:true,registration_status:'active'};
- const sessions=new Map(),calls=[],uploads=[];
+ const sessions=new Map(),calls=[],uploads=[],limits=[];
  const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},car_money:{carId:'car-1',owed:[],money:[]},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
  const refuse={};
  const repo={findUserByUsername:async()=>user,findUserById:async()=>user,createSession:async s=>sessions.set(s.tokenHash,s),findSession:async h=>sessions.get(h),touchSession:async()=>{},deleteSession:async h=>sessions.delete(h),deleteExpiredSessions:async()=>{},
-  throttleHit:async()=>({allowed:true}),throttleClear:async()=>{},
+  throttleHit:async(key,count,windowSeconds)=>{limits.push({key,count,windowSeconds});return {allowed:true};},throttleClear:async()=>{},
   rpc:async(fn,args)=>{calls.push({fn,args});return refuse[args.p_action]?{error:{message:refuse[args.p_action]}}:{data:results[args.p_action]};},
   uploadInvestorProof:async(p,bytes,mime)=>{uploads.push({path:p,bytes,mime});},investorProofUrl:async p=>'https://storage.example/signed/'+p};
  const deps={env:{USED_CAR_PRIVATE_FINANCE_ONLINE:'1',GARAGE_BUILDING_ONLINE:'1',SUPABASE_URL:'https://example.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'not-real-service-key-123456789',GARAGE_SESSION_SECRET:'not-real-session-secret-123456789012345',GARAGE_ALLOWED_ORIGINS:origin},bcrypt,repo:()=>repo};
  const req=(body,cookie)=>({method:'POST',headers:{origin,'x-garage-building':'1','content-type':'application/json',...(cookie?{cookie}:{})},body:JSON.stringify(body)});
  const login=async()=>{const r=await handleAppSession(req({username:'staff',password:'sample-password'}),deps);assert.equal(r.status,200,r.body);return [].concat(r.headers['Set-Cookie']).find(c=>c.startsWith(COOKIE_NAME+'=')&&!c.includes('Max-Age=0')).split(';')[0];};
  const call=async(body,cookie)=>{const r=await handleSales(req(body,cookie),deps);return {...r,body:JSON.parse(r.body)};};
- return {calls,uploads,call,login,refuse};
+ return {calls,uploads,call,login,refuse,limits};
 }
 const submit=(extra={})=>({scope,action:'submit',carId:'car-1',piece:'deposit',amountCents:200000,paidOn:'2026-11-20',method:'transfer',requestId:'claim_request_000001',fileName:'slip.png',mimeType:'image/png',base64:PNG.toString('base64'),...extra});
 
@@ -114,4 +114,16 @@ test('a car\'s customer money (Money in sum): Director and admin only, read only
  assert.match(sql,/if p_action<>'car_money' then return uc_payment_claim_before_car_money/);
  assert.match(sql,/actor\.role in \('director','admin'\)/);
  assert.doesNotMatch(sql,/\b(insert|update|delete)\s/i);
+});
+
+test('Money in has room to go car after car: car money is a read; Director and admin get more room',async()=>{
+ const d=fixture('director'),dc=await d.login();
+ d.limits.length=0;await d.call({scope,action:'car_money',carId:'car-1'},dc);
+ const read=d.limits.find(l=>l.key.startsWith('claims:'));assert.equal(read.count,600);
+ d.limits.length=0;await d.call({scope,action:'send_back',id:claimId,reason:'Wrong car'},dc);
+ const write=d.limits.find(l=>l.key.startsWith('claims:'));assert.equal(write.count,240);
+ assert.notEqual(read.key,write.key,'reads and saves are counted apart');
+ const sm=fixture('salesperson'),smc=await sm.login();
+ sm.limits.length=0;await sm.call({scope,action:'mine'},smc);
+ assert.equal(sm.limits.find(l=>l.key.startsWith('claims:')).count,240);
 });

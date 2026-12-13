@@ -11,7 +11,7 @@ export const SCOPE='payment_claims';
 const BODY_MAX=4096,UPLOAD_BODY_MAX=2_100_000;
 export const FIELDS={submit:['carId','piece','amountCents','paidOn','method','note','requestId','fileName','mimeType','base64'],mine:[],waiting:[],list:['carId'],car_money:['carId'],
  confirm:['id','bankAccountId','bankReference','receivedOn'],send_back:['id','reason'],undo:['id','reason'],open_slip:['id']};
-const READ_ONLY=new Set(['mine','waiting','list','open_slip']);
+const READ_ONLY=new Set(['mine','waiting','list','open_slip','car_money']);
 const PIECES=['deposit','down','balance','other'],METHODS=['transfer','card','cash'];
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -94,7 +94,9 @@ export async function handlePaymentClaims(req,deps){return respond(req,deps,['PO
  const {scope:_,action,...input}=body;
  const data=validateClaim(user,action,input);
  if(deps.env.USED_CAR_PRIVATE_FINANCE_ONLINE!=='1')throw new ApiError(503,'SETUP','Private finance saving is waiting for activation.');
- await limit(ctx,READ_ONLY.has(action)?'read':'write',user.id,READ_ONLY.has(action)?240:60,900);
+ // Money in goes car after car (slips, car money, answers): the Director and admin get more room.
+ const boss=['director','admin'].includes(user.role);
+ await limit(ctx,READ_ONLY.has(action)?'read':'write',user.id,READ_ONLY.has(action)?(boss?600:240):(boss?240:60),900);
 
  if(action==='submit'){
   if(typeof ctx.repo.uploadInvestorProof!=='function')throw new ApiError(503,'SETUP','Slip storage is not activated yet. No changes were made.');
