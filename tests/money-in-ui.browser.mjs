@@ -1,0 +1,85 @@
+// Real React Accounting > To check > Money in, with browser clicks.
+// Sample payments only. Every outside call is blocked; nothing leaves this computer.
+// MONEYIN_SHOTS=<folder> also saves PC and phone screenshots there.
+import assert from 'node:assert/strict';
+import {createServer} from 'vite';
+import {chromium} from 'playwright';
+import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
+const shots=process.env.MONEYIN_SHOTS;
+const server=await createServer({root:fileURLToPath(new URL('../',import.meta.url)),server:{host:'127.0.0.1',port:0},logLevel:'error'});
+const id=n=>`00000000-0000-4000-8000-0000000000${String(n).padStart(2,'0')}`;
+const BANK='11111111-1111-4111-8111-111111111111';
+const k=(n,car,plate,piece,cents,paidOn,sentAt,extra={})=>({id:id(n),carId:car,piece,amountCents:cents,paidOn,method:'transfer',note:'',slipName:'slip.png',submittedBy:'Sample Salesman',submittedAt:sentAt,
+ state:'waiting',reviewedBy:null,reviewedAt:null,reason:null,moneyId:null,carPlate:plate,carName:'Sample Car',...extra});
+const PNG=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
+let browser;
+try{
+ await server.listen();
+ browser=await chromium.launch({headless:true,...(process.env.CONSIGNMENT_BROWSER_PATH?{executablePath:process.env.CONSIGNMENT_BROWSER_PATH}:{})});
+ for(const [w,h,tag] of [[1440,1000,'pc'],[390,844,'phone']]){
+  const page=await browser.newPage({viewport:{width:w,height:h}});
+  await page.clock.install({time:new Date('2026-12-13T10:00:00+08:00')});
+  const calls=[];
+  // AAA 1: a double (same amount twice) + one payment dated on the day it was sent. BBB 2: one plain payment.
+  let waiting=[k(1,'c1','AAA 1','deposit',450000,'2026-12-09','2026-12-09T02:00:00Z'),k(2,'c1','AAA 1','down',450000,'2026-12-09','2026-12-09T02:05:00Z'),
+   k(3,'c1','AAA 1','balance',85000,'2026-12-09','2026-12-09T03:00:00Z'),k(4,'c2','BBB 2','deposit',100000,'2026-11-20','2026-11-21T03:00:00Z')];
+  const all=[...waiting];
+  await page.route('**/*',route=>{const u=new URL(route.request().url());if(u.hostname==='slips.example')return route.fulfill({contentType:'image/png',body:PNG});return u.hostname==='127.0.0.1'?route.continue():route.abort();});
+  await page.route('**/api/**',route=>{
+   const b=route.request().postDataJSON()??{};
+   if(b.scope==='company_bank_payments'&&b.action==='banks')return route.fulfill({json:{banks:[{id:BANK,name:'Sample Bank',openingDate:'2026-11-01',openingCents:0}]}});
+   if(b.scope!=='payment_claims')return route.fulfill({status:404,json:{error:{code:'SETUP',message:'not in test'}}});
+   if(b.action==='waiting')return route.fulfill({json:{claims:waiting}});
+   if(b.action==='open_slip')return route.fulfill({json:{url:'https://slips.example/'+b.id+'.png',name:'slip.png'}});
+   calls.push({action:b.action,id:b.id,...(b.receivedOn?{receivedOn:b.receivedOn}:{}),...(b.reason?{reason:b.reason}:{}),...(b.bankAccountId?{bank:b.bankAccountId}:{})});
+   if(b.action==='confirm'||b.action==='send_back'){waiting=waiting.filter(x=>x.id!==b.id);return route.fulfill({json:{claim:{id:b.id,state:b.action==='confirm'?'confirmed':'sent_back'}}});}
+   if(b.action==='undo'){waiting=all.filter(x=>waiting.includes(x)||x.id===b.id);return route.fulfill({json:{claim:{id:b.id,state:'waiting'}}});}
+   return route.fulfill({status:400,json:{error:{code:'INVALID',message:'unexpected'}}});
+  });
+  await page.goto(server.resolvedUrls.local[0]+'tests/money-in-ui/index.html');
+  await page.getByText('cars · 4 payments').waitFor();
+  if(shots)await page.screenshot({path:join(shots,`moneyin-${tag}-home.png`)});
+  await page.getByRole('button',{name:'Start'}).click();
+  // Oldest money first: BBB 2 (20 Nov) before AAA 1 (9 Dec). Skip it.
+  await page.getByText('BBB 2',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:/Check & save/}).isDisabled(),true);
+  await page.getByRole('button',{name:'Skip car'}).click();
+  await page.getByText('AAA 1',{exact:true}).waitFor();
+  assert.equal(await page.getByText('2 to answer').count(),1,'the double counts as one thing to answer');
+  // The double is open first: two slips side by side, keep the 2nd.
+  await page.getByRole('button',{name:/Keep this/}).nth(1).click();
+  // The balance: dated the day it was sent → flagged; a mis-click "Send back" is changed to In the bank with the slip date.
+  // After the double is answered, the next one opens by itself.
+  await page.getByText(/Date = the day it was sent/).waitFor();
+  await page.getByRole('button',{name:'Send back'}).click();
+  await page.getByRole('button',{name:'Wrong amount'}).click();
+  assert.equal(calls.length,0,'ticks only: nothing saved yet');
+  await page.getByRole('button',{name:/Balance/}).click();
+  await page.getByLabel('In bank on').fill('2026-10-14');
+  await page.getByRole('button',{name:'In the bank'}).click();
+  if(shots)await page.screenshot({path:join(shots,`moneyin-${tag}-car.png`),fullPage:true});
+  await page.getByRole('button',{name:/Check & save/}).click();
+  await page.getByText('Check before saving').waitFor();
+  assert.equal(await page.getByText('RM 5,350.00').count(),1,'into the bank: kept RM 4,500 + RM 850');
+  if(shots)await page.screenshot({path:join(shots,`moneyin-${tag}-review.png`),fullPage:true});
+  assert.equal(calls.length,0,'still nothing saved before Save car');
+  await page.getByRole('button',{name:'Save car'}).click();
+  await page.getByText(/Saved AAA 1/).waitFor();
+  assert.deepEqual(calls,[
+   {action:'send_back',id:id(1),reason:'Sent twice'},
+   {action:'confirm',id:id(2),receivedOn:'2026-12-09',bank:BANK},
+   {action:'confirm',id:id(3),receivedOn:'2026-10-14',bank:BANK},
+  ]);
+  // Undo from the green note: all three undone (last first), back to the check screen.
+  await page.getByRole('status').getByRole('button',{name:'Undo'}).click();
+  await page.getByText('Check before saving').waitFor();
+  assert.deepEqual(calls.slice(3).map(c=>[c.action,c.id,c.reason]),[['undo',id(3),'Undo from Money in'],['undo',id(2),'Undo from Money in'],['undo',id(1),'Undo from Money in']]);
+  // Stop: today's list shows it undone.
+  await page.getByRole('button',{name:'Stop'}).click();
+  await page.getByText('Nothing saved').waitFor();
+  await page.getByText('Undone').waitFor();
+  await page.close();
+ }
+ console.log('PASS isolated real-browser Money in: car by car, oldest first, double side by side, upload-day date flagged, ticks only until Save car, send-backs then money with the bank date, Undo of the whole car. All saves intercepted.');
+}finally{await browser?.close();await server.close();}

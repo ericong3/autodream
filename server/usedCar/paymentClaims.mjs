@@ -10,7 +10,7 @@ import {decodeProof,cleanFileName} from './investorActivation.mjs';
 export const SCOPE='payment_claims';
 const BODY_MAX=4096,UPLOAD_BODY_MAX=2_100_000;
 export const FIELDS={submit:['carId','piece','amountCents','paidOn','method','note','requestId','fileName','mimeType','base64'],mine:[],waiting:[],list:['carId'],
- confirm:['id','bankAccountId','bankReference','receivedOn'],send_back:['id','reason'],open_slip:['id']};
+ confirm:['id','bankAccountId','bankReference','receivedOn'],send_back:['id','reason'],undo:['id','reason'],open_slip:['id']};
 const READ_ONLY=new Set(['mine','waiting','list','open_slip']);
 const PIECES=['deposit','down','balance','other'],METHODS=['transfer','card','cash'];
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -30,6 +30,10 @@ const ERRORS={
  BANK_REQUIRED:[400,'Choose the bank the money went into.'],
  DUPLICATE_REFERENCE:[409,'This bank reference is already recorded. Check it is not the same money twice.'],
  IMMUTABLE_HISTORY:[409,'This record cannot be changed.'],
+ SENT_AGAIN:[409,'The salesman already sent this slip again. Answer the new one.'],
+ MONEY_ALREADY_MATCHED:[409,'This money is already used on the car. Undo it on the car first.'],
+ MONEY_HAS_DEDUCTIONS:[409,'This money has loan deductions. Undo it on the car.'],
+ MONEY_HAS_NOTES:[409,'This money has a note from the admin. Undo it on the car.'],
 };
 export function claimError(error){
  const message=String(error?.message??'');
@@ -54,7 +58,7 @@ async function limit(ctx,kind,actorId,count,windowSeconds){
 export function validateClaim(user,action,data){
  const salesman=user.role==='salesperson',director=user.role==='director';
  if(['submit','mine'].includes(action)&&!salesman)throw new ApiError(403,'FORBIDDEN','Only the salesman keys customer payments.');
- if(['confirm','send_back'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director confirms payments.');
+ if(['confirm','send_back','undo'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director confirms payments.');
  if(['waiting','list'].includes(action)&&!['director','admin'].includes(user.role))throw new ApiError(403,'FORBIDDEN','Only the Director or admin can see this.');
  if(action==='open_slip'&&!['director','admin','salesperson'].includes(user.role))throw new ApiError(403,'FORBIDDEN','You cannot open this slip.');
  if(action==='submit'){
@@ -69,12 +73,13 @@ export function validateClaim(user,action,data){
   return {...data,fileName:cleanFileName(data.fileName)};
  }
  if(action==='list'&&(typeof data.carId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(data.carId)))throw invalid('Open the car again.');
- if(['confirm','send_back','open_slip'].includes(action)&&!uuid(data.id))throw invalid('Reload the list.');
+ if(['confirm','send_back','undo','open_slip'].includes(action)&&!uuid(data.id))throw invalid('Reload the list.');
  if(action==='confirm'){
   if(!uuid(data.bankAccountId))throw invalid(ERRORS.BANK_REQUIRED[1]);
   if(data.bankReference!==undefined&&(typeof data.bankReference!=='string'||data.bankReference.length>200))throw invalid('Check the bank reference.');
   if(data.receivedOn!==undefined&&!day(data.receivedOn))throw invalid('Choose the date it reached the bank.');
  }
+ if(action==='undo'&&(typeof data.reason!=='string'||!data.reason.trim()||data.reason.length>300))throw invalid('Say why it is undone.');
  if(action==='send_back'&&(typeof data.reason!=='string'||!data.reason.trim()||data.reason.length>300))throw invalid(ERRORS.REASON_REQUIRED[1]);
  return data;
 }

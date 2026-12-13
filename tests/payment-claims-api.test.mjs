@@ -8,7 +8,7 @@ const PNG=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]);
 function fixture(role){
  const user={id:'private-user',username:'staff',name:'Sample',password:bcrypt.hashSync('sample-password',4),role,business_access:role==='director'?'both':'used_car',enabled:true,registration_status:'active'};
  const sessions=new Map(),calls=[],uploads=[];
- const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
+ const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
  const refuse={};
  const repo={findUserByUsername:async()=>user,findUserById:async()=>user,createSession:async s=>sessions.set(s.tokenHash,s),findSession:async h=>sessions.get(h),touchSession:async()=>{},deleteSession:async h=>sessions.delete(h),deleteExpiredSessions:async()=>{},
   throttleHit:async()=>({allowed:true}),throttleClear:async()=>{},
@@ -74,4 +74,28 @@ test('the database keeps claims as history and only the Director turns them into
  assert.match(sql,/actor\.role='director' and p_action in \('waiting','list','confirm','send_back','slip_read'\)/);
  assert.match(sql,/res:=uc_money_received_action\(p_actor,'record'/);
  assert.match(sql,/revoke all on uc_payment_claims from public,anon,authenticated,service_role/);
+});
+
+test('only the Director can undo an answer, always with a reason',async()=>{
+ const s=fixture('salesperson'),sc=await s.login();
+ assert.equal((await s.call({scope,action:'undo',id:claimId,reason:'x'},sc)).status,403);
+ const a=fixture('admin'),ac=await a.login();
+ assert.equal((await a.call({scope,action:'undo',id:claimId,reason:'x'},ac)).status,403);
+ const d=fixture('director'),dc=await d.login();
+ assert.equal((await d.call({scope,action:'undo',id:claimId,reason:'  '},dc)).status,400);
+ assert.equal((await d.call({scope,action:'undo',id:'not-an-id',reason:'Mistake'},dc)).status,400);
+ assert.equal((await d.call({scope,action:'undo',id:claimId,reason:'Mistake',bankAccountId:bankId},dc)).status,400);
+ const ok=await d.call({scope,action:'undo',id:claimId,reason:'Mistake'},dc);
+ assert.equal(ok.status,200);assert.deepEqual(d.calls.at(-1).args,{p_actor:'private-user',p_action:'undo',p_data:{id:claimId,reason:'Mistake'}});
+ for(const code of ['SENT_AGAIN','MONEY_ALREADY_MATCHED','MONEY_HAS_DEDUCTIONS','MONEY_HAS_NOTES'])assert.equal(claimError({message:code}).status,409);
+});
+test('undo puts the payment back to waiting and undoes its money the normal way; history is kept',()=>{
+ const sql=readFileSync(new URL('../supabase/migrations/20261213000000_payment_claim_undo.sql',import.meta.url),'utf8');
+ assert.match(sql,/old\.state in \('confirmed','sent_back'\) and new\.state='waiting'/);
+ assert.match(sql,/current_setting\('autodream\.claim_undo',true\)=txid_current\(\)::text\|\|':'\|\|old\.id::text/);
+ assert.match(sql,/actor\.role='director'/);
+ assert.match(sql,/perform uc_money_received_action\(p_actor,'undo'/);
+ assert.match(sql,/insert into uc_payment_claim_undos/);
+ assert.match(sql,/raise exception 'SENT_AGAIN'/);
+ assert.match(sql,/create trigger uc_payment_claim_undos_fixed before update or delete/);
 });

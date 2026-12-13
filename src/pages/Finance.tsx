@@ -19,9 +19,12 @@ import AccountingBank from '../components/AccountingBank';
 import AccountingOwnOwe from '../components/AccountingOwnOwe';
 import AccountingEntries, { type EntryProblem } from '../components/AccountingEntries';
 import AccountingRepairTools from '../components/AccountingRepairTools';
+import MoneyIn from '../components/MoneyIn';
 
-type Tab = 'overview' | 'payments' | 'banks' | 'balance_sheet' | 'ledger';
+type Tab = 'check' | 'overview' | 'payments' | 'banks' | 'balance_sheet' | 'ledger';
 const TABS: { key: Tab; label: string }[] = [
+  // To check: the salesmen's payments, one car at a time (Director, bank payments on).
+  ...(companyBankPaymentsEnabled ? [{ key: 'check' as const, label: 'To check' }] : []),
   { key: 'overview', label: 'This month' },
   { key: 'payments', label: 'Bills and money due' },
   ...(companyBankPaymentsEnabled ? [{ key: 'banks' as const, label: 'Bank' }] : []),
@@ -45,13 +48,15 @@ export default function Finance() {
   // The screen is in the link (?tab=…), so Back and shared links work.
   const [params, setParams] = useSearchParams();
   const asked = params.get('tab') as Tab | null;
-  const tab: Tab = asked && TABS.some((t) => t.key === asked) ? asked : 'overview';
+  // Opens on To check for the Director; others (and when it is off) on This month.
+  const home: Tab = isDirector && TABS.some((t) => t.key === 'check') ? 'check' : 'overview';
+  const tab: Tab = asked && TABS.some((t) => t.key === asked) && (asked !== 'check' || home === 'check') ? asked : home;
   const [paymentsStart, setPaymentsStart] = useState<'documents' | 'deletes' | undefined>();
   const [problem, setProblem] = useState<EntryProblem>('');
   const go = (next: Tab, opts: { start?: 'documents' | 'deletes'; problem?: EntryProblem } = {}) => {
     setPaymentsStart(opts.start);
     if (opts.problem !== undefined) setProblem(opts.problem);
-    setParams((previous) => { const p = new URLSearchParams(previous); if (next === 'overview') p.delete('tab'); else p.set('tab', next); return p; });
+    setParams((previous) => { const p = new URLSearchParams(previous); if (next === home) p.delete('tab'); else p.set('tab', next); return p; });
     window.scrollTo({ top: 0 });
   };
 
@@ -107,7 +112,7 @@ export default function Finance() {
       </header>
 
       <nav aria-label="Accounting sections" className="flex items-end gap-x-7 border-b border-[#2A2316] overflow-x-auto whitespace-nowrap">
-        {TABS.map((t) => {
+        {TABS.filter((t) => t.key !== 'check' || home === 'check').map((t) => {
           const on = t.key === tab;
           return (
             <button key={t.key} type="button" aria-current={on ? 'page' : undefined} onClick={() => go(t.key)}
@@ -117,6 +122,8 @@ export default function Finance() {
           );
         })}
       </nav>
+
+      {tab === 'check' && <MoneyIn />}
 
       {tab === 'overview' && (
         <AccountingThisMonth
