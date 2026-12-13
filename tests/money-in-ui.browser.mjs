@@ -69,8 +69,10 @@ try{
   await sumBox.getByText('RM 9,850.00').waitFor();
   await sumBox.getByText('Short').waitFor();
   await sumBox.getByText('RM 150.00').waitFor();
-  // Both RM 4,500 are real: In the bank, one after the other.
+  // Both RM 4,500 are real: In the bank, one after the other. The slip box follows the open payment.
+  assert.match(await page.locator('.mi-slipbox img').getAttribute('src'),new RegExp(id(1)));
   await page.getByRole('button',{name:'In the bank',exact:true}).click();
+  await page.waitForFunction(n=>document.querySelector('.mi-slipbox img')?.src.includes(n),id(2));
   await page.getByRole('button',{name:'In the bank',exact:true}).click();
   // The balance: dated the day it was sent → flagged; a mis-click "Send back" is changed to In the bank with the slip date.
   await page.getByText(/Date = the day it was sent/).waitFor();

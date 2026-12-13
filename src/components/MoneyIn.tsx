@@ -101,10 +101,16 @@ export default function MoneyIn() {
   }, [car?.carId, nextCar?.carId, phase]);
 
   const firstOpen = (c: CarToCheck, a: Record<string, Answer>) => c.items.find((it) => !a[it.key])?.key ?? null;
+  // Open one payment and show its slip (the slip always follows the open payment).
+  const openItem = (c: CarToCheck, key: string | null) => {
+    setOpenKey(key);
+    const it = key ? c.items.find((x) => x.key === key) : undefined;
+    if (it) setShowSlip(it.claims[0].id);
+  };
   const goCar = (q: CarToCheck[], i: number, a: Record<string, Answer> = answers) => {
     setError(''); setBackFor(null);
     if (i >= q.length) { setPhase('end'); return; }
-    setIdx(i); setPhase('car'); setOpenKey(firstOpen(q[i], a)); setShowSlip(q[i].items[0].claims[0].id);
+    setIdx(i); setPhase('car'); setShowSlip(q[i].items[0].claims[0].id); openItem(q[i], firstOpen(q[i], a));
     document.querySelector('main')?.scrollTo({ top: 0 });
   };
   const start = async () => {
@@ -116,7 +122,7 @@ export default function MoneyIn() {
   const tick = (it: Item, a: Answer) => {
     const next = { ...answers, [it.key]: a };
     setAnswers(next); setBackFor(null); setBackText('');
-    if (car) setOpenKey(firstOpen(car, next));
+    if (car) openItem(car, firstOpen(car, next));
   };
 
   const saveCar = async () => {
