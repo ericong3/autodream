@@ -37,3 +37,26 @@ The user (Eric) is a director of the company. He is not a programmer.
 - At the start of every new chat: show the parked list in a few short lines, then ask what to do today.
 - When an item is done or Eric drops it: remove the line.
 - When Eric says "remember this": save it in memory (or CLAUDE.md if it is a rule).
+
+## The app — main screens (used car, Director view)
+Dashboard · Inventory (stock, coming soon, pending delivery, pending disbursement) · Delivered (#/history:
+money steps, dealer step, disbursement) · Accounting (#/finance: bills and money due, books, every entry) ·
+Bank check · Payroll (Used car / Garage / Director cards, payslips, Bonus campaigns) · Team · Investor accounts ·
+Dealer accounts · Consignment · Data (dealers, workshops, suppliers, bankers…) · Claims · Instructions ·
+Leads & Loan · Quotations · Commission · Calendar. Garage side lives under #/garage.
+Salesmen and admins see fewer screens. Read the screen's code before changing it; keep its look.
+
+## Every function must be linked — check before building, test after
+One action in the app = one story everywhere. When Eric asks for a function, first list in plain words
+what it touches, and get his yes:
+- **Car** — cost, sale, profit, status on the car page and Delivered.
+- **Books** — a books entry (journal) with the right accounts, same amount and the bank date.
+- **Bank** — the bank movement / Bank check line it matches.
+- **Pay** — the person's payslip for that month (commission, salary, allowance, bonus).
+- **Money due** — bills to pay / money to collect, investor and dealer accounts.
+- **Undo / delete / edit** — must reverse ALL of the above: books entry voided, bank line freed,
+  payslip and money due back to before. Nothing left half done. Changing an amount changes it everywhere.
+- **Locked months** — a paid or locked month can't be changed by accident.
+Tests must check the links (e.g. save → books entry made; Undo → entry voided, amount gone).
+After going live, check in Chrome that each linked screen shows the change (look only).
+If a link is missing in an old function, say so and add it to PARKED.md — don't fix it unasked.
