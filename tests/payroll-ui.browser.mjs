@@ -209,17 +209,14 @@ try{
   const list=dp.page.locator('section[aria-label="Staff pay"]');
   await list.getByText('Aiman Hakim').waitFor();
   assert.equal(await list.getByText('Director Sample').count(),0,'directors are not on the Used car list');
-  // Rolling cards: tap any card and it rolls to the middle. Month picker sits under them.
+  // ‹ › under the cards move one card and loop round.
   const picked=async()=>dp.page.locator('.pr-car-card[aria-selected=true] .pr-car-name').innerText();
-  const midName=async()=>dp.page.locator('.pr-car-card.is-mid .pr-car-name').innerText();
-  assert.equal(await picked(),'Used car');
-  for(const name of ['Garage','Director','Used car','Director','Garage','Used car']){
-   await dp.page.getByRole('tab',{name:new RegExp(name)}).click();await dp.page.waitForTimeout(600);
-   assert.equal(await picked(),name);assert.equal(await midName(),name,name+' rolls to the middle');
-  }
-  await dp.page.getByRole('tab',{name:/Garage/}).click();await dp.page.getByText('Garage payroll',{exact:true}).waitFor();
-  await dp.page.getByRole('tab',{name:/Used car/}).click();
-  assert.equal(await dp.page.locator('.pr-car-card[draggable=true]').count(),0,'cards cannot be dragged');
+  await dp.page.getByRole('button',{name:'Next',exact:true}).click();assert.equal(await picked(),'Garage');
+  await dp.page.getByText('Garage payroll',{exact:true}).waitFor();
+  await dp.page.getByRole('button',{name:'Next',exact:true}).click();assert.equal(await picked(),'Director');
+  await dp.page.getByRole('button',{name:'Next',exact:true}).click();assert.equal(await picked(),'Used car','loops round');
+  await dp.page.getByRole('button',{name:'Previous',exact:true}).click();assert.equal(await picked(),'Director');
+  await dp.page.getByRole('button',{name:'Previous',exact:true}).click();assert.equal(await picked(),'Garage');
   const yOf=async(sel)=>dp.page.locator(sel).first().evaluate(e=>e.getBoundingClientRect().top);
   assert.ok(await yOf('.pr-monthnav')>await yOf('.pr-carousel'),'month picker under the cards');
   await dp.page.getByRole('tab',{name:/Director/}).click();

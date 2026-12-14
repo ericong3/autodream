@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 export type PayrollView = 'uc' | 'garage' | 'director';
 const ORDER: PayrollView[] = ['uc', 'garage', 'director'];
 const NAME: Record<PayrollView, string> = { uc: 'Used car', garage: 'Garage', director: 'Director' };
 
 // Glass carousel that loops: Used car · Garage · Director. No amounts on the cards.
-// No dragging: tap any card and it rolls to the middle (or tap a dot).
+// No dragging: tap a side card, or the ‹ › buttons under the cards.
 export default function PayrollCarousel({ view, onChange, subs }: { view: PayrollView; onChange: (v: PayrollView) => void; subs: Record<PayrollView, string> }) {
   const cur = ORDER.indexOf(view);
   const go = (i: number) => onChange(ORDER[(i + ORDER.length) % ORDER.length]);
@@ -25,8 +26,6 @@ export default function PayrollCarousel({ view, onChange, subs }: { view: Payrol
               type="button"
               role="tab"
               aria-selected={pos === 0}
-              draggable={false}
-              onDragStart={(e) => e.preventDefault()}
               className={`pr-car-card ${pos === 0 ? 'is-mid' : pos === 1 ? 'is-right' : 'is-left'} ${v === 'garage' ? 'is-soon' : ''} ${jump ? 'is-jump' : ''}`}
               onClick={() => { if (pos !== 0) onChange(v); }}
             >
@@ -36,8 +35,12 @@ export default function PayrollCarousel({ view, onChange, subs }: { view: Payrol
           );
         })}
       </div>
-      <div className="pr-car-dots" aria-hidden="true">
-        {ORDER.map((v, n) => <i key={v} className={n === cur ? 'is-on' : ''} onClick={() => go(n)} />)}
+      <div className="pr-car-nav">
+        <button type="button" className="pr-car-arrow" aria-label="Previous" onClick={() => go(cur - 1)}><ChevronLeft size={20} /></button>
+        <div className="pr-car-dots" aria-hidden="true">
+          {ORDER.map((v, n) => <i key={v} className={n === cur ? 'is-on' : ''} onClick={() => go(n)} />)}
+        </div>
+        <button type="button" className="pr-car-arrow" aria-label="Next" onClick={() => go(cur + 1)}><ChevronRight size={20} /></button>
       </div>
     </div>
   );

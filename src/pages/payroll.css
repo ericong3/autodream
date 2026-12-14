@@ -289,12 +289,4 @@
   .pr-dir.has-comm .pr-dir-row > :nth-child(6) { grid-area: gara; } .pr-dir.has-comm .pr-dir-row > :nth-child(7) { grid-area: total; }
   .pr-dir-comm { flex-direction: row !important; justify-content: space-between; align-items: center !important; }
 }
-/* Rolling cards: sides sit clear of the middle card so all of a side card can be tapped; no dragging */
 .pr-month-row { display: flex; justify-content: center; }
-.pr-car-card { cursor: pointer; -webkit-user-drag: none; -webkit-tap-highlight-color: transparent; }
-.pr-car-card.is-mid { cursor: default; }
-.pr-car-card.is-right { transform: translateX(104%) scale(.82); }
-.pr-car-card.is-left { transform: translateX(-104%) scale(.82); }
-.pr-car-card:not(.is-mid):hover { opacity: .8; }
-.pr-car-card:focus-visible { outline: 2px solid var(--pr-gold); outline-offset: 2px; }
-@media (max-width: 480px) { .pr-car-card { width: 40%; margin-left: -20%; padding: 14px 14px; } .pr-car-card .pr-car-name { font-size: 18px; } }
