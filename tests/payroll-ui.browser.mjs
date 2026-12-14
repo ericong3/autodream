@@ -209,17 +209,19 @@ try{
   const list=dp.page.locator('section[aria-label="Staff pay"]');
   await list.getByText('Aiman Hakim').waitFor();
   assert.equal(await list.getByText('Director Sample').count(),0,'directors are not on the Used car list');
-  // Three fixed buttons: tap one and that one opens; they never move. Month picker sits under them.
-  const picked=async()=>dp.page.locator('.pr-switch-btn[aria-selected=true] .pr-car-name').innerText();
-  const spots=async()=>dp.page.locator('.pr-switch-btn').evaluateAll(b=>b.map(x=>Math.round(x.getBoundingClientRect().left)).join());
-  const before=await spots();
+  // Rolling cards: tap any card and it rolls to the middle. Month picker sits under them.
+  const picked=async()=>dp.page.locator('.pr-car-card[aria-selected=true] .pr-car-name').innerText();
+  const midName=async()=>dp.page.locator('.pr-car-card.is-mid .pr-car-name').innerText();
   assert.equal(await picked(),'Used car');
-  await dp.page.getByRole('tab',{name:/Garage/}).click();assert.equal(await picked(),'Garage');
-  await dp.page.getByText('Garage payroll',{exact:true}).waitFor();
-  await dp.page.getByRole('tab',{name:/Used car/}).click();assert.equal(await picked(),'Used car','Used car opens Used car');
-  assert.equal(await spots(),before,'buttons stay in place');
+  for(const name of ['Garage','Director','Used car','Director','Garage','Used car']){
+   await dp.page.getByRole('tab',{name:new RegExp(name)}).click();await dp.page.waitForTimeout(600);
+   assert.equal(await picked(),name);assert.equal(await midName(),name,name+' rolls to the middle');
+  }
+  await dp.page.getByRole('tab',{name:/Garage/}).click();await dp.page.getByText('Garage payroll',{exact:true}).waitFor();
+  await dp.page.getByRole('tab',{name:/Used car/}).click();
+  assert.equal(await dp.page.locator('.pr-car-card[draggable=true]').count(),0,'cards cannot be dragged');
   const yOf=async(sel)=>dp.page.locator(sel).first().evaluate(e=>e.getBoundingClientRect().top);
-  assert.ok(await yOf('.pr-monthnav')>await yOf('.pr-switch'),'month picker under the buttons');
+  assert.ok(await yOf('.pr-monthnav')>await yOf('.pr-carousel'),'month picker under the cards');
   await dp.page.getByRole('tab',{name:/Director/}).click();
   const card=dp.page.locator('section[aria-label="Director pay"]');
   const uc=card.getByLabel('Director Sample used car (RM)'),gar=card.getByLabel('Director Sample garage (RM)');
@@ -294,7 +296,7 @@ try{
   assert.match(addr,/month=2026-10/);assert.match(addr,/card=director/);assert.match(addr,/person=dir2/);
   await rf.page.reload();
   await rf.page.getByText('October 2026',{exact:true}).waitFor();
-  assert.equal(await rf.page.locator('.pr-switch-btn[aria-selected=true] .pr-car-name').innerText(),'Director','same card after refresh');
+  assert.equal(await rf.page.locator('.pr-car-card[aria-selected=true] .pr-car-name').innerText(),'Director','same card after refresh');
   await rf.page.locator('.pr-detail').getByText('Second Director',{exact:true}).first().waitFor();
   await rf.page.close();
   // Delivered cars still loading: no Confirm yet, so commission is never left out.
