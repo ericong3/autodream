@@ -290,3 +290,8 @@
   .pr-dir-comm { flex-direction: row !important; justify-content: space-between; align-items: center !important; }
 }
 .pr-month-row { display: flex; justify-content: center; }
+/* Pulling the cards: they follow the finger, no slide-in delay; grab cursor */
+.pr-carousel { cursor: grab; }
+.pr-carousel.is-drag { cursor: grabbing; }
+.pr-carousel.is-drag .pr-car-card { transition: none; }
+.pr-car-card { -webkit-user-drag: none; -webkit-tap-highlight-color: transparent; }

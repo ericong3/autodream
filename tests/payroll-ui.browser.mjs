@@ -219,6 +219,13 @@ try{
   await dp.page.getByRole('button',{name:'Previous',exact:true}).click();assert.equal(await picked(),'Garage');
   const yOf=async(sel)=>dp.page.locator(sel).first().evaluate(e=>e.getBoundingClientRect().top);
   assert.ok(await yOf('.pr-monthnav')>await yOf('.pr-carousel'),'month picker under the cards');
+  // Pull: a little springs back, past halfway rolls on; a tap on a side card rolls it in.
+  {const bx=await dp.page.locator('.pr-carousel').boundingBox();const cx=bx.x+bx.width/2,cy=bx.y+bx.height/2;
+   const pullBy=async(d)=>{await dp.page.mouse.move(cx,cy);await dp.page.mouse.down();await dp.page.mouse.move(cx+d,cy,{steps:8});await dp.page.mouse.up();await dp.page.waitForTimeout(600);};
+   await pullBy(-40);assert.equal(await picked(),'Garage','small pull springs back');
+   await pullBy(-220);assert.equal(await picked(),'Director','pull left: next card');
+   await pullBy(220);assert.equal(await picked(),'Garage','pull right: card before');
+   await dp.page.getByRole('tab',{name:/Used car/}).click();await dp.page.waitForTimeout(600);assert.equal(await picked(),'Used car','tap a side card');}
   await dp.page.getByRole('tab',{name:/Director/}).click();
   const card=dp.page.locator('section[aria-label="Director pay"]');
   const uc=card.getByLabel('Director Sample used car (RM)'),gar=card.getByLabel('Director Sample garage (RM)');
