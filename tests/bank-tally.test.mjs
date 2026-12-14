@@ -22,6 +22,8 @@ test('groups: cash, card and personal transfers are customer money; loan dealers
   assert.equal(T.lineTitle('TSFR FUND CR-ATM/EFT- NO:972554XXXXXX6918 SAMPLE NAMEFINAL PAYMENT X'), 'SAMPLE NAMEFINAL PAYMENT X', 'capitals all the way: kept, cut at 40');
   assert.equal(T.lineTitle('DUITNOW QR CR- NO:012702SAMPLE PERSON AUTODREAMQR REF NO:59931083'), 'SAMPLE PERSON');
   assert.equal(T.lineTitle('DUITNOW QR CR- NO:000000QR PAYMENTQR REF NO:37074245 AUTODREAMSAMPLE BUYER BIN MOH'), 'SAMPLE BUYER BIN MOH');
+  assert.equal(T.lineTitle('DUITNOW TRSF CR 111919 SAMPLE PERSON DEPOSIT FOR CAR 20260306UOVBMYKL010ORM02928897'), 'SAMPLE PERSON', 'older statement style');
+  assert.equal(T.lineTitle('TSFR FUND CR-ATM/EFT 938475 3142XXXXXX SAMPLE NAME BIN ALI FUND TRANSFER'), 'SAMPLE NAME BIN ALI');
 });
 
 test('suggest: same amount same day first, then same-day money that adds up', () => {

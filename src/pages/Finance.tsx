@@ -21,7 +21,7 @@ import AccountingEntries, { type EntryProblem } from '../components/AccountingEn
 import AccountingRepairTools from '../components/AccountingRepairTools';
 import MoneyIn from '../components/MoneyIn';
 import ShortOver from '../components/ShortOver';
-import BankTally from '../components/BankTally';
+import Tally from '../components/Tally';
 
 type Tab = 'check' | 'overview' | 'payments' | 'banks' | 'balance_sheet' | 'ledger';
 const TABS: { key: Tab; label: string }[] = [
@@ -128,7 +128,7 @@ export default function Finance() {
       {tab === 'check' && (() => {
         const see = (v: string | null) => setParams((previous) => { const p = new URLSearchParams(previous); if (v) p.set('see', v); else p.delete('see'); return p; });
         return params.get('see') === 'gaps' ? <ShortOver onClose={() => see(null)} />
-          : params.get('see') === 'tally' ? <BankTally onClose={() => see(null)} />
+          : params.get('see') === 'tally' ? <Tally onClose={() => see(null)} />
           : <MoneyIn onGaps={() => see('gaps')} onTally={() => see('tally')} />;
       })()}
 

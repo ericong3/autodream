@@ -8,7 +8,7 @@ const PNG=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]);
 function fixture(role){
  const user={id:'private-user',username:'staff',name:'Sample',password:bcrypt.hashSync('sample-password',4),role,business_access:role==='director'?'both':'used_car',enabled:true,registration_status:'active'};
  const sessions=new Map(),calls=[],uploads=[],limits=[];
- const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},car_money:{carId:'car-1',owed:[],money:[]},gaps:{cars:[]},bank_money:{money:[]},gap_answer:{carId:'car-1',answer:{kind:'remind'}},gap_undo:{carId:'car-1',undone:true},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
+ const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},car_money:{carId:'car-1',owed:[],money:[]},gaps:{cars:[]},bank_money:{money:[]},tally:{claims:[],marks:[]},tally_mark:{mark:{kind:'same'}},tally_undo:{undone:true},tally_reject:{mark:{kind:'reject'}},gap_answer:{carId:'car-1',answer:{kind:'remind'}},gap_undo:{carId:'car-1',undone:true},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
  const refuse={};
  const repo={findUserByUsername:async()=>user,findUserById:async()=>user,createSession:async s=>sessions.set(s.tokenHash,s),findSession:async h=>sessions.get(h),touchSession:async()=>{},deleteSession:async h=>sessions.delete(h),deleteExpiredSessions:async()=>{},
   throttleHit:async(key,count,windowSeconds)=>{limits.push({key,count,windowSeconds});return {allowed:true};},throttleClear:async()=>{},
@@ -171,4 +171,34 @@ test('Bank tally money list: Director and admin read only',async()=>{
  assert.match(sql,/if p_action<>'bank_money' then return uc_payment_claim_before_bank_money/);
  assert.match(sql,/where not m\.before_opening/);
  assert.doesNotMatch(sql,/\b(insert|update|delete)\s/i);
+});
+
+test('Tally: Director answers, admin reads, salesman blocked; checks before the database',async()=>{
+ const cid='11111111-2222-4333-8444-555555555555';
+ const s=fixture('salesperson'),sc=await s.login();
+ assert.equal((await s.call({scope,action:'tally'},sc)).status,403);
+ const a=fixture('admin'),ac=await a.login();
+ assert.equal((await a.call({scope,action:'tally'},ac)).status,200);
+ assert.equal((await a.call({scope,action:'tally_mark',claimId:cid,kind:'same',lineId:'bc-1'},ac)).status,403,'admin cannot answer');
+ const d=fixture('director'),dc=await d.login();
+ d.limits.length=0;assert.equal((await d.call({scope,action:'tally'},dc)).status,200);
+ assert.equal(d.limits.find(l=>l.key.startsWith('claims:')).count,600,'the list is a read');
+ assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'same',lineId:'bc-11223344-2026-07-06-i901000-1'},dc)).status,200);
+ assert.deepEqual(d.calls.at(-1).args,{p_actor:'private-user',p_action:'tally_mark',p_data:{claimId:cid,kind:'same',lineId:'bc-11223344-2026-07-06-i901000-1'}});
+ assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'same'},dc)).status,400,'same needs a line');
+ assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'wait'},dc)).status,400,'wait needs why');
+ assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'wait',why:'Garage account'},dc)).status,200);
+ assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'other',why:'x'},dc)).status,400);
+ assert.equal((await d.call({scope,action:'tally_mark',claimId:'nope',kind:'wait',why:'x'},dc)).status,400);
+ assert.equal((await d.call({scope,action:'tally_reject',claimId:cid,reason:' '},dc)).status,400,'reject needs a reason');
+ assert.equal((await d.call({scope,action:'tally_reject',claimId:cid,reason:'Wrong amount'},dc)).status,200);
+ assert.equal((await d.call({scope,action:'tally_undo',id:cid},dc)).status,200);
+ assert.equal((await d.call({scope,action:'tally_undo',id:cid,x:1},dc)).status,400);
+ const sql=readFileSync(new URL('../supabase/migrations/20261214000000_tally_marks.sql',import.meta.url),'utf8');
+ assert.match(sql,/return uc_payment_claim_before_tally\(p_actor,p_action,p_data\)/);
+ assert.match(sql,/uc_payment_claim_before_tally\(p_actor,'undo'/,'reject undoes the money the normal way');
+ assert.match(sql,/uc_payment_claim_before_tally\(p_actor,'send_back'/,'reject goes back to the salesman');
+ assert.match(sql,/LINE_TOO_SMALL/);
+ assert.match(sql,/enable row level security/);
+ assert.doesNotMatch(sql,/update bank_transactions|insert into bank_transactions|journal/i,'a tally answer never changes the bank line or the books');
 });

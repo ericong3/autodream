@@ -37,6 +37,16 @@ export function lineTitle(text: string): string {
   // DuitNow QR: "...QR REF NO:123 AUTODREAM<NAME>" or "<NAME> AUTODREAMQR REF NO:123".
   const qr = /AUTODREAM([A-Z][A-Z .@'&/-]{3,})$/.exec(text)?.[1];
   if (qr && !/^QR\b/.test(qr)) return qr.trim().slice(0, 40);
+  // Older statements: "DUITNOW TRSF CR 111919 NAME THEIR WORDS 2026...REF" (no "NO:"), all in capitals.
+  const old = /^(?:DUITNOW (?:TRSF|QR(?: RPP)?) CR|TSFR FUND CR-ATM\/EFT|DEP-ECP)\s+\d+\s+(?:\d+X{3,}\d*\s+)?(.*)$/.exec(text)?.[1];
+  if (old && !/NO:/.test(text)) {
+    const words: string[] = [];
+    for (const w of old.replace(/\s*AUTODREAM.*$/, '').split(/\s+/)) {
+      if (!w || /^\d{6,}/.test(w) || (words.length >= 2 && /^(FUND|DEPOSIT|PAYMENT|PAY|BALANCE|BOOKING|CREDIT|TRANSFER|FINAL|DOWNPAYMENT|DP|REF)$/.test(w))) break;
+      words.push(w);
+    }
+    if (words.length) return words.join(' ').slice(0, 40);
+  }
   const after = (/NO:\s?\d+(?:X{4,}\d+)?\s?(.*)$/.exec(text)?.[1] ?? text).replace(/\s*AUTODREAM.*$/, '');
   const words: string[] = [];
   for (const w of after.split(/\s+/)) { if (!w || /[a-z]/.test(w)) break; words.push(w); }

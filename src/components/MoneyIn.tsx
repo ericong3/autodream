@@ -210,9 +210,9 @@ export default function MoneyIn({ onGaps, onTally }: { onGaps?: () => void; onTa
         </div>
         {onGaps && <GapsBox onOpen={onGaps} />}
         {onTally ? <div className="mi-g mi-big">
-          <span className="mi-mut">Bank tally</span>
+          <span className="mi-mut">Tally</span>
           <b>⇄</b>
-          <span className="mi-mut">Bank lines vs app</span>
+          <span className="mi-mut">Receipts vs bank</span>
           <button type="button" className="mi-go" onClick={onTally}>Open</button>
         </div> : <div className="mi-g mi-big mi-soon">
           <span className="mi-mut">Money out</span>

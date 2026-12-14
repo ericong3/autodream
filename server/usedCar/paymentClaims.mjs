@@ -10,9 +10,9 @@ import {decodeProof,cleanFileName} from './investorActivation.mjs';
 export const SCOPE='payment_claims';
 const BODY_MAX=4096,UPLOAD_BODY_MAX=2_100_000;
 export const FIELDS={submit:['carId','piece','amountCents','paidOn','method','note','requestId','fileName','mimeType','base64'],mine:[],waiting:[],list:['carId'],car_money:['carId'],
- gaps:[],bank_money:[],gap_answer:['carId','kind','note','leftCents'],gap_undo:['carId'],
+ gaps:[],bank_money:[],tally:[],tally_mark:['claimId','kind','lineId','why'],tally_undo:['id'],tally_reject:['claimId','reason'],gap_answer:['carId','kind','note','leftCents'],gap_undo:['carId'],
  confirm:['id','bankAccountId','bankReference','receivedOn'],send_back:['id','reason'],undo:['id','reason'],open_slip:['id']};
-const READ_ONLY=new Set(['mine','waiting','list','open_slip','car_money','gaps','bank_money']);
+const READ_ONLY=new Set(['mine','waiting','list','open_slip','car_money','gaps','bank_money','tally']);
 const GAP_SHORT=['remind','monthly','deal'],GAP_OVER=['slip','deal','refund','keep'];
 const PIECES=['deposit','down','balance','other'],METHODS=['transfer','card','cash'];
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -36,6 +36,10 @@ const ERRORS={
  MONEY_ALREADY_MATCHED:[409,'This money is already used on the car. Undo it on the car first.'],
  MONEY_HAS_DEDUCTIONS:[409,'This money has loan deductions. Undo it on the car.'],
  MONEY_HAS_NOTES:[409,'This money has a note from the admin. Undo it on the car.'],
+ NOT_CONFIRMED:[409,'This receipt is not approved any more. Reload the page.'],
+ ALREADY_ANSWERED:[409,'Already answered. Reload the page.'],
+ LINE_NOT_MONEY_IN:[409,'That bank line is not money in. Pick another one.'],
+ LINE_TOO_SMALL:[409,'That bank line is already full. Pick another one.'],
 };
 export function claimError(error){
  const message=String(error?.message??'');
@@ -61,8 +65,9 @@ export function validateClaim(user,action,data){
  const salesman=user.role==='salesperson',director=user.role==='director';
  if(['submit','mine'].includes(action)&&!salesman)throw new ApiError(403,'FORBIDDEN','Only the salesman keys customer payments.');
  if(['confirm','send_back','undo'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director confirms payments.');
+ if(['tally_mark','tally_undo','tally_reject'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director answers this.');
  if(['gap_answer','gap_undo'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director answers this.');
- if(['waiting','list','car_money','gaps','bank_money'].includes(action)&&!['director','admin'].includes(user.role))throw new ApiError(403,'FORBIDDEN','Only the Director or admin can see this.');
+ if(['waiting','list','car_money','gaps','bank_money','tally'].includes(action)&&!['director','admin'].includes(user.role))throw new ApiError(403,'FORBIDDEN','Only the Director or admin can see this.');
  if(action==='open_slip'&&!['director','admin','salesperson'].includes(user.role))throw new ApiError(403,'FORBIDDEN','You cannot open this slip.');
  if(action==='submit'){
   if(typeof data.carId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(data.carId))throw invalid('Open the car again.');
@@ -82,7 +87,14 @@ export function validateClaim(user,action,data){
   if(data.note!==undefined&&(typeof data.note!=='string'||data.note.length>300))throw invalid('Keep the note under 300 characters.');
   if(data.kind==='keep'&&!(typeof data.note==='string'&&data.note.trim()))throw invalid('Say why the money is kept.');
  }
- if(['confirm','send_back','undo','open_slip'].includes(action)&&!uuid(data.id))throw invalid('Reload the list.');
+ if(['confirm','send_back','undo','open_slip','tally_undo'].includes(action)&&!uuid(data.id))throw invalid('Reload the list.');
+ if(['tally_mark','tally_reject'].includes(action)&&!uuid(data.claimId))throw invalid('Reload the page.');
+ if(action==='tally_mark'){
+  if(data.kind==='same'){if(typeof data.lineId!=='string'||!/^[A-Za-z0-9_.:-]{1,200}$/.test(data.lineId)||data.why!==undefined)throw invalid('Pick the bank line.');}
+  else if(data.kind==='wait'){if(data.lineId!==undefined||typeof data.why!=='string'||!data.why.trim()||data.why.length>300)throw invalid('Say why.');}
+  else throw invalid('Reload the page.');
+ }
+ if(action==='tally_reject'&&(typeof data.reason!=='string'||!data.reason.trim()||data.reason.length>300))throw invalid('Say why it is rejected.');
  if(action==='confirm'){
   if(!uuid(data.bankAccountId))throw invalid(ERRORS.BANK_REQUIRED[1]);
   if(data.bankReference!==undefined&&(typeof data.bankReference!=='string'||data.bankReference.length>200))throw invalid('Check the bank reference.');
