@@ -1,6 +1,6 @@
 // Accounting > To check > Tally (Director). One approved receipt at a time, next to the bank
 // statement line that received it. The app suggests a line only when exactly one fits; the
-// Director presses ✓ Same, or No: pick another line, not in bank yet, or reject (the receipt
+// Director presses ✓ Same, or No: pick another line (or tick several lines that together add up), not in bank yet, or reject (the receipt
 // is undone the normal way and goes back to the salesman). Same / Waiting only save the
 // answer (no money, no books); Undo takes it off again. The slip is shown and zoomed in place.
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -10,7 +10,7 @@ import { claimRequest, METHOD_LABEL, PIECE_LABEL, type PaymentClaim } from '../l
 import { loadLines } from '../lib/bankCheckLines';
 import { lineTitle } from '../lib/bankTally';
 import { dealCustomerOf } from '../lib/customerMoney';
-import { answers, daysFrom, lineRoom, monthOf, pickList, queue, sameAmountCount, suggestLine, tallyMonths, type InLine, type TallyMark } from '../lib/tally';
+import { answers, daysFrom, lineRoom, markLines, monthOf, pickList, queue, sameAmountCount, suggestLine, suggestPair, tallyMonths, ticksFit, type InLine, type TallyMark } from '../lib/tally';
 import './tally.css';
 
 const rm = (c: number) => formatCents(Math.abs(c)).replace('RM ', '');
@@ -30,7 +30,8 @@ export default function Tally({ onClose }: { onClose: () => void }) {
   const linesQ = useInvestorQuery(me ? `tally-lines:${me.id}` : null, async () => { const r = await loadLines(); return [...r.history, ...r.lines]; });
   const [month, setMonth] = useState('');
   const [sheet, setSheet] = useState<Sheet>(null);
-  const [chosen, setChosen] = useState<{ claimId: string; lineId: string } | null>(null);
+  const [chosen, setChosen] = useState<{ claimId: string; lineIds: string[] } | null>(null);
+  const [ticks, setTicks] = useState<string[]>([]);
   const [pickQ, setPickQ] = useState(''), [why, setWhy] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [toast, setToast] = useState<{ text: string; markId?: string } | null>(null);
   const [slip, setSlip] = useState<Slip | null>(null);
@@ -65,7 +66,11 @@ export default function Tally({ onClose }: { onClose: () => void }) {
   const listOf = (kind: 'same' | 'wait') => inMonth.filter((c) => byClaim.get(c.id)?.kind === kind);
   const rejectedHere = inMonth.filter((c) => rejected.has(c.id));
 
-  const line = r ? (chosen?.claimId === r.id ? lineById.get(chosen.lineId) ?? null : suggestLine(r, inLines, room)) : null;
+  // The bank line(s) shown: the Director's pick, else the app's suggestion (one line, or one pair that adds up).
+  const shown: InLine[] = !r ? [] : chosen?.claimId === r.id ? chosen.lineIds.map((id) => lineById.get(id)).filter((l): l is InLine => !!l)
+    : (() => { const one = suggestLine(r, inLines, room); if (one) return [one]; const two = suggestPair(r, inLines, room); return two ? [...two] : []; })();
+  const line = shown.length === 1 ? shown[0] : null;
+  const several = shown.length > 1;
   const sameCount = r ? sameAmountCount(r, inLines, room) : 0;
   const car = r ? cars.find((c) => c.id === r.carId) : undefined;
   const buyer = car ? dealCustomerOf(car, customers) : undefined;
@@ -93,8 +98,8 @@ export default function Tally({ onClose }: { onClose: () => void }) {
     catch (e) { setError(errText(e)); }
     finally { setBusy(false); }
   };
-  const same = (c: PaymentClaim, l: InLine) => run(async () => {
-    const x = await claimRequest<{ mark: TallyMark }>('tally_mark', { claimId: c.id, kind: 'same', lineId: l.id });
+  const same = (c: PaymentClaim, ls: InLine[]) => run(async () => {
+    const x = await claimRequest<{ mark: TallyMark }>('tally_mark', ls.length === 1 ? { claimId: c.id, kind: 'same', lineId: ls[0].id } : { claimId: c.id, kind: 'same', lineIds: ls.map((l) => l.id) });
     say(`✓ ${c.carPlate ?? ''} · ${rm(c.amountCents)} same`, x.mark.id);
   });
   const wait = (c: PaymentClaim) => run(async () => {
@@ -106,7 +111,8 @@ export default function Tally({ onClose }: { onClose: () => void }) {
     say(`${c.carPlate ?? ''} · back to ${c.submittedBy ?? 'the salesman'}`);
   });
   const undo = (markId: string) => run(async () => { await claimRequest('tally_undo', { id: markId }); setToast(null); });
-  const openSheet = (s: Sheet) => { setError(''); setWhy(''); setPickQ(''); setSheet(s); };
+  const openSheet = (s: Sheet) => { setError(''); setWhy(''); setPickQ(''); if (s === 'pick') setTicks(chosen && r && chosen.claimId === r.id ? chosen.lineIds : []); setSheet(s); };
+  const ago = (paid: string, d: string) => { const n = daysFrom(paid, d); return n === 0 ? 'Same day' : `${Math.abs(n)} day${Math.abs(n) > 1 ? 's' : ''} ${n > 0 ? 'later' : 'before'}`; };
   const moveMonth = (d: number) => { const i = months.indexOf(month) + d; if (i >= 0 && i < months.length) { setMonth(months[i]); setChosen(null); } };
 
   if (tallyQ.error) return <div className="tl"><p className="tl-err" role="alert">{tallyQ.error.message}</p><button type="button" className="tl-back" onClick={onClose}>‹ To check</button></div>;
@@ -162,12 +168,19 @@ export default function Tally({ onClose }: { onClose: () => void }) {
               {daysFrom(r.paidOn, line.date) === 0 ? <span>Same day</span> : <span className="w">{Math.abs(daysFrom(r.paidOn, line.date))} day{Math.abs(daysFrom(r.paidOn, line.date)) > 1 ? 's' : ''} {daysFrom(r.paidOn, line.date) > 0 ? 'later' : 'before'}</span>}
               {chosen?.claimId === r.id && <span className="w">You picked</span>}
             </div>
+          </> : several ? <>
+            <div className="tl-amt">{rm(shown.reduce((s, l) => s + l.cents, 0))}</div>
+            <div className="tl-parts">{shown.map((l) => <div key={l.id}><span><b>{l.who ?? lineTitle(l.text)}</b><small>{day(l.date)} · {ago(r.paidOn, l.date)}</small></span><span className="tl-a">{rm(l.cents)}</span></div>)}</div>
+            <div className="tl-tags">
+              {shown.reduce((s, l) => s + l.cents, 0) === r.amountCents ? <span>{shown.length} lines add up</span> : <span className="w">Parts of bigger lines</span>}
+              {chosen?.claimId === r.id && <span className="w">You picked</span>}
+            </div>
           </> : sameCount > 1
             ? <><div className="tl-none o">{sameCount} bank lines have {rm(r.amountCents)}</div><div className="tl-sub">Pick the right one</div></>
             : <><div className="tl-none">Not found in the bank</div><div className="tl-sub">{lastBankDay && r.paidOn > lastBankDay ? `Bank lines in the app go to ${day(lastBankDay)}` : 'No bank line with this amount'}</div></>}
         </div>
         {director ? <div className="tl-acts">
-          {line ? <><button type="button" className="tl-no" disabled={busy} onClick={() => openSheet('no')}>No</button><button type="button" className="tl-yes" disabled={busy} onClick={() => void same(r, line)}>{busy ? 'Saving…' : '✓ Same'}</button></>
+          {shown.length ? <><button type="button" className="tl-no" disabled={busy} onClick={() => openSheet('no')}>No</button><button type="button" className="tl-yes" disabled={busy} onClick={() => void same(r, shown)}>{busy ? 'Saving…' : '✓ Same'}</button></>
             : <><button type="button" className="tl-no" disabled={busy} onClick={() => openSheet('no')}>Other</button><button type="button" className="tl-yes" disabled={busy} onClick={() => openSheet('pick')}>Pick bank line</button></>}
         </div> : <p className="tl-mut">Only the Director answers.</p>}
         {error && !sheet && <p className="tl-err" role="alert">{error}</p>}
@@ -183,21 +196,34 @@ export default function Tally({ onClose }: { onClose: () => void }) {
     {sheet && <div className="tl-veil" onClick={(e) => { if (e.target === e.currentTarget && !busy) setSheet(null); }}>
       <div className="tl-glass tl-sheet" role="dialog" aria-label="Tally">
         {sheet === 'no' && r && <>
-          <h2>{line ? 'Not this bank line?' : 'What now?'}</h2><p className="tl-m">{r.carPlate} · {rm(r.amountCents)}</p>
-          <button type="button" className="tl-opt" onClick={() => openSheet('pick')}><span className="tl-ic">⇄</span><span><b>Pick another bank line</b><small>The money is in the bank, wrong line shown</small></span></button>
+          <h2>{shown.length ? 'Not this bank line?' : 'What now?'}</h2><p className="tl-m">{r.carPlate} · {rm(r.amountCents)}</p>
+          <button type="button" className="tl-opt" onClick={() => openSheet('pick')}><span className="tl-ic">⇄</span><span><b>Pick another bank line</b><small>One line, or tick several that add up</small></span></button>
           <button type="button" className="tl-opt" onClick={() => openSheet('wait')}><span className="tl-ic">⏳</span><span><b>Not in bank yet</b><small>Keep it waiting</small></span></button>
           <button type="button" className="tl-opt red" onClick={() => openSheet('reject')}><span className="tl-ic">↩</span><span><b>Reject this payment</b><small>Back to {r.submittedBy ?? 'the salesman'} to send a correct one</small></span></button>
         </>}
         {sheet === 'pick' && r && (() => {
-          const list = pickList(r, inLines, room, pickQ, day);
+          // Ticked lines stay on the list while searching.
+          const found = pickList(r, inLines, room, pickQ, day);
+          const list = [...ticks.map((id) => lineById.get(id)).filter((l): l is InLine => !!l && !found.some((f) => f.id === l.id)), ...found];
+          const fit = ticksFit(r, ticks, room);
+          const gap = r.amountCents - fit.sum;
+          const toggle = (id: string) => setTicks((t) => t.includes(id) ? t.filter((x) => x !== id) : t.length >= 6 ? t : [...t, id]);
           return <>
             <button type="button" className="tl-backs" onClick={() => openSheet('no')}>‹ Back</button>
             <h2>Pick the bank line</h2><p className="tl-m">{pickQ ? 'Search' : 'Near the date'} · {r.carPlate} {rm(r.amountCents)} · {day(r.paidOn)}</p>
             <input className="tl-field" placeholder="Search amount, name or date" value={pickQ} onChange={(e) => setPickQ(e.target.value)} autoFocus />
-            {list.map((l) => <button type="button" key={l.id} className="tl-row" onClick={() => { setChosen({ claimId: r.id, lineId: l.id }); setSheet(null); }}>
-              <span><b>{l.who ?? lineTitle(l.text)}</b><small>{day(l.date)}{l.cents !== r.amountCents ? <> · <em>{(room.get(l.id) ?? 0) < l.cents ? `${rm(room.get(l.id) ?? 0)} left of ${rm(l.cents)}` : 'bigger line'}</em></> : null}</small></span>
-              <span className="tl-a">{rm(l.cents)}</span></button>)}
+            {list.map((l) => {
+              const free = room.get(l.id) ?? 0, on = ticks.includes(l.id);
+              return <button type="button" key={l.id} className={`tl-row tl-tick${on ? ' on' : ''}`} aria-pressed={on} onClick={() => toggle(l.id)}>
+                <i className="tl-box">{on ? '✓' : ''}</i>
+                <span><b>{l.who ?? lineTitle(l.text)}</b><small>{day(l.date)}{free < l.cents ? <> · <em>{rm(free)} left of {rm(l.cents)}</em></> : l.cents > r.amountCents ? <> · <em>bigger line</em></> : null}</small></span>
+                <span className="tl-a">{rm(free < l.cents ? free : l.cents)}</span></button>;
+            })}
             {!list.length && <p className="tl-m">Nothing found · try another amount</p>}
+            <div className="tl-sum">
+              <span>{ticks.length ? <>Ticked <b>{rm(fit.sum)}</b> of {rm(r.amountCents)}{!fit.ok && ticks.length > 1 ? <em>{gap > 0 ? ` · ${rm(gap)} short` : ` · ${rm(-gap)} too much`}</em> : !fit.ok ? <em> · too small</em> : null}</> : <>Tick one line, or several that add up to {rm(r.amountCents)}</>}</span>
+              <button type="button" className="tl-go" disabled={!fit.ok} onClick={() => { setChosen({ claimId: r.id, lineIds: ticks }); setSheet(null); }}>{ticks.length > 1 ? `Use ${ticks.length} lines` : 'Use this line'}</button>
+            </div>
           </>;
         })()}
         {sheet === 'wait' && r && <>
@@ -223,9 +249,9 @@ export default function Tally({ onClose }: { onClose: () => void }) {
             {error && <p className="tl-err" role="alert">{error}</p>}
             {list.map((c) => {
               const m = sheet === 'rejected' ? rejected.get(c.id)! : byClaim.get(c.id)!;
-              const l = m.lineId ? lineById.get(m.lineId) : undefined;
+              const ls = m.kind === 'same' ? markLines(m, claims).map((x) => lineById.get(x.lineId)).filter((l): l is InLine => !!l) : [];
               return <div key={c.id} className="tl-row">
-                <span><b>{c.carPlate} · {c.submittedBy}</b><small>{l ? `= ${l.who ?? lineTitle(l.text)} · ${day(l.date)}` : m.why}</small></span>
+                <span><b>{c.carPlate} · {c.submittedBy}</b><small>{ls.length ? '= ' + ls.map((l) => `${l.who ?? lineTitle(l.text)} · ${day(l.date)}`).join(' + ') : m.why}</small></span>
                 <span className="tl-rowr"><span className="tl-a">{rm(c.amountCents)}</span>{sheet !== 'rejected' && director && <button type="button" className="tl-small" disabled={busy} onClick={() => void undo(m.id)}>Undo</button>}</span>
               </div>;
             })}

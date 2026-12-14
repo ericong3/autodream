@@ -186,6 +186,15 @@ test('Tally: Director answers, admin reads, salesman blocked; checks before the 
  assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'same',lineId:'bc-11223344-2026-07-06-i901000-1'},dc)).status,200);
  assert.deepEqual(d.calls.at(-1).args,{p_actor:'private-user',p_action:'tally_mark',p_data:{claimId:cid,kind:'same',lineId:'bc-11223344-2026-07-06-i901000-1'}});
  assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'same'},dc)).status,400,'same needs a line');
+ assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'same',lineIds:['bc-a','bc-b']},dc)).status,200,'several lines');
+ assert.deepEqual(d.calls.at(-1).args.p_data,{claimId:cid,kind:'same',lineIds:['bc-a','bc-b']});
+ assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'same',lineIds:['bc-a']},dc)).status,400,'at least 2');
+ assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'same',lineIds:['bc-a','bc-a']},dc)).status,400,'no line twice');
+ assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'same',lineId:'bc-a',lineIds:['bc-a','bc-b']},dc)).status,400,'one or several, not both');
+ assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'wait',why:'x',lineIds:['bc-a','bc-b']},dc)).status,400);
+ const split=readFileSync(new URL('../supabase/migrations/20261214010000_tally_split.sql',import.meta.url),'utf8');
+ assert.match(split,/LINES_DO_NOT_ADD_UP/);
+ assert.doesNotMatch(split,/update bank_transactions|insert into bank_transactions|journal/i,'still never changes the bank line or the books');
  assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'wait'},dc)).status,400,'wait needs why');
  assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'wait',why:'Garage account'},dc)).status,200);
  assert.equal((await d.call({scope,action:'tally_mark',claimId:cid,kind:'other',why:'x'},dc)).status,400);

@@ -4,7 +4,8 @@
 import type { PaymentClaim } from './paymentClaims';
 
 export type TallyKind = 'same' | 'wait' | 'reject';
-export type TallyMark = { id: string; claimId: string; kind: TallyKind; lineId: string | null; why: string | null; by: string | null; at: string };
+/** `lines`: the bank lines that received a Same receipt and how much of each (one or several). */
+export type TallyMark = { id: string; claimId: string; kind: TallyKind; lineId: string | null; lines?: { lineId: string; cents: number }[]; why: string | null; by: string | null; at: string };
 /** A money-in line of the bank statement. */
 export type InLine = { id: string; date: string; cents: number; text: string; who?: string };
 
@@ -30,12 +31,25 @@ export function answers(marks: TallyMark[]): { byClaim: Map<string, TallyMark>; 
   return { byClaim, rejected };
 }
 
+/** The bank lines (and cents of each) a Same answer used. */
+export function markLines(m: TallyMark, claims: PaymentClaim[]): { lineId: string; cents: number }[] {
+  if (m.lines?.length) return m.lines;
+  const c = claims.find((x) => x.id === m.claimId);
+  return m.lineId && c ? [{ lineId: m.lineId, cents: c.amountCents }] : [];
+}
+
 /** Money still free on each bank line: the line minus the receipts already marked Same on it. */
 export function lineRoom(lines: InLine[], marks: TallyMark[], claims: PaymentClaim[]): Map<string, number> {
-  const amount = new Map(claims.map((c) => [c.id, c.amountCents]));
   const room = new Map(lines.map((l) => [l.id, l.cents]));
-  for (const m of marks) if (m.kind === 'same' && m.lineId && room.has(m.lineId)) room.set(m.lineId, room.get(m.lineId)! - (amount.get(m.claimId) ?? 0));
+  for (const m of marks) if (m.kind === 'same') for (const x of markLines(m, claims)) if (room.has(x.lineId)) room.set(x.lineId, room.get(x.lineId)! - x.cents);
   return room;
+}
+
+/** Can these ticked lines take the receipt? One line: enough room. Several: their free money adds up exactly. */
+export function ticksFit(c: PaymentClaim, ids: string[], room: Map<string, number>): { sum: number; ok: boolean } {
+  const sum = ids.reduce((s, id) => s + Math.max(room.get(id) ?? 0, 0), 0);
+  const ok = ids.length === 1 ? sum >= c.amountCents : ids.length >= 2 && ids.length <= 6 && sum === c.amountCents && ids.every((id) => (room.get(id) ?? 0) > 0);
+  return { sum, ok };
 }
 
 /** Receipts of this month still to check, oldest payment first. */
@@ -55,18 +69,35 @@ export function suggestLine(c: PaymentClaim, lines: InLine[], room: Map<string, 
   return fits.length === 1 ? fits[0] : null;
 }
 
+/**
+ * Two untouched lines, 0–3 days after the payment, that add up exactly to the receipt
+ * (e.g. cash 46,000.00 + transfer 47.58). Only when exactly ONE such pair exists and no single line fits.
+ */
+export function suggestPair(c: PaymentClaim, lines: InLine[], room: Map<string, number>): [InLine, InLine] | null {
+  if (sameAmount(c, lines, room).length) return null;
+  const near = lines.filter((l) => l.cents < c.amountCents && room.get(l.id) === l.cents && daysFrom(c.paidOn, l.date) >= 0 && daysFrom(c.paidOn, l.date) <= 3);
+  let found: [InLine, InLine] | null = null;
+  for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) {
+    if (near[i].cents + near[j].cents !== c.amountCents) continue;
+    if (found) return null;
+    found = [near[i], near[j]];
+  }
+  return found;
+}
+
 /** Why there is no suggestion: several lines have this amount, or none. */
 export function sameAmountCount(c: PaymentClaim, lines: InLine[], room: Map<string, number>): number {
   return lines.filter((l) => l.cents === c.amountCents && room.get(l.id) === l.cents && Math.abs(daysFrom(c.paidOn, l.date)) <= 14).length;
 }
 
 /**
- * Lines the Director can pick for this receipt: money-in lines with enough room left.
+ * Lines the Director can tick for this receipt: money-in lines with money left (a line smaller
+ * than the receipt can be ticked together with others).
  * No search: from 7 days before to 14 days after the payment, same amount first, then nearest.
  * Search: amount ("9010", "9,010.00"), a word on the line, or a day ("6 Jul").
  */
 export function pickList(c: PaymentClaim, lines: InLine[], room: Map<string, number>, query: string, dayLabel: (d: string) => string): InLine[] {
-  const free = lines.filter((l) => (room.get(l.id) ?? 0) >= c.amountCents);
+  const free = lines.filter((l) => (room.get(l.id) ?? 0) > 0);
   const q = query.trim().toLowerCase();
   if (q) {
     const digits = q.replace(/[,\s]/g, '');

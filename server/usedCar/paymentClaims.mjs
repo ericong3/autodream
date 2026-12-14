@@ -10,7 +10,7 @@ import {decodeProof,cleanFileName} from './investorActivation.mjs';
 export const SCOPE='payment_claims';
 const BODY_MAX=4096,UPLOAD_BODY_MAX=2_100_000;
 export const FIELDS={submit:['carId','piece','amountCents','paidOn','method','note','requestId','fileName','mimeType','base64'],mine:[],waiting:[],list:['carId'],car_money:['carId'],
- gaps:[],bank_money:[],tally:[],tally_mark:['claimId','kind','lineId','why'],tally_undo:['id'],tally_reject:['claimId','reason'],gap_answer:['carId','kind','note','leftCents'],gap_undo:['carId'],
+ gaps:[],bank_money:[],tally:[],tally_mark:['claimId','kind','lineId','lineIds','why'],tally_undo:['id'],tally_reject:['claimId','reason'],gap_answer:['carId','kind','note','leftCents'],gap_undo:['carId'],
  confirm:['id','bankAccountId','bankReference','receivedOn'],send_back:['id','reason'],undo:['id','reason'],open_slip:['id']};
 const READ_ONLY=new Set(['mine','waiting','list','open_slip','car_money','gaps','bank_money','tally']);
 const GAP_SHORT=['remind','monthly','deal'],GAP_OVER=['slip','deal','refund','keep'];
@@ -40,6 +40,7 @@ const ERRORS={
  ALREADY_ANSWERED:[409,'Already answered. Reload the page.'],
  LINE_NOT_MONEY_IN:[409,'That bank line is not money in. Pick another one.'],
  LINE_TOO_SMALL:[409,'That bank line is already full. Pick another one.'],
+ LINES_DO_NOT_ADD_UP:[409,'The ticked lines must add up to the receipt exactly.'],
 };
 export function claimError(error){
  const message=String(error?.message??'');
@@ -90,8 +91,14 @@ export function validateClaim(user,action,data){
  if(['confirm','send_back','undo','open_slip','tally_undo'].includes(action)&&!uuid(data.id))throw invalid('Reload the list.');
  if(['tally_mark','tally_reject'].includes(action)&&!uuid(data.claimId))throw invalid('Reload the page.');
  if(action==='tally_mark'){
-  if(data.kind==='same'){if(typeof data.lineId!=='string'||!/^[A-Za-z0-9_.:-]{1,200}$/.test(data.lineId)||data.why!==undefined)throw invalid('Pick the bank line.');}
-  else if(data.kind==='wait'){if(data.lineId!==undefined||typeof data.why!=='string'||!data.why.trim()||data.why.length>300)throw invalid('Say why.');}
+  const lineOk=(x)=>typeof x==='string'&&/^[A-Za-z0-9_.:-]{1,200}$/.test(x);
+  if(data.kind==='same'){
+   const one=data.lineId!==undefined,many=data.lineIds!==undefined;
+   if(one===many||data.why!==undefined)throw invalid('Pick the bank line.');
+   if(one&&!lineOk(data.lineId))throw invalid('Pick the bank line.');
+   if(many&&!(Array.isArray(data.lineIds)&&data.lineIds.length>=2&&data.lineIds.length<=6&&data.lineIds.every(lineOk)&&new Set(data.lineIds).size===data.lineIds.length))throw invalid('Tick 2 to 6 bank lines.');
+  }
+  else if(data.kind==='wait'){if(data.lineId!==undefined||data.lineIds!==undefined||typeof data.why!=='string'||!data.why.trim()||data.why.length>300)throw invalid('Say why.');}
   else throw invalid('Reload the page.');
  }
  if(action==='tally_reject'&&(typeof data.reason!=='string'||!data.reason.trim()||data.reason.length>300))throw invalid('Say why it is rejected.');
