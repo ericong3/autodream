@@ -6,7 +6,7 @@ import type { PaymentClaim } from './paymentClaims';
 export type TallyKind = 'same' | 'wait' | 'reject';
 export type TallyMark = { id: string; claimId: string; kind: TallyKind; lineId: string | null; why: string | null; by: string | null; at: string };
 /** A money-in line of the bank statement. */
-export type InLine = { id: string; date: string; cents: number; text: string };
+export type InLine = { id: string; date: string; cents: number; text: string; who?: string };
 
 const dayN = (d: string) => Math.round(Date.parse(d + 'T00:00:00Z') / 864e5);
 /** Days from a to b (b later = positive). */

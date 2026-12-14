@@ -28,7 +28,8 @@ try{
    row('L2','2026-07-05',500,'DUITNOW QR CR 601830 SAMPLE PERSON AUTODREAM',2,true),
    row('L3','2026-07-07',500,'DUITNOW TRSF CR 075229 SAMPLE WELLINTON FUND TRANSFER',3,true),
    row('L4','2026-07-10',10000,'DEP-CASH CDT 1854 020001',4,true),
-   row('L5','2026-07-16',39874.59,'DUITNOW TRSF CR 148402 SYARIKAT L M MOTOR',5,true)];
+   row('L5','2026-07-16',39874.59,'DUITNOW TRSF CR 148402 SYARIKAT L M MOTOR',5,true),
+   {...row('L6','2026-07-07',500,'DUITNOW TRSF CR 022413',6,true),details:{bankId:BANK,seq:6,history:true,who:'SAMPLE OLDSTYLE NAME',memo:'Booking'}}];
   const claims=[claim(1,'QBE 3621',901000,'2026-07-05','cash',1),claim(2,'QAA 1201',50000,'2026-07-05','transfer',2),claim(3,'BBB 4000',400000,'2026-07-09','cash',1),
    claim(4,'CCC 6000',600000,'2026-07-09','cash',2),claim(5,'QCL 2481',150000,'2026-07-08','card',1),claim(6,'SMD 7585',30000,'2026-07-11','transfer',1),claim(7,'AUG 1',20000,'2026-08-02','cash',1)];
   const marks=[];const sent=[];let n=0;
@@ -67,9 +68,10 @@ try{
   // 2) 500: two lines have 500 -> no guess; Director picks.
   await page.getByText('QAA 1201 · Sample Car').waitFor();
   await page.getByText('100%').waitFor();
-  await page.getByText('2 bank lines have 500.00').waitFor();
+  await page.getByText('3 bank lines have 500.00').waitFor();
   await page.getByRole('button',{name:'Pick bank line'}).click();
   const dlg=page.getByRole('dialog');
+  await dlg.getByRole('button',{name:/SAMPLE OLDSTYLE NAME/}).waitFor();
   await dlg.getByRole('button',{name:/SAMPLE WELLINTON/}).click();
   await page.getByText('You picked').waitFor();
   await page.getByText('2 days later').waitFor();

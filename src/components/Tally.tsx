@@ -37,7 +37,12 @@ export default function Tally({ onClose }: { onClose: () => void }) {
 
   const claims = useMemo(() => tallyQ.data?.claims ?? [], [tallyQ.data]);
   const marks = useMemo(() => tallyQ.data?.marks ?? [], [tallyQ.data]);
-  const inLines = useMemo<InLine[]>(() => (linesQ.data ?? []).filter((l) => l.cents > 0).map((l) => ({ id: l.id, date: l.date, cents: l.cents, text: l.text }))
+  const inLines = useMemo<InLine[]>(() => (linesQ.data ?? []).filter((l) => l.cents > 0).map((l) => {
+    // Older statements keep the sender and their words apart from the line type.
+    const d = l.details as { who?: string; memo?: string; ref?: string };
+    const text = [l.text, d.who, d.memo, d.ref].filter((x) => typeof x === 'string' && x.trim()).join(' ');
+    return { id: l.id, date: l.date, cents: l.cents, text, who: typeof d.who === 'string' && d.who.trim() ? d.who.trim() : undefined };
+  })
     .sort((a, b) => a.date.localeCompare(b.date)), [linesQ.data]);
   const lineById = useMemo(() => new Map(inLines.map((l) => [l.id, l])), [inLines]);
   const { byClaim, rejected } = useMemo(() => answers(marks), [marks]);
@@ -149,7 +154,7 @@ export default function Tally({ onClose }: { onClose: () => void }) {
             <div className="tl-amt">{rm(line.cents)}</div>
             <dl>
               <dt>Received</dt><dd>{day(line.date)}</dd>
-              <dt>From</dt><dd>{lineTitle(line.text)}</dd>
+              <dt>From</dt><dd>{line.who ?? lineTitle(line.text)}</dd>
               <dt>Line</dt><dd className="tl-raw">{line.text}</dd>
             </dl>
             <div className="tl-tags">
@@ -190,7 +195,7 @@ export default function Tally({ onClose }: { onClose: () => void }) {
             <h2>Pick the bank line</h2><p className="tl-m">{pickQ ? 'Search' : 'Near the date'} · {r.carPlate} {rm(r.amountCents)} · {day(r.paidOn)}</p>
             <input className="tl-field" placeholder="Search amount, name or date" value={pickQ} onChange={(e) => setPickQ(e.target.value)} autoFocus />
             {list.map((l) => <button type="button" key={l.id} className="tl-row" onClick={() => { setChosen({ claimId: r.id, lineId: l.id }); setSheet(null); }}>
-              <span><b>{lineTitle(l.text)}</b><small>{day(l.date)}{l.cents !== r.amountCents ? <> · <em>{(room.get(l.id) ?? 0) < l.cents ? `${rm(room.get(l.id) ?? 0)} left of ${rm(l.cents)}` : 'bigger line'}</em></> : null}</small></span>
+              <span><b>{l.who ?? lineTitle(l.text)}</b><small>{day(l.date)}{l.cents !== r.amountCents ? <> · <em>{(room.get(l.id) ?? 0) < l.cents ? `${rm(room.get(l.id) ?? 0)} left of ${rm(l.cents)}` : 'bigger line'}</em></> : null}</small></span>
               <span className="tl-a">{rm(l.cents)}</span></button>)}
             {!list.length && <p className="tl-m">Nothing found · try another amount</p>}
           </>;
@@ -220,7 +225,7 @@ export default function Tally({ onClose }: { onClose: () => void }) {
               const m = sheet === 'rejected' ? rejected.get(c.id)! : byClaim.get(c.id)!;
               const l = m.lineId ? lineById.get(m.lineId) : undefined;
               return <div key={c.id} className="tl-row">
-                <span><b>{c.carPlate} · {c.submittedBy}</b><small>{l ? `= ${lineTitle(l.text)} · ${day(l.date)}` : m.why}</small></span>
+                <span><b>{c.carPlate} · {c.submittedBy}</b><small>{l ? `= ${l.who ?? lineTitle(l.text)} · ${day(l.date)}` : m.why}</small></span>
                 <span className="tl-rowr"><span className="tl-a">{rm(c.amountCents)}</span>{sheet !== 'rejected' && director && <button type="button" className="tl-small" disabled={busy} onClick={() => void undo(m.id)}>Undo</button>}</span>
               </div>;
             })}
