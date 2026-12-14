@@ -468,11 +468,6 @@ export default function Payroll() {
     <div className="pr-page">
       <div className="pr-top">
         <h1 className="pr-title">Payroll</h1>
-        <div className="pr-monthnav">
-          <button type="button" aria-label="Previous month" onClick={() => { setMonth(shiftMonth(month, -1)); setSel(null); setSheetOpen(false); }}><ChevronLeft size={18} /></button>
-          <span aria-live="polite">{label}</span>
-          <button type="button" aria-label="Next month" onClick={() => { setMonth(shiftMonth(month, 1)); setSel(null); setSheetOpen(false); }}><ChevronRight size={18} /></button>
-        </div>
         {/* Staff buttons: kept in place (hidden) on other cards so the page does not jump. */}
         <span className={`pr-staff-bar ${view === 'uc' ? '' : 'is-hidden'}`} aria-hidden={view !== 'uc'}>
         {saved ? <span className="pr-chip pr-chip-gold"><LockIcon size={14} />{saved.mode === 'as_is' ? 'Locked as is' : 'Locked'}</span> : <span className="pr-chip pr-chip-grey">Draft</span>}
@@ -507,6 +502,14 @@ export default function Payroll() {
 
       <PayrollCarousel view={view} onChange={(v) => { setView(v); setSheetOpen(false); }}
         subs={{ uc: `${people.filter((p) => p.total > 0).length} staff`, garage: 'Coming soon', director: `${directors.length} ${directors.length === 1 ? 'director' : 'directors'}` }} />
+
+      <div className="pr-month-row">
+        <div className="pr-monthnav">
+          <button type="button" aria-label="Previous month" onClick={() => { setMonth(shiftMonth(month, -1)); setSel(null); setSheetOpen(false); }}><ChevronLeft size={18} /></button>
+          <span aria-live="polite">{label}</span>
+          <button type="button" aria-label="Next month" onClick={() => { setMonth(shiftMonth(month, 1)); setSel(null); setSheetOpen(false); }}><ChevronRight size={18} /></button>
+        </div>
+      </div>
 
       {view === 'garage' ? (
         <section className="pr-card pr-soon" aria-label="Garage payroll"><b>Garage payroll</b><span className="pr-muted">Coming soon</span></section>

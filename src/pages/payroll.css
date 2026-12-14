@@ -289,3 +289,21 @@
   .pr-dir.has-comm .pr-dir-row > :nth-child(6) { grid-area: gara; } .pr-dir.has-comm .pr-dir-row > :nth-child(7) { grid-area: total; }
   .pr-dir-comm { flex-direction: row !important; justify-content: space-between; align-items: center !important; }
 }
+/* Used car · Garage · Director: three fixed glass buttons, month picker under them */
+.pr-switch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; max-width: 720px; width: 100%; margin: 0 auto; }
+.pr-switch-btn {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-height: 76px; padding: 12px 18px;
+  border-radius: 22px; text-align: left; color: var(--pr-text); cursor: pointer; user-select: none; -webkit-user-drag: none; -webkit-tap-highlight-color: transparent;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.02));
+  -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: border-color .25s, box-shadow .25s, background .25s;
+}
+.pr-switch-btn:hover { border-color: rgba(234, 184, 32, 0.4); }
+.pr-switch-btn:focus-visible { outline: 2px solid var(--pr-gold); outline-offset: 2px; }
+.pr-switch-btn .pr-car-name { font-size: 18px; }
+.pr-switch-btn:not(.is-on) .pr-car-name { background: none; color: var(--pr-sub); }
+.pr-switch-btn.is-on { border-color: rgba(234, 184, 32, 0.65); background: linear-gradient(135deg, rgba(234, 184, 32, 0.16), rgba(255, 255, 255, 0.03)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 12px 36px -12px rgba(234, 184, 32, 0.4); }
+.pr-switch-btn.is-soon:not(.is-on) .pr-car-name { color: var(--pr-faint); }
+.pr-month-row { display: flex; justify-content: center; }
+@media (max-width: 480px) { .pr-switch { gap: 6px; } .pr-switch-btn { min-height: 64px; padding: 10px 12px; border-radius: 18px; } .pr-switch-btn .pr-car-name { font-size: 15px; } .pr-switch-btn .pr-car-sub2 { font-size: 11px; } }
