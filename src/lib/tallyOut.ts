@@ -92,7 +92,9 @@ export function fromDraft(line: OutLine, d: OldDraft | undefined, payables: Map<
   const g = KIND_GROUP[a.kind];
   if (!g) return null;
   const note = [a.car, a.type, a.month, a.note].filter(Boolean).join(' · ');
-  return { kind: 'general', group: g, note: note || undefined, from: 'draft' };
+  // Old answers could only say Other: let the line words (and the old note) point to a newer group.
+  const better = g === 'Other' ? guessGroup(`${line.who ?? ''} ${line.text} ${note}`) : null;
+  return { kind: 'general', group: better ?? g, note: note || undefined, from: 'draft' };
 }
 
 /**

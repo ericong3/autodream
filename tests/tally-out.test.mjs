@@ -91,3 +91,12 @@ test('General: the line words point to a likely group; every group sits in a sec
   const all = T.GROUP_SECTIONS.flatMap(([, rows]) => rows.map(([g]) => g));
   assert.deepEqual([...all].sort(), [...T.GROUPS].sort());
 });
+
+test('Old Bank check answer "Other" shows the group the line words point to; no match stays Other', () => {
+  const carOf = () => null;
+  const ln = (text) => ({ id: 'x', date: '2025-12-24', cents: -300000, who: 'INSIGHT MANAGEMENT S/B', text });
+  assert.equal(T.fromDraft(ln('TSFR FUND DR-ATM/EFT 100205 ACCOUNTING CHARGES'), { answer: { kind: 'other', note: 'ACCOUNTING CHARGES' } }, new Map(), new Map(), carOf).group, 'Accountant & lawyer');
+  assert.equal(T.fromDraft({ ...ln('CHEQ STAMP FEE'), who: 'CHEQ STAMP FEE' }, { answer: { kind: 'other', note: 'Bank Charge Is For Cheque' } }, new Map(), new Map(), carOf).group, 'Bank charges');
+  const p = T.fromDraft({ ...ln('IBG TRSF DR 1234'), who: 'SAMPLE PERSON' }, { answer: { kind: 'other', note: 'LAND DEPOSIT' } }, new Map(), new Map(), carOf);
+  assert.equal(p.group, 'Other'); assert.equal(p.note, 'LAND DEPOSIT');
+});
