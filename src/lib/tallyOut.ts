@@ -152,6 +152,8 @@ const GUESS: [RegExp, string][] = [
 /** The group the words on the bank line point to, if any. */
 export function guessGroup(text: string): string | null {
   const t = ` ${text.toUpperCase().replace(/[^A-Z0-9 ]/g, ' ')} `;
+  // Money held for a purchase (land deposit paid to a lawyer, etc.) is not a fee: never guess it.
+  if (/\b(DEPOSIT|DEPO|LAND|PROPERTY|SPA|STAKEHOLDER)\b/.test(t)) return null;
   for (const [re, g] of GUESS) if (re.test(t)) return g;
   return null;
 }

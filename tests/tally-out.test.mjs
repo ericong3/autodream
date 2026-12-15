@@ -100,3 +100,9 @@ test('Old Bank check answer "Other" shows the group the line words point to; no 
   const p = T.fromDraft({ ...ln('IBG TRSF DR 1234'), who: 'SAMPLE PERSON' }, { answer: { kind: 'other', note: 'LAND DEPOSIT' } }, new Map(), new Map(), carOf);
   assert.equal(p.group, 'Other'); assert.equal(p.note, 'LAND DEPOSIT');
 });
+
+test('A land deposit paid to a lawyer is never guessed as a fee', () => {
+  assert.equal(T.guessGroup('MUSTAFA KUEH & TAMBI ADV TSFR FUND DR-ATM/EFT 958899 LAND FULL DEPOSIT'), null);
+  const p = T.fromDraft({ id: 'l', date: '2026-01-03', cents: -2400000, who: 'MUSTAFA KUEH & TAMBI ADV', text: 'TSFR FUND DR-ATM/EFT 958899 LAND FULL DEPOSIT' }, { answer: { kind: 'other', note: 'Remaining Land Deposit' } }, new Map(), new Map(), () => null);
+  assert.equal(p.group, 'Other');
+});
