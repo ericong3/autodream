@@ -130,3 +130,9 @@ button.tl-row:hover{background:rgba(255,255,255,.06)!important}.tl-row b{font-we
 .tl-likely.on{background:rgba(255,255,255,.14)!important}.tl-likely small{display:block;color:var(--mut);font-size:12.5px}.tl-likely b{font-size:17px;font-weight:500}
 .tl-foot{position:sticky;bottom:-20px;margin:12px -20px -20px;padding:12px 20px 18px;background:rgba(28,28,30,.97);border-top:1px solid rgba(255,255,255,.1)}
 .tl-foot .tl-go{margin-top:0}
+/* Part payment: price, paid before, this, left */
+.tl-left{margin:2px 0 10px;padding:10px 14px;border-radius:16px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)}
+.tl-left>div{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:14px;color:var(--mut)}
+.tl-left>div span:last-child{color:var(--ink);font-variant-numeric:tabular-nums}
+.tl-left>div.t{margin-top:4px;padding-top:7px;border-top:1px solid rgba(255,255,255,.1);font-size:15px;color:var(--ink)}
+.tl-left>div.t span:last-child{font-size:17px}

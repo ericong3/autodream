@@ -43,6 +43,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const answers = useMemo(() => ansQ.data?.answers ?? [], [ansQ.data]);
   const byLine = useMemo(() => new Map(answers.map((a) => [a.lineId, a])), [answers]);
   const used = useMemo(() => usedCents(answers), [answers]);
+  const paidTimes = useMemo(() => { const m = new Map<string, number>(); for (const a of answers) for (const b of a.bills) m.set(b.id, (m.get(b.id) ?? 0) + 1); return m; }, [answers]);
   const { lines, drafts } = useMemo(() => {
     const lines: OutLine[] = [], drafts = new Map<string, OldDraft>();
     for (const l of linesQ.data ?? []) {
@@ -161,15 +162,24 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
               <div className="tl-amt">{rm(proposal.bills[0].cents)}</div>
               <dl>
                 <dt>Car</dt><dd>{p?.plate ? `${p.plate} · ${p.car}` : '—'}</dd>
-                <dt>For</dt><dd>{p?.what}{p && proposal.bills[0].cents < p.cents ? ` · part of ${rm(p.cents)}` : ''}</dd>
+                <dt>For</dt><dd>{p?.what}</dd>
                 {p?.to && <><dt>To</dt><dd>{p.to}</dd></>}
                 {p?.date && <><dt>Keyed</dt><dd>{day(p.date)}</dd></>}
               </dl>
+              {p && proposal.bills[0].cents < p.cents && (() => {
+                const before = used.get(p.id) ?? 0, n = paidTimes.get(p.id) ?? 0, left = p.cents - before - proposal.bills[0].cents;
+                return <div className="tl-left">
+                  <div><span>Price</span><span>{rm(p.cents)}</span></div>
+                  <div><span>Paid before{n ? ` · ${n}×` : ''}</span><span>{before ? '− ' + rm(before) : '0.00'}</span></div>
+                  <div><span>This payment</span><span>− {rm(proposal.bills[0].cents)}</span></div>
+                  <div className="t"><span>Left</span><span className={left === 0 ? 'tl-ok' : ''}>{left === 0 ? '✓ 0.00' : rm(left)}</span></div>
+                </div>;
+              })()}
             </>;
           })() : <>
             <div className="tl-amt">{rm(proposal.bills.reduce((s, b) => s + b.cents, 0) + proposal.adds.reduce((s, a) => s + a.cents, 0))}</div>
             <div className="tl-parts">
-              {proposal.bills.map((b) => { const p = payById.get(b.id); return <div key={b.id}><span><b>{label(b)}</b><small>{[p?.to, p?.date && day(p.date), p && b.cents < p.cents ? `part of ${rm(p.cents)}` : ''].filter(Boolean).join(' · ')}</small></span><span className="tl-a">{rm(b.cents)}</span></div>; })}
+              {proposal.bills.map((b) => { const p = payById.get(b.id); return <div key={b.id}><span><b>{label(b)}</b><small>{[p?.to, p?.date && day(p.date), p && b.cents < p.cents ? `${rm(p.cents)} · left ${rm(p.cents - (used.get(p.id) ?? 0) - b.cents)}` : ''].filter(Boolean).join(' · ')}</small></span><span className="tl-a">{rm(b.cents)}</span></div>; })}
               {proposal.adds.map((a, i) => <div key={'a' + i}><span><b>{carById.get(a.carId)?.plate ?? '—'} · {a.what}</b><small>To add · not in the app yet</small></span><span className="tl-a">{rm(a.cents)}</span></div>)}
               {proposal.overCents > 0 && <div><span><b>To get back</b><small>Paid too much · {who(l)}</small></span><span className="tl-a">{rm(proposal.overCents)}</span></div>}
             </div>

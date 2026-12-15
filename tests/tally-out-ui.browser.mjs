@@ -22,7 +22,7 @@ try{
   let pages=0;page.context().on('page',()=>pages++);
   const rows=[
    row('O1','2026-07-03',1850,'DUITNOW TRSF DR 0703 KEDAI TAYAR AH SENG QAB1234',1,{who:'KEDAI TAYAR AH SENG'}),
-   row('O2','2026-07-05',42000,'IBG TRSF DR',2,{who:'SAMPLE SELLER',answer:{kind:'car_purchase',car:'QCD5678',at:'x',by:'dir'}}),
+   row('O2','2026-07-05',40000,'IBG TRSF DR',2,{who:'SAMPLE SELLER',answer:{kind:'car_purchase',car:'QCD5678',at:'x',by:'dir'}}),
    row('O3','2026-07-08',2430,'DUITNOW TRSF DR JUN BILL',3,{who:'BENGKEL JAYA MOTOR',billIds:['p3','p4','p5']}),
    row('O4','2026-07-10',3500,'DUITNOW TRSF DR SEWA KEDAI JUL',4,{who:'SAMPLE LANDLORD'}),
    row('O5','2026-07-12',0.5,'DUITNOW SERVICE CHARGE',5),
@@ -66,6 +66,12 @@ try{
   await page.getByText('SAMPLE SELLER').waitFor();
   await page.getByText('1 of 7').count().then(c=>assert.equal(c,0));
   await page.getByText('2 of 7').waitFor();
+  // Part of the purchase price: price, paid before, this payment, left.
+  const left=page.locator('.tl-left');
+  await left.getByText('42,000.00').waitFor();
+  await left.getByText('− 40,000.00').waitFor();
+  await left.getByText('2,000.00',{exact:true}).waitFor();
+  await shot('1b-part-left');
   await page.getByRole('button',{name:'‹ Prev'}).click();
   await page.getByText('KEDAI TAYAR AH SENG',{exact:true}).waitFor();
   assert.equal(sent.filter(s=>s.action==='out_mark').length,0,'moving saves nothing');
@@ -79,7 +85,7 @@ try{
   await page.getByText('Buy car',{exact:true}).waitFor();
   await page.getByRole('button',{name:'✓ Same'}).click();
   await page.getByText('payments left · 2 of 7 checked').waitFor();
-  assert.deepEqual(last().bills,[{id:'buy:c2',cents:4200000}]);
+  assert.deepEqual(last().bills,[{id:'buy:c2',cents:4000000}]);
 
   // 3) Three bills of the workshop add up (draft).
   await page.getByText('BENGKEL JAYA MOTOR',{exact:true}).waitFor();
