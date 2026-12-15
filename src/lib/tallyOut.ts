@@ -14,7 +14,7 @@ export type Payable = { id: string; carId?: string; plate: string; car: string; 
 export type Proposal = { kind: 'car'; bills: OutItem[]; adds: OutAdd[]; overCents: number; from: 'draft' | 'match' | 'you' }
   | { kind: 'general'; group: string; note?: string; from: 'draft' | 'you' };
 
-export const GROUPS = ['Rent', 'Bank charges', 'Utilities', 'Phone & internet', 'Office', 'Fixed assets', 'Deposit', 'Salary', 'Director', 'Garage', 'Customer refund', 'Loan payoff', 'Investor / dealer', 'Other'];
+export const GROUPS = ['Rent', 'Bank charges', 'Utilities', 'Phone & internet', 'Office', 'Accountant & lawyer', 'Advertising', 'Licence & permits', 'Insurance (company)', 'Entertainment', 'Fixed assets', 'Deposit', 'Salary', 'Director', 'Garage', 'Customer refund', 'Loan payoff', 'Investor / dealer', 'Other'];
 export const WAIT_WHY = ['Ask salesman', 'Bill not in yet', 'Ask accountant', 'Not sure'];
 export const ADD_WHAT = ['Repair', 'Parts', 'Tyres', 'Polish', 'Puspakom', 'Road tax', 'Insurance', 'Transport', 'Petrol', 'Commission', 'Other'];
 /** Payment types that are not bills of a car or a supplier (pay, money coming in). */
@@ -58,7 +58,7 @@ export function outQueue(lines: OutLine[], answered: Set<string>, month: string)
 
 // The old Bank check draft of a line ("Before 1 Nov" answers, or the ticks on a later line).
 export type OldDraft = { billIds?: string[]; billCents?: Record<string, number>; toAdd?: { plate: string; what: string; cents: number }[]; answer?: { kind: string; type?: string; car?: string; note?: string; month?: string } };
-const OFFICE: Record<string, string> = { Rent: 'Rent', 'Electricity and water': 'Utilities', 'Internet and phone': 'Phone & internet' };
+const OFFICE: Record<string, string> = { Rent: 'Rent', 'Electricity and water': 'Utilities', 'Internet and phone': 'Phone & internet', Refreshments: 'Entertainment' };
 const KIND_GROUP: Record<string, string> = { salary: 'Salary', customer_refund: 'Customer refund', garage_back: 'Garage', own_transfer: 'Garage', loan_payoff: 'Loan payoff', investor_out: 'Investor / dealer', other: 'Other' };
 
 /**

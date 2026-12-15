@@ -50,7 +50,9 @@ test('Bank check draft becomes the suggestion only when it still adds up', () =>
   assert.deepEqual(T.fromDraft(line('B', '2026-07-05', 4200000), { answer: { kind: 'car_purchase', car: 'QCD5678' } }, pays, new Map(), carOf).bills, [{ id: 'buy:c2', cents: 4200000 }]);
   // Not for a car.
   assert.deepEqual(T.fromDraft(line('R', '2026-04-03', 600000), { answer: { kind: 'office', type: 'Rent' } }, pays, new Map(), carOf), { kind: 'general', group: 'Rent', note: undefined, from: 'draft' });
-  assert.equal(T.fromDraft(line('S', '2026-04-03', 2000), { answer: { kind: 'office', type: 'Refreshments' } }, pays, new Map(), carOf).group, 'Office');
+  assert.equal(T.fromDraft(line('S', '2026-04-03', 2000), { answer: { kind: 'office', type: 'Refreshments' } }, pays, new Map(), carOf).group, 'Entertainment');
+  assert.equal(T.fromDraft(line('U', '2026-04-03', 2000), { answer: { kind: 'office', type: 'Uniforms' } }, pays, new Map(), carOf).group, 'Office');
+  for (const g of ['Accountant & lawyer', 'Advertising', 'Licence & permits', 'Insurance (company)', 'Entertainment']) assert.ok(T.GROUPS.includes(g), g);
   assert.equal(T.fromDraft(line('D', '2026-01-03', 200000), { answer: { kind: 'salary', month: 'January 2026' } }, pays, new Map(), carOf).group, 'Salary');
   assert.deepEqual(T.fromDraft(line('O', '2026-01-06', 2000), { answer: { kind: 'other', note: "don't know" } }, pays, new Map(), carOf), { kind: 'general', group: 'Other', note: "don't know", from: 'draft' });
   assert.equal(T.fromDraft(L, undefined, pays, new Map(), carOf), null);
