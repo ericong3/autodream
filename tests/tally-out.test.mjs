@@ -1,0 +1,78 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { fileURLToPath } from 'node:url';
+
+const out = await build({ entryPoints: [fileURLToPath(new URL('../src/lib/tallyOut.ts', import.meta.url))], bundle: true, format: 'esm', write: false, platform: 'neutral', logLevel: 'silent' });
+const T = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
+
+const line = (id, date, cents, text = 'DUITNOW TRSF DR', who) => ({ id, date, cents, text, who });
+const pay = (id, carId, plate, cents, what = 'Repair', extra = {}) => ({ id, carId, plate, car: 'Car', what, to: 'Shop', cents, date: '2026-06-20', ...extra });
+const ans = (id, lineId, kind, bills = [], extra = {}) => ({ id, lineId, kind, bills, adds: [], overCents: 0, group: null, note: null, why: null, by: 'Eric', at: '2026-12-15', ...extra });
+const plateMap = { QAB1234: 'c1', QCD5678: 'c2' };
+const carOf = (p) => plateMap[p.toUpperCase().replace(/[^A-Z0-9]/g, '')];
+
+test('months from Dec 2025; queue = lines of the month not answered yet, in order', () => {
+  assert.deepEqual(T.outMonths('2026-02-03'), ['2025-12', '2026-01', '2026-02']);
+  const ls = [line('a', '2026-07-03', 100), line('b', '2026-07-05', 200), line('c', '2026-08-01', 300)];
+  assert.deepEqual(T.outQueue(ls, new Set(['a']), '2026-07').map((l) => l.id), ['b']);
+});
+
+test('a bill used by one answer has less room for the next', () => {
+  const p = pay('p1', 'c1', 'QAB 1234', 98000);
+  const used = T.usedCents([ans('x', 'L1', 'car', [{ id: 'p1', cents: 90000 }]), ans('y', 'L2', 'general', [], { group: 'Rent' })]);
+  assert.equal(T.roomOf(p, used), 8000);
+  // Ticking takes what is left, but not more than the line still needs.
+  assert.equal(T.tickCents(p, used, 5000, 0), 5000);
+  assert.equal(T.tickCents(p, new Map(), 243000, 120000), 98000);
+});
+
+test('adding up: bills + bills to add + to get back must equal the bank line exactly', () => {
+  assert.deepEqual(T.carFit(243000, [{ id: 'a', cents: 120000 }, { id: 'b', cents: 78000 }, { id: 'c', cents: 45000 }], []), { sum: 243000, gap: 0, ok: true });
+  assert.equal(T.carFit(100000, [{ id: 'a', cents: 78000 }], []).ok, false);
+  assert.equal(T.carFit(100000, [{ id: 'a', cents: 78000 }], [], 22000).ok, true, 'paid too much: 220 to get back');
+  assert.equal(T.carFit(68000, [], [{ carId: 'c1', what: 'Polish', cents: 68000 }]).ok, true, 'a bill the app never had');
+  assert.equal(T.carFit(5000, [], []).ok, false, 'nothing ticked');
+});
+
+test('Bank check draft becomes the suggestion only when it still adds up', () => {
+  const pays = new Map([['p1', pay('p1', 'c1', 'QAB 1234', 90000)], ['p2', pay('p2', 'c1', 'QAB 1234', 98000)], ['buy:c2', pay('buy:c2', 'c2', 'QCD 5678', 4200000, 'Buy car', { buy: true })]]);
+  const L = line('L', '2026-01-06', 99000);
+  // 900 + part 90 of 980 = 990.
+  const p = T.fromDraft(L, { billIds: ['p1', 'p2'], billCents: { p2: 9000 } }, pays, new Map(), carOf);
+  assert.deepEqual(p, { kind: 'car', bills: [{ id: 'p1', cents: 90000 }, { id: 'p2', cents: 9000 }], adds: [], overCents: 0, from: 'draft' });
+  assert.equal(T.fromDraft(L, { billIds: ['p1'] }, pays, new Map(), carOf), null, 'short: no suggestion');
+  assert.equal(T.fromDraft(L, { billIds: ['p1', 'p2'], billCents: { p2: 9000 } }, pays, new Map([['p1', 1]]), carOf), null, 'bill already used elsewhere');
+  assert.equal(T.fromDraft(L, { billIds: ['gone'] }, pays, new Map(), carOf), null, 'bill not in the app');
+  // A bill the app never had, from the draft.
+  assert.deepEqual(T.fromDraft(line('M', '2026-01-15', 31800), { toAdd: [{ plate: 'QAB1234', what: 'trailer', cents: 31800 }] }, pays, new Map(), carOf).adds, [{ carId: 'c1', what: 'trailer', cents: 31800 }]);
+  // Car bought: its purchase price.
+  assert.deepEqual(T.fromDraft(line('B', '2026-07-05', 4200000), { answer: { kind: 'car_purchase', car: 'QCD5678' } }, pays, new Map(), carOf).bills, [{ id: 'buy:c2', cents: 4200000 }]);
+  // Not for a car.
+  assert.deepEqual(T.fromDraft(line('R', '2026-04-03', 600000), { answer: { kind: 'office', type: 'Rent' } }, pays, new Map(), carOf), { kind: 'general', group: 'Rent', note: undefined, from: 'draft' });
+  assert.equal(T.fromDraft(line('S', '2026-04-03', 2000), { answer: { kind: 'office', type: 'Refreshments' } }, pays, new Map(), carOf).group, 'Office');
+  assert.equal(T.fromDraft(line('D', '2026-01-03', 200000), { answer: { kind: 'salary', month: 'January 2026' } }, pays, new Map(), carOf).group, 'Salary');
+  assert.deepEqual(T.fromDraft(line('O', '2026-01-06', 2000), { answer: { kind: 'other', note: "don't know" } }, pays, new Map(), carOf), { kind: 'general', group: 'Other', note: "don't know", from: 'draft' });
+  assert.equal(T.fromDraft(L, undefined, pays, new Map(), carOf), null);
+  assert.equal(T.fromDraft(L, { answer: { kind: 'bills' } }, pays, new Map(), carOf), null, 'bills answer with nothing ticked');
+});
+
+test('the app guesses only ONE bill of the same amount whose car plate is on the line', () => {
+  const ps = [pay('p1', 'c1', 'QAB 1234', 185000), pay('p2', 'c2', 'QCD 5678', 185000), pay('p3', 'c1', 'QAB 1234', 5000)];
+  assert.deepEqual(T.matchOne(line('L', '2026-07-03', 185000, 'DUITNOW KEDAI TAYAR QAB1234'), ps, new Map()).bills, [{ id: 'p1', cents: 185000 }]);
+  assert.equal(T.matchOne(line('L', '2026-07-03', 185000, 'DUITNOW KEDAI TAYAR'), ps, new Map()), null, 'no plate on the line');
+  assert.equal(T.matchOne(line('L', '2026-07-03', 185000, 'QAB1234 QCD5678'), ps, new Map()), null, 'two fit: no guess');
+  assert.equal(T.matchOne(line('L', '2026-07-03', 185000, 'QAB1234'), ps, new Map([['p1', 100]])), null, 'already partly used');
+});
+
+test('find cars by plate or name; general expenses per month and group', () => {
+  const cs = [{ id: 'c1', plate: 'QAB 1234', name: 'Honda City 2019' }, { id: 'c2', plate: 'QCD 5678', name: 'Toyota Vios 2020' }];
+  assert.deepEqual(T.findCars(cs, 'qab1').map((c) => c.id), ['c1']);
+  assert.deepEqual(T.findCars(cs, 'vios').map((c) => c.id), ['c2']);
+  assert.equal(T.findCars(cs, '').length, 2);
+  const ls = new Map([['a', line('a', '2026-07-10', 350000)], ['b', line('b', '2026-07-12', 50)], ['c', line('c', '2026-06-10', 350000)], ['d', line('d', '2026-07-13', 100)]]);
+  const g = T.generalByMonth([ans('1', 'a', 'general', [], { group: 'Rent' }), ans('2', 'b', 'general', [], { group: 'Bank charges' }), ans('3', 'c', 'general', [], { group: 'Rent', note: 'June' }), ans('4', 'd', 'car', [{ id: 'p', cents: 100 }])], ls);
+  assert.deepEqual([...g.get('2026-07').keys()], ['Rent', 'Bank charges']);
+  assert.equal(g.get('2026-06').get('Rent')[0].note, 'June');
+  assert.equal(g.get('2026-07').get('Rent')[0].line.cents, 350000);
+});

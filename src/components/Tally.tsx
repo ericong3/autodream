@@ -11,6 +11,7 @@ import { loadLines } from '../lib/bankCheckLines';
 import { lineTitle } from '../lib/bankTally';
 import { dealCustomerOf } from '../lib/customerMoney';
 import { answers, daysFrom, lineRoom, markLines, monthOf, pickList, queue, sameAmountCount, suggestLine, suggestPair, tallyMonths, ticksFit, type InLine, type TallyMark } from '../lib/tally';
+import { TallySwitch } from './TallySwitch';
 import './tally.css';
 
 const rm = (c: number) => formatCents(Math.abs(c)).replace('RM ', '');
@@ -22,7 +23,7 @@ const REJECT_WHY = ['Wrong amount', 'Wrong car', 'Sent twice', 'Slip not clear']
 type Sheet = null | 'no' | 'pick' | 'wait' | 'reject' | 'same' | 'waiting' | 'rejected';
 type Slip = { claimId: string; url: string; pdf: boolean } | { claimId: string; error: true };
 
-export default function Tally({ onClose }: { onClose: () => void }) {
+export default function Tally({ onClose, onSide }: { onClose: () => void; onSide?: (s: 'in' | 'out') => void }) {
   const me = useStore((s) => s.currentUser);
   const cars = useStore((s) => s.cars), customers = useStore((s) => s.customers);
   const director = me?.role === 'director';
@@ -128,6 +129,7 @@ export default function Tally({ onClose }: { onClose: () => void }) {
         <button type="button" className="tl-glass tl-arr" aria-label="Next month" disabled={!month || months.indexOf(month) >= months.length - 1} onClick={() => moveMonth(1)}>›</button>
       </div>
     </div>
+    {onSide && <TallySwitch side="in" onSide={onSide} />}
     {toast && !sheet && <div className="tl-toast" role="status"><span>{toast.text}</span>{toast.markId && director && <button type="button" disabled={busy} onClick={() => void undo(toast.markId!)}>Undo</button>}</div>}
 
     {loading ? <p className="tl-mut tl-center">Loading…</p> : <>

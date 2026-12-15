@@ -87,3 +87,33 @@ button.tl-row:hover{background:rgba(255,255,255,.06)!important}.tl-row b{font-we
 .tl-go:disabled{opacity:.4}
 .tl-parts{display:flex;flex-direction:column;gap:6px;margin:4px 0 8px}.tl-parts>div{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;border-radius:14px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08)}
 .tl-parts b{font-weight:500;font-size:14px}.tl-parts small{display:block;color:var(--mut);font-size:12px}.tl-parts .tl-a{font-size:16px}
+/* Money in / Money out switch, and the money-out screen */
+.tl-sw{display:flex;justify-content:center;margin:0 0 14px}.tl-sw>div{display:flex;padding:4px;border-radius:16px;gap:4px}
+.tl-sw button{padding:8px 18px;border-radius:12px;font-size:14px;color:var(--mut)!important}.tl-sw button.on{background:rgba(255,255,255,.12)!important;color:#fff!important}
+.tl-one{max-width:620px;margin:0 auto}
+.tl-grp{font-size:34px}
+.tl-svg{width:22px;height:22px;display:block}
+.tl-two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+.tl-big2{padding:20px 16px;border-radius:22px;border:1px solid rgba(255,255,255,.16)!important;background:rgba(255,255,255,.05)!important;text-align:left}
+.tl-big2:hover{background:rgba(255,255,255,.09)!important}.tl-big2 b{display:block;font-size:18px;font-weight:500}.tl-big2 small{color:var(--mut);font-size:13px}
+.tl-bi{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);margin-bottom:12px}.tl-bi .tl-svg{width:24px;height:24px}
+.tl-later{display:block;margin:12px auto 0;color:var(--mut)!important;font-size:14px;padding:6px 10px}
+.tl-step{display:flex;justify-content:space-between;align-items:center;margin-top:14px;color:var(--mut);font-size:13.5px}
+.tl-step button{padding:8px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.12)!important;font-size:14px}
+.tl-carhead{margin:0 0 4px}.tl-carhead b{display:block;font-size:18px;font-weight:500}.tl-carhead small{color:var(--mut);font-size:13px}
+.tl-row.tl-used{opacity:.5}.tl-ok{font-style:normal;color:#8ff0c5!important}
+.tl-add{display:flex;align-items:center;gap:10px;width:100%;padding:13px 14px;border-radius:16px;border:1px dashed rgba(255,255,255,.22)!important;color:var(--mut)!important;margin:4px 0 8px}
+.tl-go2{width:100%;padding:12px;border-radius:16px;border:1px solid rgba(255,255,255,.16)!important;font-size:14px}
+.tl-lab{color:var(--mut);font-size:13px;margin:6px 0}
+.tl-gap{margin-top:14px}
+.tl-sheet *{box-sizing:border-box}
+/* General expenses (Accounting) */
+.tl-bars{display:flex;gap:6px;align-items:flex-end;height:80px;margin:0 auto 18px;max-width:420px}
+.tl-bars button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;font-size:11px;color:var(--mut)!important;height:100%}
+.tl-bars i{display:block;width:100%;border-radius:6px 6px 2px 2px;background:rgba(255,255,255,.18)}.tl-bars .on i{background:var(--gold)}.tl-bars .on{color:#fff!important}
+.tl-geg{border-radius:22px;padding:4px;margin-bottom:8px}
+.tl-geg>button{display:flex;justify-content:space-between;align-items:center;width:100%;padding:14px 16px;text-align:left}
+.tl-geg>button b{font-weight:500;display:block}.tl-geg>button small{color:var(--mut);font-size:12.5px;display:block}
+.tl-gein{padding:0 12px 10px}.tl-gein div{display:flex;justify-content:space-between;gap:10px;padding:8px 4px;border-top:1px solid rgba(255,255,255,.07);font-size:14px}.tl-gein small{color:var(--mut)}
+.tl-small-note{font-size:13px;margin-top:18px}.tl-link{color:var(--ink)!important;text-decoration:underline}
+.tl-gtop{display:flex;justify-content:center;margin-bottom:14px}

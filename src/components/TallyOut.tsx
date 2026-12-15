@@ -1,0 +1,324 @@
+// Accounting > To check > Tally > Money out (Director). Every payment out of the bank, one at a
+// time. The card shows the bank line and, when there is one, what it paid: the Director's
+// Bank check draft when it still adds up, else the one bill whose car plate is on the line.
+// ✓ Same saves it. No / nothing found: Car (find the car, tick its bills, add a missing bill,
+// paid too much = to get back) or General (a group). Not sure yet keeps it waiting.
+// Only the answer is saved: no bill is made or paid and the books are not touched.
+import { useEffect, useMemo, useState } from 'react';
+import { useStore } from '../store';
+import { formatCents, useInvestorQuery } from '../lib/investorFinance';
+import { claimRequest } from '../lib/paymentClaims';
+import { loadLines } from '../lib/bankCheckLines';
+import {
+  ADD_WHAT, GROUPS, NOT_BILLS, WAIT_WHY, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
+  type OldDraft, type OutAdd, type OutAnswer, type OutItem, type OutLine, type Payable, type Proposal,
+} from '../lib/tallyOut';
+import { TallySwitch, CarIcon, ReceiptIcon, ClockIcon } from './TallySwitch';
+import './tally.css';
+
+const rm = (c: number) => formatCents(Math.abs(c)).replace('RM ', '');
+const day = (d: string) => new Date(d.slice(0, 10) + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const monthName = (m: string) => new Date(m + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Could not save. Try again.');
+const TYPE_WORD: Record<string, string> = { repair: 'Repair', misc_cost: 'Cost', expense_claim: 'Staff claim', salesman_commission: 'Commission', source_commission: 'Source commission', intake_bonus: 'Intake bonus', purchase_settlement: 'Car purchase', customer_refund: 'Customer refund', consignment_payout: 'Consignment payout' };
+const toCentsInput = (s: string) => { const v = Number(s.replace(/[,\s]/g, '')); return Number.isFinite(v) && v > 0 ? Math.round(v * 100) : 0; };
+type Sheet = null | 'no' | 'car' | 'bills' | 'add' | 'group' | 'wait' | 'l-car' | 'l-general' | 'l-wait';
+type Pick = { lineId: string; p: Proposal };
+
+export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () => void; onSide: (s: 'in' | 'out') => void; onGeneral: () => void }) {
+  const me = useStore((s) => s.currentUser);
+  const cars = useStore((s) => s.cars), payments = useStore((s) => s.payments);
+  const director = me?.role === 'director';
+  const ansQ = useInvestorQuery(me ? `tally-out:${me.id}` : null, () => claimRequest<{ answers: OutAnswer[] }>('out_list'));
+  const linesQ = useInvestorQuery(me ? `tally-lines:${me.id}` : null, async () => { const r = await loadLines(); return [...r.history, ...r.lines]; });
+  const [month, setMonth] = useState(''), [pos, setPos] = useState(0);
+  const [sheet, setSheet] = useState<Sheet>(null);
+  const [pick, setPick] = useState<Pick | null>(null);
+  const [carSel, setCarSel] = useState<string | null>(null);
+  const [ticks, setTicks] = useState<OutItem[]>([]), [adds, setAdds] = useState<OutAdd[]>([]);
+  const [q, setQ] = useState(''), [why, setWhy] = useState(''), [note, setNote] = useState(''), [addWhat, setAddWhat] = useState(''), [addAmt, setAddAmt] = useState('');
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [toast, setToast] = useState<{ text: string; id?: string } | null>(null);
+
+  const answers = useMemo(() => ansQ.data?.answers ?? [], [ansQ.data]);
+  const byLine = useMemo(() => new Map(answers.map((a) => [a.lineId, a])), [answers]);
+  const used = useMemo(() => usedCents(answers), [answers]);
+  const { lines, drafts } = useMemo(() => {
+    const lines: OutLine[] = [], drafts = new Map<string, OldDraft>();
+    for (const l of linesQ.data ?? []) {
+      if (l.cents >= 0) continue;
+      const d = l.details as { who?: string; memo?: string; ref?: string; seq?: number };
+      const text = [l.text, d.memo, d.ref].filter((x) => typeof x === 'string' && x.trim()).join(' ');
+      lines.push({ id: l.id, date: l.date, cents: -l.cents, text, who: typeof d.who === 'string' && d.who.trim() ? d.who.trim() : undefined });
+      drafts.set(l.id, l.details as OldDraft);
+    }
+    const seq = new Map((linesQ.data ?? []).map((l) => [l.id, l.details.seq ?? 0]));
+    lines.sort((a, b) => a.date.localeCompare(b.date) || (seq.get(a.id) ?? 0) - (seq.get(b.id) ?? 0));
+    return { lines, drafts };
+  }, [linesQ.data]);
+  const lineById = useMemo(() => new Map(lines.map((l) => [l.id, l])), [lines]);
+
+  // What a payment can pay: bills in the app, and each car's purchase price.
+  const carRows = useMemo(() => cars.map((c) => ({ id: c.id, plate: (c.carPlate ?? '').toUpperCase(), name: [c.make, c.model, c.year].filter(Boolean).join(' '), price: Math.round((c.purchasePrice || 0) * 100) })), [cars]);
+  const carById = useMemo(() => new Map(carRows.map((c) => [c.id, c])), [carRows]);
+  const payables = useMemo<Payable[]>(() => {
+    const out: Payable[] = [];
+    for (const c of carRows) if (c.price > 0) out.push({ id: 'buy:' + c.id, carId: c.id, plate: c.plate, car: c.name, what: 'Buy car', to: '', cents: c.price, date: '', buy: true });
+    for (const p of payments) {
+      if (NOT_BILLS.has(p.type) || p.obligationReplaced) continue;
+      const c = p.carId ? carById.get(p.carId) : undefined;
+      out.push({ id: p.id, carId: p.carId, plate: c?.plate ?? '', car: c?.name ?? '', what: p.description || TYPE_WORD[p.type] || p.type, to: p.recipientName || '', cents: Math.round(Math.abs(p.amount) * 100), date: p.createdAt?.slice(0, 10) ?? '' });
+    }
+    return out;
+  }, [payments, carRows, carById]);
+  const payById = useMemo(() => new Map(payables.map((p) => [p.id, p])), [payables]);
+  const carIdOfPlate = useMemo(() => { const m = new Map(carRows.filter((c) => c.plate).map((c) => [c.plate.replace(/[^A-Z0-9]/g, ''), c.id])); return (plate: string) => m.get(plate.toUpperCase().replace(/[^A-Z0-9]/g, '')); }, [carRows]);
+  // Which bank line used each bill (for "✓ bank 9 Jun").
+  const usedOn = useMemo(() => { const m = new Map<string, string>(); for (const a of answers) for (const b of a.bills) { const l = lineById.get(a.lineId); if (l) m.set(b.id, l.date); } return m; }, [answers, lineById]);
+
+  const months = useMemo(() => outMonths(new Date().toISOString().slice(0, 10)), []);
+  const answered = useMemo(() => new Set(byLine.keys()), [byLine]);
+  useEffect(() => {
+    if (month || !ansQ.data || !linesQ.data) return;
+    setMonth(months.find((m) => outQueue(lines, answered, m).length) ?? months[months.length - 1]);
+  }, [month, ansQ.data, linesQ.data, months, lines, answered]);
+
+  const left = month ? outQueue(lines, answered, month) : [];
+  const inMonth = lines.filter((l) => l.date.startsWith(month));
+  const at = left.length ? ((pos % left.length) + left.length) % left.length : 0;
+  const l = left[at] ?? null;
+  const proposal: Proposal | null = !l ? null : pick?.lineId === l.id ? pick.p
+    : fromDraft(l, drafts.get(l.id), payById, used, carIdOfPlate) ?? matchOne(l, payables, used);
+  const oldDraft = l ? drafts.get(l.id) : undefined;
+  const hadDraft = !!oldDraft && !!(oldDraft.billIds?.length || oldDraft.toAdd?.length || oldDraft.answer);
+  const countOf = (k: 'car' | 'general' | 'wait') => inMonth.filter((x) => byLine.get(x.id)?.kind === k).length;
+
+  const say = (text: string, id?: string) => {
+    setToast({ text, id });
+    window.clearTimeout((say as unknown as { t?: number }).t);
+    (say as unknown as { t?: number }).t = window.setTimeout(() => setToast(null), 5000);
+  };
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true); setError('');
+    try { await fn(); await ansQ.reload(); setSheet(null); setPick(null); setWhy(''); setNote(''); }
+    catch (e) { setError(errText(e)); }
+    finally { setBusy(false); }
+  };
+  const who = (x: OutLine) => x.who ?? x.text.slice(0, 40);
+  const save = (x: OutLine, p: Proposal) => run(async () => {
+    const body = p.kind === 'car'
+      ? { lineId: x.id, kind: 'car', ...(p.bills.length ? { bills: p.bills } : {}), ...(p.adds.length ? { adds: p.adds } : {}), ...(p.overCents > 0 ? { overCents: p.overCents } : {}) }
+      : { lineId: x.id, kind: 'general', group: p.group, ...(p.note?.trim() ? { note: p.note.trim().slice(0, 300) } : {}) };
+    const r = await claimRequest<{ answer: OutAnswer }>('out_mark', body);
+    say(p.kind === 'car' ? `✓ ${who(x)} · car` : `✓ ${who(x)} · ${p.group}`, r.answer.id);
+  });
+  const wait = (x: OutLine) => run(async () => { const r = await claimRequest<{ answer: OutAnswer }>('out_mark', { lineId: x.id, kind: 'wait', why }); say(`${who(x)} · waiting`, r.answer.id); });
+  const undo = (id: string) => run(async () => { await claimRequest('out_undo', { id }); setToast(null); });
+  const open = (s: Sheet) => {
+    setError(''); setQ(''); setWhy(''); setNote('');
+    if (s === 'car' && sheet !== 'bills' && sheet !== 'add') { setTicks(proposal?.kind === 'car' ? proposal.bills : []); setAdds(proposal?.kind === 'car' ? proposal.adds : []); }
+    if (s === 'group' && proposal?.kind === 'general') { setWhy(proposal.group); setNote(proposal.note ?? ''); }
+    setSheet(s);
+  };
+  const moveMonth = (d: number) => { const i = months.indexOf(month) + d; if (i >= 0 && i < months.length) { setMonth(months[i]); setPos(0); setPick(null); } };
+
+  if (ansQ.error) return <div className="tl"><p className="tl-err" role="alert">{ansQ.error.message}</p><button type="button" className="tl-back" onClick={onClose}>‹ To check</button></div>;
+  const loading = !ansQ.data || !linesQ.data || !month;
+  const checked = inMonth.length - left.length;
+  const label = (b: OutItem) => { const p = payById.get(b.id); return p ? `${p.plate || p.to || '—'} · ${p.what}` : b.id; };
+
+  return <div className="tl">
+    <div className="tl-top">
+      <button type="button" className="tl-back" onClick={onClose}>‹ To check</button>
+      <h1>Tally</h1>
+      <div className="tl-mnav">
+        <button type="button" className="tl-glass tl-arr" aria-label="Previous month" disabled={!month || months.indexOf(month) <= 0} onClick={() => moveMonth(-1)}>‹</button>
+        <span className="tl-mname">{month ? monthName(month) : '…'}</span>
+        <button type="button" className="tl-glass tl-arr" aria-label="Next month" disabled={!month || months.indexOf(month) >= months.length - 1} onClick={() => moveMonth(1)}>›</button>
+      </div>
+    </div>
+    <TallySwitch side="out" onSide={onSide} />
+    {toast && !sheet && <div className="tl-toast" role="status"><span>{toast.text}</span>{toast.id && director && <button type="button" disabled={busy} onClick={() => void undo(toast.id!)}>Undo</button>}</div>}
+
+    {loading ? <p className="tl-mut tl-center">Loading…</p> : <>
+      <div className="tl-left"><b>{left.length}</b><span>payments left · {checked} of {inMonth.length} checked</span><div className="tl-prog"><i style={{ width: `${inMonth.length ? Math.round(checked / inMonth.length * 100) : 0}%` }} /></div></div>
+
+      {!l ? <div className="tl-glass tl-card tl-done tl-one">
+        <b>{inMonth.length ? '✓' : '—'}</b>
+        <div className="tl-big">{inMonth.length ? `${monthName(month)} money out is done` : `No money out in ${monthName(month)}`}</div>
+        {inMonth.length > 0 && <div className="tl-sub">{countOf('car')} car · {countOf('general')} general · {countOf('wait')} waiting</div>}
+      </div> : <div className="tl-glass tl-card tl-one" key={l.id}>
+        <div className="tl-lbl"><i className="tl-dot y" />Paid out · bank statement</div>
+        <div className="tl-who">{who(l)}</div>
+        <div className="tl-amt">{rm(l.cents)}</div>
+        <dl><dt>Paid on</dt><dd>{day(l.date)}</dd><dt>Line</dt><dd className="tl-raw">{l.text}</dd></dl>
+
+        {proposal?.kind === 'car' ? <>
+          <div className="tl-h g">In the app</div>
+          {proposal.bills.length + proposal.adds.length === 1 && !proposal.overCents && proposal.bills.length === 1 ? (() => {
+            const p = payById.get(proposal.bills[0].id);
+            return <>
+              <div className="tl-amt">{rm(proposal.bills[0].cents)}</div>
+              <dl>
+                <dt>Car</dt><dd>{p?.plate ? `${p.plate} · ${p.car}` : '—'}</dd>
+                <dt>For</dt><dd>{p?.what}{p && proposal.bills[0].cents < p.cents ? ` · part of ${rm(p.cents)}` : ''}</dd>
+                {p?.to && <><dt>To</dt><dd>{p.to}</dd></>}
+                {p?.date && <><dt>Keyed</dt><dd>{day(p.date)}</dd></>}
+              </dl>
+            </>;
+          })() : <>
+            <div className="tl-amt">{rm(proposal.bills.reduce((s, b) => s + b.cents, 0) + proposal.adds.reduce((s, a) => s + a.cents, 0))}</div>
+            <div className="tl-parts">
+              {proposal.bills.map((b) => { const p = payById.get(b.id); return <div key={b.id}><span><b>{label(b)}</b><small>{[p?.to, p?.date && day(p.date), p && b.cents < p.cents ? `part of ${rm(p.cents)}` : ''].filter(Boolean).join(' · ')}</small></span><span className="tl-a">{rm(b.cents)}</span></div>; })}
+              {proposal.adds.map((a, i) => <div key={'a' + i}><span><b>{carById.get(a.carId)?.plate ?? '—'} · {a.what}</b><small>To add · not in the app yet</small></span><span className="tl-a">{rm(a.cents)}</span></div>)}
+              {proposal.overCents > 0 && <div><span><b>To get back</b><small>Paid too much · {who(l)}</small></span><span className="tl-a">{rm(proposal.overCents)}</span></div>}
+            </div>
+          </>}
+          <div className="tl-tags">
+            <span>{proposal.bills.length + proposal.adds.length > 1 ? `${proposal.bills.length + proposal.adds.length} bills add up` : 'Same amount'}</span>
+            {proposal.from === 'draft' && <span className="w">From Bank check</span>}
+            {proposal.from === 'you' && <span className="w">You picked</span>}
+          </div>
+        </> : proposal?.kind === 'general' ? <>
+          <div className="tl-h g">General</div>
+          <div className="tl-amt tl-grp">{proposal.group}</div>
+          {proposal.note && <div className="tl-sub">“{proposal.note}”</div>}
+          <div className="tl-tags">{proposal.from === 'draft' ? <span className="w">From Bank check</span> : <span className="w">You picked</span>}</div>
+        </> : <>
+          <div className="tl-h g">What was it?</div>
+          {hadDraft && <div className="tl-sub">Your Bank check draft does not add up any more</div>}
+        </>}
+
+        {director ? (proposal ? <div className="tl-acts">
+          <button type="button" className="tl-no" disabled={busy} onClick={() => open('no')}>No</button>
+          <button type="button" className="tl-yes" disabled={busy} onClick={() => void save(l, proposal)}>{busy ? 'Saving…' : '✓ Same'}</button>
+        </div> : <div className="tl-two">
+          <button type="button" className="tl-big2" disabled={busy} onClick={() => open('car')}><span className="tl-bi"><CarIcon /></span><b>Car</b><small>Find the car · its bills</small></button>
+          <button type="button" className="tl-big2" disabled={busy} onClick={() => open('group')}><span className="tl-bi"><ReceiptIcon /></span><b>General</b><small>Rent, bank charges…</small></button>
+        </div>) : <p className="tl-mut">Only the Director answers.</p>}
+        {director && !proposal && <button type="button" className="tl-later" onClick={() => open('wait')}>Not sure yet</button>}
+        {left.length > 1 && <div className="tl-step">
+          <button type="button" onClick={() => { setPos(at - 1); setPick(null); }}>‹ Prev</button>
+          <span>{at + 1} of {left.length}</span>
+          <button type="button" onClick={() => { setPos(at + 1); setPick(null); }}>Next ›</button>
+        </div>}
+        {error && !sheet && <p className="tl-err" role="alert">{error}</p>}
+      </div>}
+
+      <div className="tl-counts">
+        <button type="button" className="tl-glass" onClick={() => open('l-car')}><i className="tl-dot g" />Car {countOf('car')}</button>
+        <button type="button" className="tl-glass" onClick={() => open('l-general')}><i className="tl-dot y" />General {countOf('general')}</button>
+        <button type="button" className="tl-glass" onClick={() => open('l-wait')}><i className="tl-dot o" />Waiting {countOf('wait')}</button>
+        <button type="button" className="tl-glass" onClick={onGeneral}>General expenses ›</button>
+      </div>
+    </>}
+
+    {sheet && <div className="tl-veil" onClick={(e) => { if (e.target === e.currentTarget && !busy) setSheet(null); }}>
+      <div className="tl-glass tl-sheet" role="dialog" aria-label="Money out">
+        {sheet === 'no' && l && <>
+          <h2>Not this?</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>
+          <button type="button" className="tl-opt" onClick={() => open('car')}><span className="tl-ic"><CarIcon /></span><span><b>Car</b><small>Find the car · tick its bills or add one</small></span></button>
+          <button type="button" className="tl-opt" onClick={() => open('group')}><span className="tl-ic"><ReceiptIcon /></span><span><b>General</b><small>Rent, bank charges, utilities…</small></span></button>
+          <button type="button" className="tl-opt" onClick={() => open('wait')}><span className="tl-ic"><ClockIcon /></span><span><b>Not sure yet</b><small>Keep it waiting</small></span></button>
+        </>}
+
+        {sheet === 'car' && l && (() => {
+          const found = findCars(carRows.filter((c) => c.plate), q);
+          return <>
+            {proposal && <button type="button" className="tl-backs" onClick={() => open('no')}>‹ Back</button>}
+            <h2>Which car?</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>
+            <input className="tl-field" placeholder="Search plate or car" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+            {found.map((c) => {
+              const open_ = payables.filter((p) => p.carId === c.id && roomOf(p, used) > 0).length;
+              return <button type="button" key={c.id} className="tl-row" onClick={() => { setCarSel(c.id); setSheet('bills'); }}>
+                <span><b>{c.plate}</b><small>{c.name}</small></span><span className="tl-rowr"><small className="tl-mut">{open_ ? `${open_} not tallied` : 'all tallied'}</small>›</span></button>;
+            })}
+            {!found.length && <p className="tl-m">No car found</p>}
+            {(ticks.length > 0 || adds.length > 0) && <p className="tl-m">{ticks.length + adds.length} ticked so far · {rm(carFit(l.cents, ticks, adds).sum)}</p>}
+          </>;
+        })()}
+
+        {sheet === 'bills' && l && carSel && (() => {
+          const c = carById.get(carSel)!;
+          const mine = payables.filter((p) => p.carId === carSel);
+          const free = mine.filter((p) => roomOf(p, used) > 0), done = mine.filter((p) => roomOf(p, used) === 0);
+          const fit = carFit(l.cents, ticks, adds);
+          const myAdds = adds.map((a, i) => ({ a, i })).filter((x) => x.a.carId === carSel);
+          const toggle = (p: Payable) => setTicks((t) => t.some((x) => x.id === p.id) ? t.filter((x) => x.id !== p.id) : [...t, { id: p.id, cents: tickCents(p, used, l.cents, carFit(l.cents, t, adds).sum) }]);
+          const use = (over: number) => { setPick({ lineId: l.id, p: { kind: 'car', bills: ticks, adds, overCents: over, from: 'you' } }); setSheet(null); };
+          return <>
+            <button type="button" className="tl-backs" onClick={() => setSheet('car')}>‹ Cars</button>
+            <div className="tl-carhead"><b>{c.plate} · {c.name}</b><small>All costs · {rm(mine.reduce((s, p) => s + p.cents, 0))}</small></div>
+            <p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>
+            {free.map((p) => {
+              const t = ticks.find((x) => x.id === p.id), on = !!t;
+              return <button type="button" key={p.id} className={`tl-row tl-tick${on ? ' on' : ''}`} aria-pressed={on} onClick={() => toggle(p)}>
+                <i className="tl-box">{on ? '✓' : ''}</i>
+                <span><b>{p.what}</b><small>{[p.to, p.date && day(p.date), roomOf(p, used) < p.cents ? `${rm(roomOf(p, used))} left of ${rm(p.cents)}` : '', t && t.cents < roomOf(p, used) ? `part ${rm(t.cents)}` : ''].filter(Boolean).join(' · ')}</small></span>
+                <span className="tl-a">{rm(t ? t.cents : roomOf(p, used))}</span></button>;
+            })}
+            {myAdds.map(({ a, i }) => <div key={'a' + i} className="tl-row tl-tick on"><i className="tl-box">✓</i><span><b>{a.what}</b><small>To add · not in the app yet</small></span><span className="tl-rowr"><span className="tl-a">{rm(a.cents)}</span><button type="button" className="tl-small" onClick={() => setAdds((x) => x.filter((_, j) => j !== i))}>Remove</button></span></div>)}
+            <button type="button" className="tl-add" onClick={() => { setAddWhat(''); setAddAmt(fit.gap > 0 ? (fit.gap / 100).toFixed(2) : ''); setSheet('add'); }}>＋ Add bill to {c.plate}</button>
+            {done.map((p) => <div key={p.id} className="tl-row tl-used"><span><b>{p.what}</b><small>{[p.to, p.date && day(p.date)].filter(Boolean).join(' · ')} · <em className="tl-ok">✓ bank {usedOn.has(p.id) ? day(usedOn.get(p.id)!) : ''}</em></small></span><span className="tl-a">{rm(p.cents)}</span></div>)}
+            <div className="tl-sum">
+              <span>{ticks.length + adds.length ? <>Ticked <b>{rm(fit.sum)}</b> of {rm(l.cents)}{fit.gap > 0 ? <em> · {rm(fit.gap)} short</em> : fit.gap < 0 ? <em> · {rm(-fit.gap)} too much</em> : null}</> : <>Tick bills that add up to {rm(l.cents)}</>}</span>
+              <button type="button" className="tl-go" disabled={!fit.ok} onClick={() => use(0)}>{ticks.length + adds.length > 1 ? `Use ${ticks.length + adds.length} bills` : 'Use this bill'}</button>
+              {fit.gap > 0 && ticks.length + adds.length > 0 && <button type="button" className="tl-go2" onClick={() => use(fit.gap)}>Paid too much · {rm(fit.gap)} to get back</button>}
+            </div>
+          </>;
+        })()}
+
+        {sheet === 'add' && l && carSel && (() => {
+          const c = carById.get(carSel)!, cents = toCentsInput(addAmt);
+          return <>
+            <button type="button" className="tl-backs" onClick={() => setSheet('bills')}>‹ {c.plate}</button>
+            <h2>Add bill to {c.plate}</h2><p className="tl-m">{c.name} · paid {day(l.date)}</p>
+            <p className="tl-lab">For</p>
+            <div className="tl-chips">{ADD_WHAT.map((x) => <button type="button" key={x} className={addWhat === x ? 'on' : ''} onClick={() => setAddWhat(x)}>{x}</button>)}</div>
+            <p className="tl-lab">Amount</p>
+            <input className="tl-field" inputMode="decimal" value={addAmt} onChange={(e) => setAddAmt(e.target.value)} placeholder="0.00" />
+            <button type="button" className="tl-go" disabled={!addWhat || !cents} onClick={() => { setAdds((a) => [...a, { carId: c.id, what: addWhat, cents }]); setSheet('bills'); }}>Add bill</button>
+          </>;
+        })()}
+
+        {sheet === 'group' && l && <>
+          {proposal && <button type="button" className="tl-backs" onClick={() => open('no')}>‹ Back</button>}
+          <h2>General</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>
+          <div className="tl-chips">{GROUPS.map((x) => <button type="button" key={x} className={why === x ? 'on' : ''} onClick={() => setWhy(x)}>{x}</button>)}</div>
+          <input className="tl-field" placeholder={why === 'Other' ? 'What was it?' : 'Note (optional)'} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+          {error && <p className="tl-err" role="alert">{error}</p>}
+          <button type="button" className="tl-go" disabled={!why || (why === 'Other' && !note.trim()) || busy} onClick={() => void save(l, { kind: 'general', group: why, note, from: 'you' })}>{busy ? 'Saving…' : `Save${why ? ' · ' + why : ''}`}</button>
+          {!proposal && <button type="button" className="tl-opt tl-gap" onClick={() => open('no')}><span className="tl-ic">⋯</span><span><b>Other ways</b><small>Car · not sure yet</small></span></button>}
+        </>}
+
+        {sheet === 'wait' && l && <>
+          <button type="button" className="tl-backs" onClick={() => open('no')}>‹ Back</button>
+          <h2>Not sure yet</h2><p className="tl-m">Why?</p>
+          <div className="tl-chips">{WAIT_WHY.map((x) => <button type="button" key={x} className={why === x ? 'on' : ''} onClick={() => setWhy(x)}>{x}</button>)}</div>
+          {error && <p className="tl-err" role="alert">{error}</p>}
+          <button type="button" className="tl-go" disabled={!why || busy} onClick={() => void wait(l)}>{busy ? 'Saving…' : 'Keep waiting'}</button>
+        </>}
+
+        {(sheet === 'l-car' || sheet === 'l-general' || sheet === 'l-wait') && (() => {
+          const k = sheet === 'l-car' ? 'car' : sheet === 'l-general' ? 'general' : 'wait';
+          const list = inMonth.filter((x) => byLine.get(x.id)?.kind === k);
+          return <>
+            <h2>{k === 'car' ? 'Car' : k === 'general' ? 'General' : 'Waiting'} · {list.length}</h2>
+            <p className="tl-m">{monthName(month)} · Undo puts it back in the pile</p>
+            {error && <p className="tl-err" role="alert">{error}</p>}
+            {list.map((x) => {
+              const a = byLine.get(x.id)!;
+              const said = a.kind === 'car' ? '= ' + [...a.bills.map(label), ...a.adds.map((d) => `${carById.get(d.carId)?.plate ?? ''} · ${d.what} (to add)`), ...(a.overCents ? [`${rm(a.overCents)} to get back`] : [])].join(' + ')
+                : a.kind === 'general' ? [a.group, a.note].filter(Boolean).join(' · ') : a.why;
+              return <div key={x.id} className="tl-row">
+                <span><b>{who(x)} · {day(x.date)}</b><small>{said}</small></span>
+                <span className="tl-rowr"><span className="tl-a">{rm(x.cents)}</span>{director && <button type="button" className="tl-small" disabled={busy} onClick={() => void undo(a.id)}>Undo</button>}</span>
+              </div>;
+            })}
+            {!list.length && <p className="tl-m">None yet</p>}
+          </>;
+        })()}
+      </div>
+    </div>}
+  </div>;
+}

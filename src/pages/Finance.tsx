@@ -22,13 +22,17 @@ import AccountingRepairTools from '../components/AccountingRepairTools';
 import MoneyIn from '../components/MoneyIn';
 import ShortOver from '../components/ShortOver';
 import Tally from '../components/Tally';
+import TallyOut from '../components/TallyOut';
+import GeneralExpenses from '../components/GeneralExpenses';
 
-type Tab = 'check' | 'overview' | 'payments' | 'banks' | 'balance_sheet' | 'ledger';
+type Tab = 'check' | 'overview' | 'payments' | 'general' | 'banks' | 'balance_sheet' | 'ledger';
 const TABS: { key: Tab; label: string }[] = [
   // To check: the salesmen's payments, one car at a time (Director, bank payments on).
   ...(companyBankPaymentsEnabled ? [{ key: 'check' as const, label: 'To check' }] : []),
   { key: 'overview', label: 'This month' },
   { key: 'payments', label: 'Bills and money due' },
+  // General expenses: money out that was not for a car, month by month (from Tally, Director).
+  ...(companyBankPaymentsEnabled ? [{ key: 'general' as const, label: 'General expenses' }] : []),
   ...(companyBankPaymentsEnabled ? [{ key: 'banks' as const, label: 'Bank' }] : []),
   { key: 'balance_sheet', label: 'What we own and owe' },
   { key: 'ledger', label: 'Every entry' },
@@ -128,7 +132,8 @@ export default function Finance() {
       {tab === 'check' && (() => {
         const see = (v: string | null) => setParams((previous) => { const p = new URLSearchParams(previous); if (v) p.set('see', v); else p.delete('see'); return p; });
         return params.get('see') === 'gaps' ? <ShortOver onClose={() => see(null)} />
-          : params.get('see') === 'tally' ? <Tally onClose={() => see(null)} />
+          : params.get('see') === 'tally' ? <Tally onClose={() => see(null)} onSide={(s) => see(s === 'out' ? 'tally-out' : 'tally')} />
+          : params.get('see') === 'tally-out' ? <TallyOut onClose={() => see(null)} onSide={(s) => see(s === 'out' ? 'tally-out' : 'tally')} onGeneral={() => go('general')} />
           : <MoneyIn onGaps={() => see('gaps')} onTally={() => see('tally')} />;
       })()}
 
@@ -143,6 +148,7 @@ export default function Finance() {
         />
       )}
 
+      {tab === 'general' && <GeneralExpenses onTally={() => setParams((previous) => { const p = new URLSearchParams(previous); p.set('tab', 'check'); p.set('see', 'tally-out'); return p; })} />}
       {tab === 'payments' && <Payments key={paymentsStart ?? 'bills'} embedded start={paymentsStart} />}
 
       {tab === 'banks' && (isDirector

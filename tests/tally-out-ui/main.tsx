@@ -1,0 +1,19 @@
+// Isolated Accounting > To check > Tally > Money out, and Accounting > General expenses. Sample data only.
+import {createRoot} from 'react-dom/client';
+import TallyOut from '../../src/components/TallyOut';
+import GeneralExpenses from '../../src/components/GeneralExpenses';
+import {useStore} from '../../src/store';
+import '../../src/index.css';
+const boss={id:'dir',name:'Sample Director',username:'dir',password:'x',role:'director',phone:'',monthlyTarget:0,carsInMonth:0};
+const car=(id:string,plate:string,make:string,model:string,year:number,price:number)=>({id,carPlate:plate,make,model,year,purchasePrice:price,status:'in_stock'});
+const pay=(id:string,carId:string|undefined,type:string,cents:number,description:string,to:string)=>({id,carId,type,amount:cents/100,description,recipientName:to,recipientType:'supplier',recipientId:'s',status:'pending',createdAt:'2026-06-20T02:00:00Z'});
+useStore.setState({currentUser:boss as any,users:[boss] as any,
+ cars:[car('c1','QAB 1234','Honda','City',2019,38500),car('c2','QCD 5678','Toyota','Vios',2020,42000),car('c3','QGH 3456','Perodua','Myvi',2021,31000),car('c4','QJK 7890','Proton','X50',2022,0),car('c5','QEF 9012','Mazda','CX-5',2018,55200)] as any,
+ payments:[pay('p1','c1','repair',185000,'Tyres','Kedai Tayar Ah Seng'),pay('p3','c3','repair',120000,'Service','Bengkel Jaya Motor'),pay('p4','c1','repair',78000,'Paint','Bengkel Jaya Motor'),
+  pay('p5','c4','repair',45000,'Aircon','Bengkel Jaya Motor'),pay('p6','c3','misc_cost',78000,'Windscreen','Kaca Auto'),pay('s1',undefined,'salary',300000,'Salary','Staff')] as any,
+ customers:[],financeLoaded:true,phase2Loaded:true} as any);
+const w=window as any;w.sides=[];w.general=0;
+const ge=new URLSearchParams(location.search).has('ge');
+createRoot(document.getElementById('root')!).render(<main className="min-h-screen bg-obsidian-950 p-3 sm:p-6">
+ {ge?<GeneralExpenses onTally={()=>{w.general++;}}/>:<TallyOut onClose={()=>{}} onSide={(s)=>w.sides.push(s)} onGeneral={()=>{w.general++;}}/>}
+</main>);

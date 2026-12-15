@@ -1,0 +1,190 @@
+// Real React Tally > Money out and Accounting > General expenses, with browser clicks on computer and phone.
+// Sample data only. Every outside call is blocked; nothing leaves this computer.
+// TALLY_SHOTS=<folder> also saves screenshots there.
+import assert from 'node:assert/strict';
+import {createServer} from 'vite';
+import {chromium} from 'playwright';
+import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
+const shots=process.env.TALLY_SHOTS;
+const server=await createServer({root:fileURLToPath(new URL('../',import.meta.url)),server:{host:'127.0.0.1',port:0},define:{'import.meta.env.VITE_USED_CAR_PRIVATE_FINANCE':JSON.stringify('1'),'import.meta.env.VITE_USED_CAR_BANK_PAYMENTS':JSON.stringify('1')},logLevel:'error'});
+const BANK='11111111-1111-4111-8111-111111111111';
+const uid=n=>'00000000-0000-4000-8000-0000000000'+String(n).padStart(2,'0');
+const row=(lid,date,rm,text,seq,extra={},direction='debit')=>({id:lid,upload_id:'u',txn_date:date,description:text,amount:rm,direction,status:'unmatched',details:{bankId:BANK,seq,history:true,...extra}});
+let browser;
+try{
+ await server.listen();
+ const base=server.resolvedUrls.local[0];
+ browser=await chromium.launch({headless:true,...(process.env.CONSIGNMENT_BROWSER_PATH?{executablePath:process.env.CONSIGNMENT_BROWSER_PATH}:{})});
+ for(const [w,h,tag] of [[1440,1000,'pc'],[390,844,'phone']]){
+  const page=await browser.newPage({viewport:{width:w,height:h}});
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  let pages=0;page.context().on('page',()=>pages++);
+  const rows=[
+   row('O1','2026-07-03',1850,'DUITNOW TRSF DR 0703 KEDAI TAYAR AH SENG QAB1234',1,{who:'KEDAI TAYAR AH SENG'}),
+   row('O2','2026-07-05',42000,'IBG TRSF DR',2,{who:'SAMPLE SELLER',answer:{kind:'car_purchase',car:'QCD5678',at:'x',by:'dir'}}),
+   row('O3','2026-07-08',2430,'DUITNOW TRSF DR JUN BILL',3,{who:'BENGKEL JAYA MOTOR',billIds:['p3','p4','p5']}),
+   row('O4','2026-07-10',3500,'DUITNOW TRSF DR SEWA KEDAI JUL',4,{who:'SAMPLE LANDLORD'}),
+   row('O5','2026-07-12',0.5,'DUITNOW SERVICE CHARGE',5),
+   row('O6','2026-07-15',680,'DUITNOW TRSF DR KILAT POLISH QEF9012',6,{who:'KILAT POLISH'}),
+   row('O7','2026-07-16',1000,'DUITNOW TRSF DR WINDSCREEN',7,{who:'KACA AUTO'}),
+   row('I1','2026-07-10',500,'DUITNOW TRSF CR SOMEONE',8,{},'credit'),
+   row('O8','2026-08-02',100,'AUG LINE',9)];
+  const answers=[];const sent=[];let n=0;
+  await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+  await page.route('**/api/**',route=>{
+   const b=route.request().postDataJSON()??{};
+   if(b.scope==='private_finance'&&b.table==='bank_transactions'&&b.operation==='select')return route.fulfill({json:{data:rows}});
+   if(b.scope==='payment_claims'){
+    sent.push(b);
+    if(b.action==='out_list')return route.fulfill({json:{answers}});
+    if(b.action==='out_mark'){const a={id:uid(50+ ++n),lineId:b.lineId,kind:b.kind,bills:b.bills??[],adds:b.adds??[],overCents:b.overCents??0,group:b.group??null,note:b.note??null,why:b.why??null,by:'Sample Director',at:'x'};answers.push(a);return route.fulfill({json:{answer:a}});}
+    if(b.action==='out_undo'){const i=answers.findIndex(a=>a.id===b.id);if(i>=0)answers.splice(i,1);return route.fulfill({json:{undone:true,id:b.id}});}
+   }
+   return route.fulfill({status:404,json:{error:{code:'SETUP',message:'not in test'}}});
+  });
+  const shot=async name=>{if(shots){await page.waitForTimeout(450);await page.screenshot({path:join(shots,`out-${tag}-${name}.png`),fullPage:true});}};
+  const sheet=page.locator('.tl-sheet');
+  const last=()=>sent.filter(s=>s.action==='out_mark').at(-1);
+  await page.goto(base+'tests/tally-out-ui/index.html');
+  await page.getByText('Jul 2026',{exact:true}).waitFor();
+  await page.getByText('payments left · 0 of 7 checked').waitFor();
+  assert.equal(await page.getByText('SOMEONE').count(),0,'money in is not here');
+
+  // Switch to Money in.
+  await page.getByRole('button',{name:'Money in'}).click();
+  assert.deepEqual(await page.evaluate(()=>window.sides),['in']);
+
+  // 1) Tyres: the plate on the line + one bill of that amount -> suggested.
+  await page.getByText('KEDAI TAYAR AH SENG',{exact:true}).waitFor();
+  await page.getByText('QAB 1234 · Honda City 2019').waitFor();
+  await page.getByText('Tyres',{exact:true}).waitFor();
+  await page.getByText('Same amount').waitFor();
+  await shot('1-suggested');
+  // Next / Prev move without saving.
+  await page.getByRole('button',{name:'Next ›'}).click();
+  await page.getByText('SAMPLE SELLER').waitFor();
+  await page.getByText('1 of 7').count().then(c=>assert.equal(c,0));
+  await page.getByText('2 of 7').waitFor();
+  await page.getByRole('button',{name:'‹ Prev'}).click();
+  await page.getByText('KEDAI TAYAR AH SENG',{exact:true}).waitFor();
+  assert.equal(sent.filter(s=>s.action==='out_mark').length,0,'moving saves nothing');
+  await page.getByRole('button',{name:'✓ Same'}).click();
+  await page.getByText('payments left · 1 of 7 checked').waitFor();
+  assert.deepEqual(last(),{scope:'payment_claims',action:'out_mark',lineId:'O1',kind:'car',bills:[{id:'p1',cents:185000}]});
+
+  // 2) Car bought, from the Bank check draft: its purchase price.
+  await page.getByText('SAMPLE SELLER').waitFor();
+  await page.getByText('From Bank check').waitFor();
+  await page.getByText('Buy car',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'✓ Same'}).click();
+  await page.getByText('payments left · 2 of 7 checked').waitFor();
+  assert.deepEqual(last().bills,[{id:'buy:c2',cents:4200000}]);
+
+  // 3) Three bills of the workshop add up (draft).
+  await page.getByText('BENGKEL JAYA MOTOR',{exact:true}).waitFor();
+  await page.getByText('3 bills add up').waitFor();
+  await page.getByText('QGH 3456 · Service').waitFor();
+  await shot('3-three-bills');
+  await page.getByRole('button',{name:'✓ Same'}).click();
+  await page.getByText('payments left · 3 of 7 checked').waitFor();
+  assert.deepEqual(last().bills.map(b=>b.id),['p3','p4','p5']);
+
+  // 4) Rent: nothing in the app -> Car / General. General -> Rent.
+  await page.getByText('SAMPLE LANDLORD').waitFor();
+  await page.getByText('What was it?').waitFor();
+  await shot('4-car-or-general');
+  await page.locator('.tl-big2',{hasText:'General'}).click();
+  await sheet.getByRole('button',{name:'Rent',exact:true}).click();
+  await sheet.getByPlaceholder('Note (optional)').fill('July');
+  await sheet.getByRole('button',{name:'Save · Rent'}).click();
+  await page.getByText('payments left · 4 of 7 checked').waitFor();
+  assert.deepEqual(last(),{scope:'payment_claims',action:'out_mark',lineId:'O4',kind:'general',group:'Rent',note:'July'});
+
+  // 5) 0.50 charge: Not sure yet, then Undo from the Waiting list, then General > Bank charges.
+  await page.getByText('DUITNOW SERVICE CHARGE').first().waitFor();
+  await page.getByRole('button',{name:'Not sure yet'}).click();
+  await sheet.getByRole('button',{name:'Ask accountant'}).click();
+  await sheet.getByRole('button',{name:'Keep waiting'}).click();
+  await page.getByText('payments left · 5 of 7 checked').waitFor();
+  await page.getByRole('button',{name:/Waiting 1/}).click();
+  await sheet.getByText('Ask accountant').waitFor();
+  await sheet.getByRole('button',{name:'Undo'}).click();
+  await page.getByText('payments left · 4 of 7 checked').waitFor();
+  // The 0.50 line is back; Next to it if needed.
+  await page.getByText('DUITNOW SERVICE CHARGE').first().waitFor();
+  await page.locator('.tl-big2',{hasText:'General'}).click();
+  await sheet.getByRole('button',{name:'Bank charges'}).click();
+  await sheet.getByRole('button',{name:'Save · Bank charges'}).click();
+  await page.getByText('payments left · 5 of 7 checked').waitFor();
+
+  // 6) Polish not in the app: Car > QEF > Add bill (amount filled) > Use > Same.
+  await page.getByText('KILAT POLISH',{exact:true}).waitFor();
+  await page.locator('.tl-big2',{hasText:'Car'}).click();
+  await sheet.getByPlaceholder('Search plate or car').fill('qef');
+  await sheet.getByRole('button',{name:/QEF 9012/}).click();
+  await sheet.getByText('All costs · 55,200.00').waitFor();
+  await sheet.getByText('Buy car',{exact:true}).waitFor();
+  await shot('6-car-bills');
+  await sheet.getByRole('button',{name:'＋ Add bill to QEF 9012'}).click();
+  assert.equal(await sheet.locator('input[inputmode=decimal]').inputValue(),'680.00');
+  await sheet.getByRole('button',{name:'Polish'}).click();
+  await sheet.getByRole('button',{name:'Add bill',exact:true}).click();
+  await sheet.getByText('Ticked 680.00 of 680.00').waitFor();
+  await sheet.getByRole('button',{name:'Use this bill'}).click();
+  await page.getByText('QEF 9012 · Polish').waitFor();
+  await page.getByText('You picked').waitFor();
+  await page.getByRole('button',{name:'✓ Same'}).click();
+  await page.getByText('payments left · 6 of 7 checked').waitFor();
+  assert.deepEqual(last(),{scope:'payment_claims',action:'out_mark',lineId:'O6',kind:'car',adds:[{carId:'c5',what:'Polish',cents:68000}]});
+
+  // 7) Paid 1,000 for a 780 bill: 220 to get back.
+  await page.getByText('KACA AUTO').waitFor();
+  await page.locator('.tl-big2',{hasText:'Car'}).click();
+  await sheet.getByPlaceholder('Search plate or car').fill('myvi');
+  await sheet.getByRole('button',{name:/QGH 3456/}).click();
+  await sheet.getByText('✓ bank 8 Jul').waitFor();
+  await sheet.getByRole('button',{name:/Windscreen/}).click();
+  await sheet.getByText('220.00 short').waitFor();
+  assert.equal(await sheet.getByRole('button',{name:'Use this bill'}).isDisabled(),true);
+  await shot('7-short');
+  await sheet.getByRole('button',{name:'Paid too much · 220.00 to get back'}).click();
+  await page.getByText('To get back',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'✓ Same'}).click();
+  await page.getByText('Jul 2026 money out is done').waitFor();
+  assert.deepEqual(last(),{scope:'payment_claims',action:'out_mark',lineId:'O7',kind:'car',bills:[{id:'p6',cents:78000}],overCents:22000});
+  await page.getByText('5 car · 2 general · 0 waiting').waitFor();
+  await shot('8-done');
+
+  // Lists and Undo.
+  await page.getByRole('button',{name:/General 2/}).click();
+  await sheet.getByText('Rent · July').waitFor();
+  await page.mouse.click(5,5);
+  await page.getByRole('button',{name:'General expenses ›'}).click();
+  assert.equal(await page.evaluate(()=>window.general),1);
+
+  // Next month.
+  await page.getByRole('button',{name:'Next month'}).click();
+  await page.getByText('AUG LINE').first().waitFor();
+
+  // No sideways scroll; nothing opened in another tab.
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
+
+  // Accounting > General expenses: month total, groups, payments.
+  await page.goto(base+'tests/tally-out-ui/index.html?ge=1');
+  await page.getByText('2 payments · Jul 2026').waitFor();
+  await page.getByText('3,500.50').waitFor();
+  await page.getByText('2 payments · Jul 2026').waitFor();
+  await page.getByRole('button',{name:/Rent/}).click();
+  await page.getByText('“July”').waitFor();
+  await shot('9-general');
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll (general)');
+  assert.equal(pages,0,'nothing opens in another tab');
+  assert.deepEqual(errors,[]);
+  console.log(tag,'ok');
+  await page.close();
+ }
+ console.log('tally money out browser test: pass');
+}finally{await browser?.close();await server.close();}

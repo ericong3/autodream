@@ -8,7 +8,7 @@ const PNG=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]);
 function fixture(role){
  const user={id:'private-user',username:'staff',name:'Sample',password:bcrypt.hashSync('sample-password',4),role,business_access:role==='director'?'both':'used_car',enabled:true,registration_status:'active'};
  const sessions=new Map(),calls=[],uploads=[],limits=[];
- const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},car_money:{carId:'car-1',owed:[],money:[]},gaps:{cars:[]},bank_money:{money:[]},tally:{claims:[],marks:[]},tally_mark:{mark:{kind:'same'}},tally_undo:{undone:true},tally_reject:{mark:{kind:'reject'}},gap_answer:{carId:'car-1',answer:{kind:'remind'}},gap_undo:{carId:'car-1',undone:true},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
+ const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},car_money:{carId:'car-1',owed:[],money:[]},gaps:{cars:[]},bank_money:{money:[]},tally:{claims:[],marks:[]},tally_mark:{mark:{kind:'same'}},tally_undo:{undone:true},out_list:{answers:[]},out_mark:{answer:{kind:'car'}},out_undo:{undone:true},tally_reject:{mark:{kind:'reject'}},gap_answer:{carId:'car-1',answer:{kind:'remind'}},gap_undo:{carId:'car-1',undone:true},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
  const refuse={};
  const repo={findUserByUsername:async()=>user,findUserById:async()=>user,createSession:async s=>sessions.set(s.tokenHash,s),findSession:async h=>sessions.get(h),touchSession:async()=>{},deleteSession:async h=>sessions.delete(h),deleteExpiredSessions:async()=>{},
   throttleHit:async(key,count,windowSeconds)=>{limits.push({key,count,windowSeconds});return {allowed:true};},throttleClear:async()=>{},
@@ -210,4 +210,45 @@ test('Tally: Director answers, admin reads, salesman blocked; checks before the 
  assert.match(sql,/LINE_TOO_SMALL/);
  assert.match(sql,/enable row level security/);
  assert.doesNotMatch(sql,/update bank_transactions|insert into bank_transactions|journal/i,'a tally answer never changes the bank line or the books');
+});
+
+test('Tally money out: Director answers, admin reads, salesman blocked; checks before the database',async()=>{
+ const id='11111111-2222-4333-8444-555555555555',lineId='bc-11223344-2026-07-03-o185000-1';
+ const s=fixture('salesperson'),sc=await s.login();
+ assert.equal((await s.call({scope,action:'out_list'},sc)).status,403);
+ const a=fixture('admin'),ac=await a.login();
+ a.limits.length=0;assert.equal((await a.call({scope,action:'out_list'},ac)).status,200);
+ assert.equal(a.calls.at(-1).fn,'uc_tally_out_action');
+ assert.equal(a.limits.find(l=>l.key.startsWith('claims:')).count,600,'the list is a read');
+ assert.equal((await a.call({scope,action:'out_mark',lineId,kind:'general',group:'Rent'},ac)).status,403,'admin cannot answer');
+ const d=fixture('director'),dc=await d.login();
+ const ok=async(body,label)=>assert.equal((await d.call({scope,action:'out_mark',lineId,...body},dc)).status,200,label);
+ const bad=async(body,label)=>assert.equal((await d.call({scope,action:'out_mark',lineId,...body},dc)).status,400,label);
+ await ok({kind:'car',bills:[{id:'pay-1',cents:185000}]},'one bill');
+ assert.deepEqual(d.calls.at(-1),{fn:'uc_tally_out_action',args:{p_actor:'private-user',p_action:'out_mark',p_data:{lineId,kind:'car',bills:[{id:'pay-1',cents:185000}]}}});
+ await ok({kind:'car',bills:[{id:'buy:car-1',cents:100000},{id:'pay-2',cents:5000}],adds:[{carId:'car-1',what:'Polish',cents:68000}],overCents:2000},'car price + bill + add + to get back');
+ await ok({kind:'general',group:'Rent',note:'July'},'general');
+ await ok({kind:'wait',why:'Not sure'},'wait');
+ await bad({kind:'car'},'car needs a bill');
+ await bad({kind:'car',bills:[{id:'pay-1',cents:0}]},'cents above 0');
+ await bad({kind:'car',bills:[{id:'pay-1',cents:1.5}]},'whole cents');
+ await bad({kind:'car',bills:[{id:'pay-1',cents:100},{id:'pay-1',cents:100}]},'a bill once');
+ await bad({kind:'car',bills:[{id:'pay-1',cents:100,x:1}]},'bill fields');
+ await bad({kind:'car',adds:[{carId:'car-1',what:' ',cents:100}]},'add needs what');
+ await bad({kind:'car',bills:[{id:'pay-1',cents:100}],overCents:-5},'to get back above 0');
+ await bad({kind:'car',bills:[{id:'pay-1',cents:100}],group:'Rent'},'car has no group');
+ await bad({kind:'general'},'general needs a group');
+ await bad({kind:'general',group:'Rent',bills:[{id:'pay-1',cents:100}]},'general has no bills');
+ await bad({kind:'wait'},'wait needs why');
+ await bad({kind:'other',why:'x'},'kind');
+ assert.equal((await d.call({scope,action:'out_mark',lineId:'bad line!',kind:'wait',why:'x'},dc)).status,400,'line id');
+ assert.equal((await d.call({scope,action:'out_mark',lineId,kind:'wait',why:'x',z:1},dc)).status,400,'extra field');
+ assert.equal((await d.call({scope,action:'out_undo',id},dc)).status,200);
+ assert.equal((await d.call({scope,action:'out_undo',id:'nope'},dc)).status,400);
+ assert.equal(claimError({message:'DOES_NOT_ADD_UP'}).status,409);
+ assert.equal(claimError({message:'BILL_ALREADY_USED'}).status,409);
+ const sql=readFileSync(new URL('../supabase/migrations/20261215000000_tally_out.sql',import.meta.url),'utf8');
+ assert.match(sql,/enable row level security/);
+ assert.match(sql,/uc_tally_out_one on public\.uc_tally_out\(line_id\) where undone_at is null/,'one answer per bank line');
+ assert.doesNotMatch(sql,/update bank_transactions|insert into bank_transactions|update payments|insert into payments|journal/i,'an answer never changes the bank line, a bill or the books');
 });

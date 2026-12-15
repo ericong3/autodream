@@ -11,8 +11,10 @@ export const SCOPE='payment_claims';
 const BODY_MAX=4096,UPLOAD_BODY_MAX=2_100_000;
 export const FIELDS={submit:['carId','piece','amountCents','paidOn','method','note','requestId','fileName','mimeType','base64'],mine:[],waiting:[],list:['carId'],car_money:['carId'],
  gaps:[],bank_money:[],tally:[],tally_mark:['claimId','kind','lineId','lineIds','why'],tally_undo:['id'],tally_reject:['claimId','reason'],gap_answer:['carId','kind','note','leftCents'],gap_undo:['carId'],
+ out_list:[],out_mark:['lineId','kind','bills','adds','overCents','group','note','why'],out_undo:['id'],
  confirm:['id','bankAccountId','bankReference','receivedOn'],send_back:['id','reason'],undo:['id','reason'],open_slip:['id']};
-const READ_ONLY=new Set(['mine','waiting','list','open_slip','car_money','gaps','bank_money','tally']);
+const READ_ONLY=new Set(['mine','waiting','list','open_slip','car_money','gaps','bank_money','tally','out_list']);
+const OUT_BODY_MAX=16000;
 const GAP_SHORT=['remind','monthly','deal'],GAP_OVER=['slip','deal','refund','keep'];
 const PIECES=['deposit','down','balance','other'],METHODS=['transfer','card','cash'];
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -41,6 +43,10 @@ const ERRORS={
  LINE_NOT_MONEY_IN:[409,'That bank line is not money in. Pick another one.'],
  LINE_TOO_SMALL:[409,'That bank line is already full. Pick another one.'],
  LINES_DO_NOT_ADD_UP:[409,'The ticked lines must add up to the receipt exactly.'],
+ LINE_NOT_MONEY_OUT:[409,'That bank line is not money out. Reload the page.'],
+ BILL_NOT_FOUND:[409,'That bill or car is not in the app any more. Reload the page.'],
+ BILL_ALREADY_USED:[409,'That bill is already used by another bank line. Reload the page.'],
+ DOES_NOT_ADD_UP:[409,'The ticked bills must add up to the bank line exactly.'],
 };
 export function claimError(error){
  const message=String(error?.message??'');
@@ -51,7 +57,7 @@ export function claimError(error){
 }
 async function call(ctx,actor,action,data){
  let out;
- try{out=await ctx.repo.rpc('uc_payment_claim_action',{p_actor:actor,p_action:action,p_data:data});}
+ try{out=await ctx.repo.rpc(action.startsWith('out_')?'uc_tally_out_action':'uc_payment_claim_action',{p_actor:actor,p_action:action,p_data:data});}
  catch{throw new ApiError(503,'UNAVAILABLE','Could not confirm the save. Try again.');}
  if(out?.error)throw claimError(out.error);
  return out?.data;
@@ -61,14 +67,31 @@ async function limit(ctx,kind,actorId,count,windowSeconds){
  if(!hit.allowed)throw new ApiError(429,'RATE_LIMITED','Wait a moment and try again.');
 }
 
+/** A money-out answer: car (bills / a car's price / bills to add, maybe paid too much), general (group), or wait (why). */
+function validateOut(d){
+ const lineOk=(x)=>typeof x==='string'&&/^[A-Za-z0-9_.:-]{1,200}$/.test(x);
+ const cents=(v)=>Number.isSafeInteger(v)&&v>0&&v<=99999999999;
+ const note=(v,need)=>v===undefined?!need:typeof v==='string'&&v.trim().length>0&&v.length<=300;
+ if(!lineOk(d.lineId))throw invalid('Reload the page.');
+ if(d.kind==='wait'){if(['bills','adds','overCents','group','note'].some((k)=>d[k]!==undefined)||!note(d.why,true))throw invalid('Say why.');return;}
+ if(d.kind==='general'){if(['bills','adds','overCents','why'].some((k)=>d[k]!==undefined)||typeof d.group!=='string'||!d.group.trim()||d.group.length>60||!note(d.note,false))throw invalid('Choose a group.');return;}
+ if(d.kind!=='car'||d.group!==undefined||d.why!==undefined||!note(d.note,false))throw invalid('Reload the page.');
+ const bills=d.bills??[],adds=d.adds??[];
+ if(!Array.isArray(bills)||!Array.isArray(adds)||bills.length>40||adds.length>10||bills.length+adds.length===0)throw invalid('Tick a bill or add one.');
+ const seen=new Set();
+ for(const b of bills){if(!b||typeof b!=='object'||Object.keys(b).some((k)=>!['id','cents'].includes(k))||typeof b.id!=='string'||!/^[A-Za-z0-9_.:-]{1,180}$/.test(b.id)||!cents(b.cents)||seen.has(b.id))throw invalid('Tick each bill once.');seen.add(b.id);}
+ for(const a of adds){if(!a||typeof a!=='object'||Object.keys(a).some((k)=>!['carId','what','cents'].includes(k))||typeof a.carId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(a.carId)||typeof a.what!=='string'||!a.what.trim()||a.what.length>60||!cents(a.cents))throw invalid('Check the bill to add.');}
+ if(d.overCents!==undefined&&!cents(d.overCents))throw invalid('Check the amount to get back.');
+}
+
 /** Input checks before the database. Returns cleaned data. */
 export function validateClaim(user,action,data){
  const salesman=user.role==='salesperson',director=user.role==='director';
  if(['submit','mine'].includes(action)&&!salesman)throw new ApiError(403,'FORBIDDEN','Only the salesman keys customer payments.');
  if(['confirm','send_back','undo'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director confirms payments.');
  if(['tally_mark','tally_undo','tally_reject'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director answers this.');
- if(['gap_answer','gap_undo'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director answers this.');
- if(['waiting','list','car_money','gaps','bank_money','tally'].includes(action)&&!['director','admin'].includes(user.role))throw new ApiError(403,'FORBIDDEN','Only the Director or admin can see this.');
+ if(['gap_answer','gap_undo','out_mark','out_undo'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director answers this.');
+ if(['waiting','list','car_money','gaps','bank_money','tally','out_list'].includes(action)&&!['director','admin'].includes(user.role))throw new ApiError(403,'FORBIDDEN','Only the Director or admin can see this.');
  if(action==='open_slip'&&!['director','admin','salesperson'].includes(user.role))throw new ApiError(403,'FORBIDDEN','You cannot open this slip.');
  if(action==='submit'){
   if(typeof data.carId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(data.carId))throw invalid('Open the car again.');
@@ -88,7 +111,7 @@ export function validateClaim(user,action,data){
   if(data.note!==undefined&&(typeof data.note!=='string'||data.note.length>300))throw invalid('Keep the note under 300 characters.');
   if(data.kind==='keep'&&!(typeof data.note==='string'&&data.note.trim()))throw invalid('Say why the money is kept.');
  }
- if(['confirm','send_back','undo','open_slip','tally_undo'].includes(action)&&!uuid(data.id))throw invalid('Reload the list.');
+ if(['confirm','send_back','undo','open_slip','tally_undo','out_undo'].includes(action)&&!uuid(data.id))throw invalid('Reload the list.');
  if(['tally_mark','tally_reject'].includes(action)&&!uuid(data.claimId))throw invalid('Reload the page.');
  if(action==='tally_mark'){
   const lineOk=(x)=>typeof x==='string'&&/^[A-Za-z0-9_.:-]{1,200}$/.test(x);
@@ -101,6 +124,7 @@ export function validateClaim(user,action,data){
   else if(data.kind==='wait'){if(data.lineId!==undefined||data.lineIds!==undefined||typeof data.why!=='string'||!data.why.trim()||data.why.length>300)throw invalid('Say why.');}
   else throw invalid('Reload the page.');
  }
+ if(action==='out_mark')validateOut(data);
  if(action==='tally_reject'&&(typeof data.reason!=='string'||!data.reason.trim()||data.reason.length>300))throw invalid('Say why it is rejected.');
  if(action==='confirm'){
   if(!uuid(data.bankAccountId))throw invalid(ERRORS.BANK_REQUIRED[1]);
@@ -117,7 +141,7 @@ export async function handlePaymentClaims(req,deps){return respond(req,deps,['PO
  if(user.role==='investor'||!['used_car','both'].includes(user.business_access)||user.registration_status!=='active')throw new ApiError(403,'FORBIDDEN','Used Car access is required.');
  const body=readJson(req,UPLOAD_BODY_MAX);
  if(body.scope!==SCOPE||typeof body.action!=='string'||!Object.hasOwn(FIELDS,body.action))throw invalid('Choose a valid action.');
- if(body.action!=='submit'&&Buffer.byteLength(typeof req.body==='string'?req.body:JSON.stringify(body))>BODY_MAX)throw new ApiError(413,'INVALID','Request is too large.');
+ if(body.action!=='submit'&&Buffer.byteLength(typeof req.body==='string'?req.body:JSON.stringify(body))>(body.action==='out_mark'?OUT_BODY_MAX:BODY_MAX))throw new ApiError(413,'INVALID','Request is too large.');
  onlyKeys(body,['scope','action',...FIELDS[body.action]]);
  const {scope:_,action,...input}=body;
  const data=validateClaim(user,action,input);

@@ -1,0 +1,127 @@
+// Tally, money out (Director): every payment out of the bank, answered one by one.
+// Pure rules, no I/O, so they can be tested alone. Money is in cents, always positive here.
+// The answer only says what the payment was; the books are rebuilt from the answers later.
+
+export type OutItem = { id: string; cents: number };          // a bill, or "buy:<car id>" (the car's purchase price)
+export type OutAdd = { carId: string; what: string; cents: number }; // a bill the app never had
+export type OutKind = 'car' | 'general' | 'wait';
+export type OutAnswer = { id: string; lineId: string; kind: OutKind; bills: OutItem[]; adds: OutAdd[]; overCents: number; group: string | null; note: string | null; why: string | null; by: string | null; at: string };
+/** A money-out bank line. `cents` is positive. */
+export type OutLine = { id: string; date: string; cents: number; text: string; who?: string };
+/** Something a payment can pay: a bill in the app, or a car's purchase price. `cents` = its full price. */
+export type Payable = { id: string; carId?: string; plate: string; car: string; what: string; to: string; cents: number; date: string; buy?: boolean };
+/** What the Director is about to save (or what the app suggests). */
+export type Proposal = { kind: 'car'; bills: OutItem[]; adds: OutAdd[]; overCents: number; from: 'draft' | 'match' | 'you' }
+  | { kind: 'general'; group: string; note?: string; from: 'draft' | 'you' };
+
+export const GROUPS = ['Rent', 'Bank charges', 'Utilities', 'Phone & internet', 'Office', 'Fixed assets', 'Deposit', 'Salary', 'Director', 'Garage', 'Customer refund', 'Loan payoff', 'Investor / dealer', 'Other'];
+export const WAIT_WHY = ['Ask salesman', 'Bill not in yet', 'Ask accountant', 'Not sure'];
+export const ADD_WHAT = ['Repair', 'Parts', 'Tyres', 'Polish', 'Puspakom', 'Road tax', 'Insurance', 'Transport', 'Petrol', 'Commission', 'Other'];
+/** Payment types that are not bills of a car or a supplier (pay, money coming in). */
+export const NOT_BILLS = new Set(['salary', 'allowance', 'campaign_bonus', 'panel_charge', 'customer_collection', 'loan_disbursement', 'consignment_collection', 'supplier_credit_collection']);
+
+const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+/** Cents of each bill (or car price) already used by answers in force. */
+export function usedCents(answers: OutAnswer[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const a of answers) if (a.kind === 'car') for (const b of a.bills) m.set(b.id, (m.get(b.id) ?? 0) + b.cents);
+  return m;
+}
+export const roomOf = (p: Payable, used: Map<string, number>) => Math.max(p.cents - (used.get(p.id) ?? 0), 0);
+
+/** Ticked bills (with the part of each), bills to add and "to get back" against the bank line. */
+export function carFit(lineCents: number, bills: OutItem[], adds: OutAdd[], overCents = 0): { sum: number; gap: number; ok: boolean } {
+  const sum = bills.reduce((s, b) => s + b.cents, 0) + adds.reduce((s, a) => s + a.cents, 0);
+  const gap = lineCents - sum - overCents;
+  return { sum, gap, ok: bills.length + adds.length > 0 && gap === 0 && bills.every((b) => b.cents > 0) && adds.every((a) => a.cents > 0) };
+}
+
+/** Ticking a bill takes what is left of it, but never more than the bank line still needs. */
+export function tickCents(p: Payable, used: Map<string, number>, lineCents: number, tickedSum: number): number {
+  return Math.min(roomOf(p, used), Math.max(lineCents - tickedSum, 0)) || roomOf(p, used);
+}
+
+/** Months from Dec 2025 to `today`'s month ("2025-12"). */
+export function outMonths(today: string, first = '2025-12'): string[] {
+  const out: string[] = [];
+  let [y, m] = first.split('-').map(Number);
+  const [ty, tm] = today.slice(0, 7).split('-').map(Number);
+  while (y < ty || (y === ty && m <= tm)) { out.push(`${y}-${String(m).padStart(2, '0')}`); m += 1; if (m > 12) { m = 1; y += 1; } }
+  return out;
+}
+
+/** Lines of this month still to answer, in statement order. */
+export function outQueue(lines: OutLine[], answered: Set<string>, month: string): OutLine[] {
+  return lines.filter((l) => l.date.startsWith(month) && !answered.has(l.id));
+}
+
+// The old Bank check draft of a line ("Before 1 Nov" answers, or the ticks on a later line).
+export type OldDraft = { billIds?: string[]; billCents?: Record<string, number>; toAdd?: { plate: string; what: string; cents: number }[]; answer?: { kind: string; type?: string; car?: string; note?: string; month?: string } };
+const OFFICE: Record<string, string> = { Rent: 'Rent', 'Electricity and water': 'Utilities', 'Internet and phone': 'Phone & internet' };
+const KIND_GROUP: Record<string, string> = { salary: 'Salary', customer_refund: 'Customer refund', garage_back: 'Garage', own_transfer: 'Garage', loan_payoff: 'Loan payoff', investor_out: 'Investor / dealer', other: 'Other' };
+
+/**
+ * What the Director said about this line in Bank check, as a money-out answer, when it
+ * still fits exactly: bills ticked (+ bills to add) adding up to the line, a car bought
+ * for its price, or a kind of payment that is not for a car. Otherwise null.
+ */
+export function fromDraft(line: OutLine, d: OldDraft | undefined, payables: Map<string, Payable>, used: Map<string, number>, carIdOfPlate: (plate: string) => string | undefined): Proposal | null {
+  if (!d) return null;
+  const ids = d.billIds ?? [], adds0 = d.toAdd ?? [];
+  if (ids.length || adds0.length) {
+    const bills: OutItem[] = [];
+    for (const id of ids) {
+      const p = payables.get(id);
+      if (!p) return null;
+      const want = d.billCents?.[id] ?? p.cents;
+      if (want <= 0 || want > roomOf(p, used)) return null;
+      bills.push({ id, cents: want });
+    }
+    const adds: OutAdd[] = [];
+    for (const a of adds0) { const carId = carIdOfPlate(a.plate); if (!carId || a.cents <= 0) return null; adds.push({ carId, what: a.what.slice(0, 60) || 'Other', cents: a.cents }); }
+    return carFit(line.cents, bills, adds).ok ? { kind: 'car', bills, adds, overCents: 0, from: 'draft' } : null;
+  }
+  const a = d.answer;
+  if (!a) return null;
+  if (a.kind === 'car_purchase') {
+    const carId = a.car ? carIdOfPlate(a.car) : undefined, p = carId ? payables.get('buy:' + carId) : undefined;
+    return p && roomOf(p, used) >= line.cents ? { kind: 'car', bills: [{ id: p.id, cents: line.cents }], adds: [], overCents: 0, from: 'draft' } : null;
+  }
+  if (a.kind === 'office') return { kind: 'general', group: OFFICE[a.type ?? ''] ?? 'Office', note: [a.type && !OFFICE[a.type] ? a.type : '', a.note ?? ''].filter(Boolean).join(' · ') || undefined, from: 'draft' };
+  const g = KIND_GROUP[a.kind];
+  if (!g) return null;
+  const note = [a.car, a.type, a.month, a.note].filter(Boolean).join(' · ');
+  return { kind: 'general', group: g, note: note || undefined, from: 'draft' };
+}
+
+/**
+ * The app's own guess when there is no draft: exactly ONE bill or car price with this
+ * amount still free, whose car plate is written on the bank line. Otherwise none.
+ */
+export function matchOne(line: OutLine, payables: Payable[], used: Map<string, number>): Proposal | null {
+  const key = norm(`${line.text} ${line.who ?? ''}`);
+  const fits = payables.filter((p) => p.plate.length >= 4 && key.includes(norm(p.plate)) && roomOf(p, used) === line.cents);
+  return fits.length === 1 ? { kind: 'car', bills: [{ id: fits[0].id, cents: line.cents }], adds: [], overCents: 0, from: 'match' } : null;
+}
+
+/** Cars for the search: plate or name has the words typed. */
+export function findCars<C extends { id: string; plate: string; name: string }>(cars: C[], q: string): C[] {
+  const k = norm(q);
+  return (k ? cars.filter((c) => norm(c.plate + c.name).includes(k)) : cars).slice(0, 40);
+}
+
+/** General expenses per month and group, from the answers in force. */
+export function generalByMonth(answers: OutAnswer[], lines: Map<string, OutLine>): Map<string, Map<string, { line: OutLine; note: string | null }[]>> {
+  const out = new Map<string, Map<string, { line: OutLine; note: string | null }[]>>();
+  for (const a of answers) {
+    if (a.kind !== 'general' || !a.group) continue;
+    const l = lines.get(a.lineId);
+    if (!l) continue;
+    const m = l.date.slice(0, 7);
+    const g = out.get(m) ?? new Map();
+    g.set(a.group, [...(g.get(a.group) ?? []), { line: l, note: a.note }]);
+    out.set(m, g);
+  }
+  return out;
+}
