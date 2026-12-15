@@ -125,3 +125,31 @@ export function generalByMonth(answers: OutAnswer[], lines: Map<string, OutLine>
   }
   return out;
 }
+
+/** The General groups in short sections, with a hint for the unclear ones. */
+export const GROUP_SECTIONS: [string, [string, string?][]][] = [
+  ['Shop running costs', [['Rent'], ['Utilities', 'water, electric'], ['Phone & internet'], ['Office', 'supplies, small items'], ['Entertainment', 'meals, refreshments']]],
+  ['Fees', [['Bank charges'], ['Accountant & lawyer'], ['Licence & permits'], ['Insurance (company)'], ['Advertising']]],
+  ['People', [['Salary'], ['Director']]],
+  ['Money moved', [['Garage', 'to the garage account'], ['Customer refund'], ['Loan payoff', 'a car’s old loan'], ['Investor / dealer'], ['Deposit', 'money we get back later'], ['Fixed assets', 'cabin, aircon, equipment']]],
+  ['', [['Other', 'say what it was']]],
+];
+
+// Words on a bank line that point to one group. First match wins (Advertising before "ADV" = lawyer).
+const GUESS: [RegExp, string][] = [
+  [/\b(ADS|ADVERT\w*|MUDAH|CARLIST|FACEBOOK|BANNER|PRINTING)\b/, 'Advertising'],
+  [/\b(SEWA|RENT|RENTAL)\b/, 'Rent'],
+  [/\b(SESCO|SEB|KWB|SYABAS|WATER|ELECTRIC\w*)\b/, 'Utilities'],
+  [/\b(UNIFI|MAXIS|CELCOM|DIGI|INTERNET|TELEKOM)\b/, 'Phone & internet'],
+  [/\b(ADV|ADVS|ADVOCATES?|LAWYERS?|LEGAL|ACCOUNT(ING|ANTS?)|AUDIT\w*|SECRETAR\w*|TAX AGENT)\b/, 'Accountant & lawyer'],
+  [/\b(MBKS|DBKU|MPP|LICEN[CS]E\w*|PERMIT|SSM)\b/, 'Licence & permits'],
+  [/\b(SALARY|GAJI|WAGES?)\b/, 'Salary'],
+  [/\b(CHARGES?|CHRG|STAMP FEE|SERVICE FEE|HANDLING)\b/, 'Bank charges'],
+  [/\b(MAKAN|LUNCH|DINNER|REFRESH\w*|FOOD|DRINKS?)\b/, 'Entertainment'],
+];
+/** The group the words on the bank line point to, if any. */
+export function guessGroup(text: string): string | null {
+  const t = ` ${text.toUpperCase().replace(/[^A-Z0-9 ]/g, ' ')} `;
+  for (const [re, g] of GUESS) if (re.test(t)) return g;
+  return null;
+}

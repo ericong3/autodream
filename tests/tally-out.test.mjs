@@ -78,3 +78,16 @@ test('find cars by plate or name; general expenses per month and group', () => {
   assert.equal(g.get('2026-06').get('Rent')[0].note, 'June');
   assert.equal(g.get('2026-07').get('Rent')[0].line.cents, 350000);
 });
+
+test('General: the line words point to a likely group; every group sits in a section once', () => {
+  assert.equal(T.guessGroup('B,T,T & K ADV (CLIENT) LAWYER FEE FOR COMPANY SETUP'), 'Accountant & lawyer');
+  assert.equal(T.guessGroup('INSIGHT MANAGEMENT S/B ACCOUNTING CHARGES'), 'Accountant & lawyer', 'accounting before charges');
+  assert.equal(T.guessGroup('INSIGHT MANAGEMENT ACCOUNTING'), 'Accountant & lawyer');
+  assert.equal(T.guessGroup('DUITNOW TRSF DR SEWA KEDAI JUL'), 'Rent');
+  assert.equal(T.guessGroup('CHEQ STAMP FEE'), 'Bank charges');
+  assert.equal(T.guessGroup('FB ADS NOVEMBER'), 'Advertising');
+  assert.equal(T.guessGroup('SESCO BILL'), 'Utilities');
+  assert.equal(T.guessGroup('IBG TRSF DR SAMPLE PERSON'), null);
+  const all = T.GROUP_SECTIONS.flatMap(([, rows]) => rows.map(([g]) => g));
+  assert.deepEqual([...all].sort(), [...T.GROUPS].sort());
+});

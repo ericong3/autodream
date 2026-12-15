@@ -95,7 +95,9 @@ try{
   await page.getByText('What was it?').waitFor();
   await shot('4-car-or-general');
   await page.locator('.tl-big2',{hasText:'General'}).click();
-  await sheet.getByRole('button',{name:'Rent',exact:true}).click();
+  await sheet.getByText('Likely').waitFor();
+  await sheet.getByRole('radio',{name:'Rent',exact:true}).click();
+  await shot('4b-group-list');
   await sheet.getByPlaceholder('Note (optional)').fill('July');
   await sheet.getByRole('button',{name:'Save · Rent'}).click();
   await page.getByText('payments left · 4 of 7 checked').waitFor();
@@ -104,7 +106,7 @@ try{
   // 5) 0.50 charge: Not sure yet, then Undo from the Waiting list, then General > Bank charges.
   await page.getByText('DUITNOW SERVICE CHARGE').first().waitFor();
   await page.getByRole('button',{name:'Not sure yet'}).click();
-  await sheet.getByRole('button',{name:'Ask accountant'}).click();
+  await sheet.getByRole('radio',{name:'Ask accountant'}).click();
   await sheet.getByRole('button',{name:'Keep waiting'}).click();
   await page.getByText('payments left · 5 of 7 checked').waitFor();
   await page.getByRole('button',{name:/Waiting 1/}).click();
@@ -114,7 +116,7 @@ try{
   // The 0.50 line is back; Next to it if needed.
   await page.getByText('DUITNOW SERVICE CHARGE').first().waitFor();
   await page.locator('.tl-big2',{hasText:'General'}).click();
-  await sheet.getByRole('button',{name:'Bank charges'}).click();
+  await sheet.getByRole('radio',{name:'Bank charges'}).click();
   await sheet.getByRole('button',{name:'Save · Bank charges'}).click();
   await page.getByText('payments left · 5 of 7 checked').waitFor();
 
@@ -128,8 +130,8 @@ try{
   await shot('6-car-bills');
   await sheet.getByRole('button',{name:'＋ Add bill to QEF 9012'}).click();
   assert.equal(await sheet.locator('input[inputmode=decimal]').inputValue(),'680.00');
-  await sheet.getByRole('button',{name:'Polish'}).click();
-  await sheet.getByRole('button',{name:'Add bill',exact:true}).click();
+  await sheet.getByRole('radio',{name:'Polish'}).click();
+  await sheet.getByRole('button',{name:'Add bill · Polish'}).click();
   await sheet.getByText('Ticked 680.00 of 680.00').waitFor();
   await sheet.getByRole('button',{name:'Use this bill'}).click();
   await page.getByText('QEF 9012 · Polish').waitFor();

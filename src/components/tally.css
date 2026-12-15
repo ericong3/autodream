@@ -117,3 +117,16 @@ button.tl-row:hover{background:rgba(255,255,255,.06)!important}.tl-row b{font-we
 .tl-gein{padding:0 12px 10px}.tl-gein div{display:flex;justify-content:space-between;gap:10px;padding:8px 4px;border-top:1px solid rgba(255,255,255,.07);font-size:14px}.tl-gein small{color:var(--mut)}
 .tl-small-note{font-size:13px;margin-top:18px}.tl-link{color:var(--ink)!important;text-decoration:underline}
 .tl-gtop{display:flex;justify-content:center;margin-bottom:14px}
+/* One choice per row (General groups, reasons, what a bill was for) */
+.tl-sec{color:var(--mut);font-size:12.5px;margin:14px 4px 6px}
+.tl-plist{border-radius:18px;border:1px solid rgba(255,255,255,.1);overflow:hidden;background:rgba(255,255,255,.03)}
+.tl-plist button{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:13px 16px;text-align:left;border-top:1px solid rgba(255,255,255,.07)!important;font-size:15.5px}
+.tl-plist button:first-child{border-top:0!important}.tl-plist button:hover{background:rgba(255,255,255,.05)!important}
+.tl-plist small{color:var(--mut);font-size:12.5px;margin-left:8px}
+.tl-plist button.on{background:rgba(255,255,255,.12)!important}
+.tl-rad{width:24px;height:24px;border-radius:50%;border:1.5px solid rgba(255,255,255,.28);display:grid;place-items:center;font-size:13px;font-weight:700;font-style:normal;color:#000;flex:none}
+.tl-plist button.on .tl-rad,.tl-likely.on .tl-rad{background:#fff;border-color:#fff}
+.tl-likely{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:14px 16px;border-radius:18px;border:1px solid rgba(255,255,255,.22)!important;background:rgba(255,255,255,.07)!important;text-align:left;margin-bottom:4px}
+.tl-likely.on{background:rgba(255,255,255,.14)!important}.tl-likely small{display:block;color:var(--mut);font-size:12.5px}.tl-likely b{font-size:17px;font-weight:500}
+.tl-foot{position:sticky;bottom:-20px;margin:12px -20px -20px;padding:12px 20px 18px;background:rgba(28,28,30,.97);border-top:1px solid rgba(255,255,255,.1)}
+.tl-foot .tl-go{margin-top:0}

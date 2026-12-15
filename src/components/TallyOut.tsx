@@ -10,7 +10,7 @@ import { formatCents, useInvestorQuery } from '../lib/investorFinance';
 import { claimRequest } from '../lib/paymentClaims';
 import { loadLines } from '../lib/bankCheckLines';
 import {
-  ADD_WHAT, GROUPS, NOT_BILLS, WAIT_WHY, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
+  ADD_WHAT, GROUP_SECTIONS, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
   type OldDraft, type OutAdd, type OutAnswer, type OutItem, type OutLine, type Payable, type Proposal,
 } from '../lib/tallyOut';
 import { TallySwitch, CarIcon, ReceiptIcon, ClockIcon } from './TallySwitch';
@@ -274,29 +274,37 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
             <button type="button" className="tl-backs" onClick={() => setSheet('bills')}>‹ {c.plate}</button>
             <h2>Add bill to {c.plate}</h2><p className="tl-m">{c.name} · paid {day(l.date)}</p>
             <p className="tl-lab">For</p>
-            <div className="tl-chips">{ADD_WHAT.map((x) => <button type="button" key={x} className={addWhat === x ? 'on' : ''} onClick={() => setAddWhat(x)}>{x}</button>)}</div>
+            <PickList rows={ADD_WHAT.map((x) => [x])} value={addWhat} onPick={setAddWhat} />
             <p className="tl-lab">Amount</p>
             <input className="tl-field" inputMode="decimal" value={addAmt} onChange={(e) => setAddAmt(e.target.value)} placeholder="0.00" />
-            <button type="button" className="tl-go" disabled={!addWhat || !cents} onClick={() => { setAdds((a) => [...a, { carId: c.id, what: addWhat, cents }]); setSheet('bills'); }}>Add bill</button>
+            <div className="tl-foot"><button type="button" className="tl-go" disabled={!addWhat || !cents} onClick={() => { setAdds((a) => [...a, { carId: c.id, what: addWhat, cents }]); setSheet('bills'); }}>{addWhat ? `Add bill · ${addWhat}` : 'Add bill'}</button></div>
           </>;
         })()}
 
         {sheet === 'group' && l && <>
           {proposal && <button type="button" className="tl-backs" onClick={() => open('no')}>‹ Back</button>}
           <h2>General</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>
-          <div className="tl-chips">{GROUPS.map((x) => <button type="button" key={x} className={why === x ? 'on' : ''} onClick={() => setWhy(x)}>{x}</button>)}</div>
-          <input className="tl-field" placeholder={why === 'Other' ? 'What was it?' : 'Note (optional)'} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+          {(() => {
+            const likely = proposal?.kind === 'general' && proposal.group !== 'Other' ? proposal.group : guessGroup(`${l.who ?? ''} ${l.text}`);
+            return likely && <button type="button" className={`tl-likely${why === likely ? ' on' : ''}`} aria-pressed={why === likely} onClick={() => setWhy(likely)}>
+              <span><small>Likely</small><b>{likely}</b></span><i className="tl-rad">{why === likely ? '✓' : ''}</i></button>;
+          })()}
+          {GROUP_SECTIONS.map(([name, rows]) => <div key={name || 'last'}>
+            <p className="tl-sec">{name || '\u00a0'}</p>
+            <PickList rows={rows} value={why} onPick={setWhy} />
+          </div>)}
+          <input className="tl-field tl-gap" placeholder={why === 'Other' ? 'What was it?' : 'Note (optional)'} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+          {!proposal && <button type="button" className="tl-opt" onClick={() => open('no')}><span className="tl-ic">⋯</span><span><b>Other ways</b><small>Car · not sure yet</small></span></button>}
           {error && <p className="tl-err" role="alert">{error}</p>}
-          <button type="button" className="tl-go" disabled={!why || (why === 'Other' && !note.trim()) || busy} onClick={() => void save(l, { kind: 'general', group: why, note, from: 'you' })}>{busy ? 'Saving…' : `Save${why ? ' · ' + why : ''}`}</button>
-          {!proposal && <button type="button" className="tl-opt tl-gap" onClick={() => open('no')}><span className="tl-ic">⋯</span><span><b>Other ways</b><small>Car · not sure yet</small></span></button>}
+          <div className="tl-foot"><button type="button" className="tl-go" disabled={!why || (why === 'Other' && !note.trim()) || busy} onClick={() => void save(l, { kind: 'general', group: why, note, from: 'you' })}>{busy ? 'Saving…' : `Save${why ? ' · ' + why : ''}`}</button></div>
         </>}
 
         {sheet === 'wait' && l && <>
           <button type="button" className="tl-backs" onClick={() => open('no')}>‹ Back</button>
           <h2>Not sure yet</h2><p className="tl-m">Why?</p>
-          <div className="tl-chips">{WAIT_WHY.map((x) => <button type="button" key={x} className={why === x ? 'on' : ''} onClick={() => setWhy(x)}>{x}</button>)}</div>
+          <PickList rows={WAIT_WHY.map((x) => [x])} value={why} onPick={setWhy} />
           {error && <p className="tl-err" role="alert">{error}</p>}
-          <button type="button" className="tl-go" disabled={!why || busy} onClick={() => void wait(l)}>{busy ? 'Saving…' : 'Keep waiting'}</button>
+          <div className="tl-foot"><button type="button" className="tl-go" disabled={!why || busy} onClick={() => void wait(l)}>{busy ? 'Saving…' : 'Keep waiting'}</button></div>
         </>}
 
         {(sheet === 'l-car' || sheet === 'l-general' || sheet === 'l-wait') && (() => {
@@ -320,5 +328,14 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
         })()}
       </div>
     </div>}
+  </div>;
+}
+
+/** One choice per row; the picked row turns light with a white ✓. */
+function PickList({ rows, value, onPick }: { rows: [string, string?][]; value: string; onPick: (v: string) => void }) {
+  return <div className="tl-plist" role="radiogroup">
+    {rows.map(([x, hint]) => <button type="button" key={x} role="radio" aria-checked={value === x} className={value === x ? 'on' : ''} onClick={() => onPick(x)}>
+      <span>{x}{hint && <small>{hint}</small>}</span><i className="tl-rad">{value === x ? '✓' : ''}</i>
+    </button>)}
   </div>;
 }
