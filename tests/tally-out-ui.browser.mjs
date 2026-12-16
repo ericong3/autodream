@@ -29,6 +29,8 @@ try{
    row('O6','2026-07-15',680,'DUITNOW TRSF DR KILAT POLISH QEF9012',6,{who:'KILAT POLISH'}),
    row('O7','2026-07-16',1000,'DUITNOW TRSF DR WINDSCREEN',7,{who:'KACA AUTO'}),
    row('I1','2026-07-10',500,'DUITNOW TRSF CR SOMEONE',8,{},'credit'),
+   row('I2','2026-07-14',100,'DUITNOW TRSF CR QGH3456 TOP UP',10,{who:'MYVI OWNER'},'credit'),
+   row('I3','2026-07-17',120,'DUITNOW TRSF CR QGH3456 BAL',11,{who:'MYVI OWNER'},'credit'),
    row('O8','2026-08-02',100,'AUG LINE',9)];
   const answers=[];const sent=[];let n=0;
   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
@@ -157,7 +159,17 @@ try{
   assert.equal(await sheet.getByRole('button',{name:'Use this bill'}).isDisabled(),true);
   await shot('7-short');
   await sheet.getByText('Extra 220.00 is').waitFor();
-  await sheet.getByRole('button',{name:/Top up/}).waitFor();
+  // Top up: each money in that makes it up, line by line (100 + 120 = 220).
+  await sheet.getByRole('button',{name:/Top up/}).click();
+  const tu=page.locator('.tl-topup');
+  await tu.getByText('Money in · 14 Jul · MYVI OWNER').waitFor();
+  await tu.getByText('Money in · 17 Jul · MYVI OWNER').waitFor();
+  assert.deepEqual(await tu.locator('.tl-tusrc .tl-a').allTextContents(),['100.00','120.00']);
+  await shot('7-topup');
+  await page.getByRole('button',{name:'No'}).click();
+  await sheet.locator('.tl-opt',{hasText:'Find the car'}).click();
+  if(!(await sheet.getByText('220.00 short').count())){await sheet.getByPlaceholder('Search plate or car').fill('myvi');await sheet.getByRole('button',{name:/QGH 3456/}).click();if(!(await sheet.getByText('220.00 short').count()))await sheet.getByRole('button',{name:/Windscreen/}).click();}
+  await sheet.getByText('220.00 short').waitFor();
   await sheet.getByRole('button',{name:/Paid too much/}).click();
   await page.getByText('To get back',{exact:true}).waitFor();
   await page.locator('.tl-tags').getByText('Adds up').waitFor();

@@ -176,6 +176,35 @@ export function guessGroup(text: string): string | null {
 
 /** The customer's money in that a "passed on" extra most likely came from: same amount, within
  *  30 days before (or 7 after) the payment out; one with the car plate on it wins. Only a hint. */
+/** The money in lines that make up a top up, one by one (e.g. 1,500 + 2,229.95 = 3,729.95).
+ *  Near the date (30 days before to 7 after); lines naming the car's plate win; a guess is only
+ *  made when exactly one set fits. `left` = what is still not found. */
+export function topUpSources<L extends OutLine>(ins: L[], out: OutLine, cents: number, plates: string[]): { lines: L[]; left: number } {
+  const one = customerMoneyIn(ins, out, cents, plates);
+  if (one) return { lines: [one], left: 0 };
+  const t = Date.parse(out.date.slice(0, 10)), keys = plates.map(norm).filter(Boolean);
+  const near = ins.filter((x) => x.cents > 0 && x.cents < cents && Date.parse(x.date.slice(0, 10)) - t <= 7 * 864e5 && t - Date.parse(x.date.slice(0, 10)) <= 30 * 864e5);
+  const hasPlate = (x: L) => keys.some((k) => norm(`${x.who ?? ''} ${x.text}`).includes(k));
+  const plated = near.filter(hasPlate).slice(0, 8);
+  // Sets of the plate lines that add up exactly.
+  const sets: L[][] = [];
+  for (let m = 1; m < 1 << plated.length; m++) {
+    const set = plated.filter((_, i) => m & (1 << i));
+    if (set.length > 1 && set.reduce((a, x) => a + x.cents, 0) === cents) sets.push(set);
+  }
+  if (sets.length === 1) return { lines: sets[0], left: 0 };
+  if (!sets.length) {
+    // Two lines that add up; a pair with the plate wins.
+    const pairs: [L, L][] = [];
+    for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) if (near[i].cents + near[j].cents === cents) pairs.push([near[i], near[j]]);
+    const withPlate = pairs.filter(([a, b]) => hasPlate(a) || hasPlate(b));
+    const pool = withPlate.length ? withPlate : pairs;
+    if (pool.length === 1) return { lines: pool[0].slice().sort((a, b) => a.date.localeCompare(b.date)), left: 0 };
+  }
+  // Only part is clear: the plate lines that fit inside the top up.
+  const part = plated.reduce((a, x) => a + x.cents, 0) <= cents ? plated : [];
+  return { lines: part, left: cents - part.reduce((a, x) => a + x.cents, 0) };
+}
 export function customerMoneyIn<L extends OutLine>(ins: L[], out: OutLine, cents: number, plates: string[]): L | null {
   const t = Date.parse(out.date.slice(0, 10));
   const near = ins.filter((x) => x.cents === cents && Date.parse(x.date.slice(0, 10)) - t <= 7 * 864e5 && t - Date.parse(x.date.slice(0, 10)) <= 30 * 864e5);

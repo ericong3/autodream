@@ -153,3 +153,10 @@ button.tl-row:hover{background:rgba(255,255,255,.06)!important}.tl-row b{font-we
 .tl-row.tl-bad{background:rgba(255,69,58,.07)}
 .tl-row.tl-bad b .tl-dot{margin-right:6px;vertical-align:middle}
 .tl-badtxt{display:block;color:#ff8a80!important}
+/* Top up, line by line: each money in that makes it up */
+.tl-parts>div.tl-topup{flex-direction:column;align-items:stretch;gap:6px}
+.tl-tuh,.tl-tusrc{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.tl-tusrc{padding:7px 0 0 4px;border-top:1px solid rgba(255,255,255,.07)}
+.tl-tusrc .tl-dot{width:6px;height:6px;margin-right:4px;vertical-align:middle}
+.tl-tusrc .tl-a{font-size:14px!important;color:var(--ink)}
+.tl-tutxt{padding-left:14px;word-break:break-word}

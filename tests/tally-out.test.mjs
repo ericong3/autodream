@@ -163,3 +163,20 @@ test('a saved answer is flagged when the car price or bill goes below what was p
   const two = [ans('P1', 'L5', 'car', [{ id: 'r1', cents: 30000 }]), ans('P2', 'L6', 'car', [{ id: 'r1', cents: 30000 }])];
   assert.deepEqual([...T.staleAnswers(two, by).keys()], ['P1', 'P2']);
 });
+
+test('a top up made of two money in lines shows each line; the plate wins; part found shows what is left', () => {
+  const out = line('O1', '2026-01-14', 372995, 'DUITNOW TRSF DR QS5092N SETTLEMENT', 'ABDUL AZIZ BIN BRAHIM');
+  const a = line('I1', '2026-01-13', 150000, 'DUITNOW TRSF CR QS5092N BAL', 'ABDUL AZIZ');
+  const b = line('I2', '2026-01-16', 222995, 'DUITNOW TRSF CR TRADE IN', 'ABDUL AZIZ');
+  const noise = line('I3', '2026-01-10', 99999, 'DUITNOW TRSF CR OTHER', 'SOMEONE');
+  assert.deepEqual(T.topUpSources([b, noise, a], out, 372995, ['QS5092N']).lines.map((x) => x.id), ['I1', 'I2']);
+  // Two pairs fit, neither names the car: no guess, nothing found.
+  const c = line('I4', '2026-01-11', 150000, 'X', 'P'), d = line('I5', '2026-01-12', 222995, 'Y', 'Q');
+  const e = line('I6', '2026-01-12', 150000, 'Z', 'R'), f = line('I7', '2026-01-12', 222995, 'W', 'S');
+  assert.deepEqual(T.topUpSources([c, d, e, f], out, 372995, ['QS5092N']), { lines: [], left: 372995 });
+  // Only the plate line is clear: show it and the rest left.
+  const r = T.topUpSources([a, noise], out, 372995, ['QS5092N']);
+  assert.deepEqual([r.lines.map((x) => x.id), r.left], [['I1'], 222995]);
+  // One line with the same amount still wins.
+  assert.deepEqual(T.topUpSources([line('I8', '2026-01-13', 372995, 'QS5092N', 'A')], out, 372995, ['QS5092N']).lines.map((x) => x.id), ['I8']);
+});

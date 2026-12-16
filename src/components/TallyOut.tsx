@@ -10,7 +10,7 @@ import { formatCents, useInvestorQuery } from '../lib/investorFinance';
 import { claimRequest } from '../lib/paymentClaims';
 import { loadLines } from '../lib/bankCheckLines';
 import {
-  ADD_WHAT, GROUP_SECTIONS, customerMoneyIn, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
+  ADD_WHAT, GROUP_SECTIONS, topUpSources, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
   type OldDraft, type OutAdd, type OutAnswer, type OutItem, type OutLine, type Payable, type Proposal,
   staleAnswers, type Stale,
 } from '../lib/tallyOut';
@@ -200,10 +200,12 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
               {proposal.overCents > 0 && (proposal.overKind === 'customer'
                 ? (() => {
                   const plates = [...proposal.bills.map((b) => payById.get(b.id)?.plate ?? ''), ...proposal.adds.map((a) => carById.get(a.carId)?.plate ?? '')];
-                  const src = customerMoneyIn(insLines, l, proposal.overCents, plates);
-                  return <div><span><b>Top up</b><small>Their money, paid to {who(l)} with ours</small>
-                    <small>{src ? <>From money in · {day(src.date)} · {src.who ?? src.text.slice(0, 50)}{src.who ? <> · {src.text.slice(0, 60)}</> : null}</> : 'Money in not found with the same amount · tie it in Money in › Other'}</small></span>
-                    <span className="tl-a">{rm(proposal.overCents)}</span></div>;
+                  const src = topUpSources(insLines, l, proposal.overCents, plates);
+                  return <div className="tl-topup">
+                    <div className="tl-tuh"><span><b>Top up</b><small>Their money, paid to {who(l)} with ours</small></span><span className="tl-a">{rm(proposal.overCents)}</span></div>
+                    {src.lines.map((x) => <div key={x.id} className="tl-tusrc"><span><small><i className="tl-dot g" /> Money in · {day(x.date)} · {x.who ?? x.text.slice(0, 50)}</small>{x.who && <small className="tl-tutxt">{x.text.slice(0, 70)}</small>}</span><span className="tl-a">{rm(x.cents)}</span></div>)}
+                    {src.left > 0 && <div className="tl-tusrc"><span><small><i className="tl-dot o" /> {src.lines.length ? 'Rest not found' : 'Money in not found'} · tie it in Money in › Other</small></span><span className="tl-a">{rm(src.left)}</span></div>}
+                  </div>;
                 })()
                 : <div><span><b>To get back</b><small>Paid too much · {who(l)}</small></span><span className="tl-a">{rm(proposal.overCents)}</span></div>)}
             </div>
