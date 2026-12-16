@@ -79,3 +79,25 @@ test('staff read their own bonus and salary bills, never anyone else\'s, and can
  await privateFinanceQuery(sb,{table:'payments',operation:'select',filters:[],orders:[],range:[0,10],policy:{...policy,admin:true,ownPayroll:false}});
  assert.ok(calls.some(c=>c[0]==='not'&&c[1]==='type'&&c[3].includes('salary')),'admin still never reads pay rows');
 });
+test('outside agents: staff add one from the car form; only Director or admin change or remove; fields are fixed',async()=>{
+ const s=await fixture('salesperson');
+ s.repo.privateFinance=async input=>{s.calls.push(input);return {data:input.operation==='insert'?[{id:'agent-1',...input.data}]:[{id:'a1',name:'AH KEONG'}]};};
+ assert.equal((await s.run({table:'external_salesmen',operation:'select'})).status,200);
+ const added=await s.run({table:'external_salesmen',operation:'insert',data:{name:'  LIEW CHUEN YEW ',ic:'900202-13-6666',bank:'Maybank',bank_account:'1234567',created_at:'2000-01-01'}});
+ assert.equal(added.status,200);
+ const sent=s.calls.at(-1).data;
+ assert.equal(sent.name,'LIEW CHUEN YEW');assert.equal(sent.bank_account,'1234567');assert.notEqual(sent.created_at,'2000-01-01');assert.equal(sent.id,undefined);
+ for(const data of [{name:''},{name:'X',id:'forged'},{name:'X',ic:5},{ic:'no name'},[{name:'A'},{name:'B'}]])
+  assert.equal((await s.run({table:'external_salesmen',operation:'insert',data})).status,400,JSON.stringify(data));
+ const one=[{op:'eq',column:'id',value:'a1'}],n=s.calls.length;
+ assert.equal((await s.run({table:'external_salesmen',operation:'update',data:{bank_account:'999'},filters:one})).status,403);
+ assert.equal((await s.run({table:'external_salesmen',operation:'delete',filters:one})).status,403);
+ assert.equal(s.calls.length,n,'nothing reached the database');
+ const d=await fixture('director');d.repo.privateFinance=async input=>{d.calls.push(input);return {data:[{id:'a1'}]};};
+ assert.equal((await d.run({table:'external_salesmen',operation:'update',data:{bank_account:'999'},filters:one})).status,200);
+ assert.deepEqual(d.calls.at(-1).data,{bank_account:'999'});
+ assert.equal((await d.run({table:'external_salesmen',operation:'update',data:{created_at:'x'},filters:one})).status,400);
+ assert.equal((await d.run({table:'external_salesmen',operation:'delete',filters:one})).status,200);
+ const sh=await fixture('shareholder');assert.equal((await sh.run({table:'external_salesmen',operation:'insert',data:{name:'X'}})).status,403);
+ const g=await fixture('salesperson','garage');assert.equal((await g.run({table:'external_salesmen',operation:'select'})).status,403);
+});

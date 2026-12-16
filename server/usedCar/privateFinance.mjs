@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {ApiError,authenticate,canUseApp,respond,readJson,onlyKeys} from '../garageBuilding/core.mjs';
-export const PRIVATE_FINANCE_TABLES=['users','payments','payslips','journal_entries','bank_transactions','bank_statement_uploads','investor_transactions','ledger_accounts','payroll_months','director_fees'];
+export const PRIVATE_FINANCE_TABLES=['users','payments','payslips','journal_entries','bank_transactions','bank_statement_uploads','investor_transactions','ledger_accounts','payroll_months','director_fees','external_salesmen'];
 const payrollMonth=v=>typeof v==='string'&&/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(v);
 const salaryTypes=new Set(['salary','allowance','director_fee','campaign_bonus','payroll','payslip','salary_paid','allowance_paid','director_fee_paid','campaign_bonus_paid']);
 const salaryFields=['basic_salary','allowance','salary_increment','temporary_boost','temporary_boost_until','statutory_deductions'];
@@ -8,6 +8,9 @@ const profileFields=new Set(['name','phone','avatar','position','bio','email','w
 const payrollAccounts=new Set(['acct-exp-salary','acct-exp-allowance','acct-exp-director-fee','acct-exp-campaign-bonus','acct-investor-payable','acct-inv-investor','acct-rev-investor-share','acct-bank-investor','acct-uc-sale-clearing']);
 const salaryJournal=r=>r.source_type==='investor_finance'||salaryTypes.has(r.source_type)||Array.isArray(r.lines)&&r.lines.some(l=>payrollAccounts.has(l.accountId));
 const id=v=>typeof v==='string'&&v.length>0&&v.length<=180;
+// Outside agents (spotters): name, IC and bank details. Staff add them from the car form; a Director or admin changes or removes them.
+const agentFields=['name','ic','phone','email','bank','bank_account','notes'];
+const agentText=(v,max)=>v===null||typeof v==='string'&&v.length<=max;
 // Repair and car-cost books entries: the server builds them from the saved bill.
 const carCostJournalTypes=['repair','misc_cost'];
 export function isPrivateFinanceRequest(req){try{return (typeof req.body==='string'?JSON.parse(req.body):req.body)?.scope==='private_finance';}catch{return false;}}
@@ -54,6 +57,14 @@ export async function handlePrivateFinance(req,deps){return respond(req,deps,['P
     b.operation==='insert'&&(!payrollMonth(r.month)||!id(r.user_id)||r.id!==r.month+':'+r.user_id)||b.operation==='update'&&(r.id!==undefined||r.month!==undefined||r.user_id!==undefined))throw new ApiError(400,'INVALID','Enter a valid amount.');
    const amounts={used_car:r.used_car,garage:r.garage,...Object.fromEntries(extra.map(k=>[k,r[k]]))};
    b.data=b.operation==='insert'?{id:r.id,month:r.month,user_id:r.user_id,...amounts,updated_by:user.id,updated_at:stamp}:{...amounts,updated_by:user.id,updated_at:stamp};
+   }
+  }
+  if(b.table==='external_salesmen'){
+   if(b.operation!=='insert'&&!director&&!admin)throw new ApiError(403,'FORBIDDEN','Ask the Director or admin to change an agent.');
+   if(b.operation!=='delete'){
+    const r=Array.isArray(b.data)?b.data.length===1?b.data[0]:null:b.data;
+    if(!r||Object.keys(r).some(k=>!agentFields.includes(k)&&!(b.operation==='insert'&&k==='created_at'))||(b.operation==='insert'||Object.hasOwn(r,'name'))&&!(typeof r.name==='string'&&r.name.trim().length>0&&r.name.length<=120)||agentFields.some(k=>k!=='name'&&Object.hasOwn(r,k)&&!agentText(r[k],k==='notes'?1000:200)))throw new ApiError(400,'INVALID','Enter a valid agent.');
+    b.data={...Object.fromEntries(agentFields.filter(k=>Object.hasOwn(r,k)).map(k=>[k,k==='name'?r.name.trim():r[k]])),...(b.operation==='insert'?{created_at:new Date().toISOString()}:{})};
    }
   }
   if(['update','delete'].includes(b.operation)&&!(filters.length===1&&filters[0].op==='eq'&&filters[0].column==='id'&&id(filters[0].value)))throw new ApiError(400,'INVALID','Choose one record to update.');

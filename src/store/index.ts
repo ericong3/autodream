@@ -1472,7 +1472,7 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
             () => fetchAllRows((from, to) => supabase.from('cars').select('*').neq('status', 'delivered').order('id').range(from, to)),
             () => fetchAllRows((from, to) => supabase.from('repairs').select('*').order('id').range(from, to)),
             () => fetchAllRows((from, to) => supabase.from('customers').select('*').order('id').range(from, to)),
-            () => fetchAllRows((from, to) => supabase.from('external_salesmen').select('*').order('id').range(from, to)),
+            () => fetchAllRows((from, to) => financeFrom('external_salesmen').select('*').order('id').range(from, to)),
             () => fetchAllRows((from, to) => supabase.from('bankers').select('*').order('id').range(from, to)),
             () => fetchAllRows((from, to) => supabase.from('loan_cases').select('*').not('status', 'in', '(rejected,cancelled,withdrawn)').order('id').range(from, to)),
           ], 4);
@@ -2920,10 +2920,15 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     set((st) => ({ externalSalesmen: [...st.externalSalesmen, s] }));
     const row = externalSalesmanToRow(s);
     delete row.id; // let Supabase generate the UUID
-    const { data, error } = await supabase.from('external_salesmen').insert(row).select().single();
-    if (error) {
+    let data: any;
+    try {
+      const res = await financeFrom('external_salesmen').insert(row).select();
+      if (res.error) throw new Error(res.error.message);
+      data = Array.isArray(res.data) ? res.data[0] : res.data;
+      if (!data?.id) throw new Error('Could not save the agent. Reload and try again.');
+    } catch (e) {
       set((st) => ({ externalSalesmen: st.externalSalesmen.filter((x) => x.id !== s.id) }));
-      throw new Error(error.message);
+      throw e instanceof Error ? e : new Error('Could not save the agent');
     }
     // Replace temp optimistic entry with real DB record (gets the proper UUID)
     if (data) {
@@ -2935,15 +2940,15 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
       }));
       return saved.id;
     }
-    return s.id;
+    throw new Error('Could not save the agent. Reload and try again.');
   },
   updateExternalSalesman: async (id, s) => {
     set((st) => ({ externalSalesmen: st.externalSalesmen.map((x) => x.id === id ? { ...x, ...s } : x) }));
-    await supabase.from('external_salesmen').update(externalSalesmanToRow(s)).eq('id', id);
+    await financeFrom('external_salesmen').update(externalSalesmanToRow(s)).eq('id', id);
   },
   deleteExternalSalesman: async (id) => {
     set((st) => ({ externalSalesmen: st.externalSalesmen.filter((x) => x.id !== id) }));
-    await supabase.from('external_salesmen').delete().eq('id', id);
+    await financeFrom('external_salesmen').delete().eq('id', id);
   },
 
   addBanker: async (b) => {
