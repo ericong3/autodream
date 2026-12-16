@@ -183,6 +183,18 @@ try{
   await page.waitForTimeout(500);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
 
+  // A saved answer whose car price went down below what was paid gets a red warning (it never changes by itself).
+  answers.push({id:uid(99),lineId:'O8',kind:'car',bills:[{id:'buy:c5',cents:6000000}],adds:[],overCents:0,group:null,note:null,why:null,by:'Sample Director',at:'x'});
+  await page.goto(base+'tests/tally-out-ui/index.html');
+  const warn=page.locator('.tl-stale');
+  await warn.getByText('1 answer no longer matches').waitFor();
+  await warn.getByText('QEF 9012 · Buy car · Car price now 55,200.00 · paid 60,000.00 · Undo and answer again').waitFor();
+  await warn.getByRole('button',{name:'Show'}).click();
+  await page.getByText('Aug 2026',{exact:true}).waitFor();
+  await page.locator('.tl-row.tl-bad').getByText('Car price now 55,200.00 · paid 60,000.00 · Undo and answer again').waitFor();
+  await shot('8-stale');
+  answers.pop();
+
   // Accounting > General expenses: month total, groups, payments.
   await page.goto(base+'tests/tally-out-ui/index.html?ge=1');
   await page.getByText('2 payments · Jul 2026').waitFor();

@@ -141,3 +141,25 @@ test('Customer money passed on: finds the money in it came from (same amount, ne
   assert.equal(T.customerMoneyIn([b, { ...b, id: 'I4' }], out, 150000, ['QS5092N']), null, 'two could be it: say nothing');
   assert.equal(T.customerMoneyIn([far], out, 150000, ['QS5092N']), null, 'too far back');
 });
+
+test('a saved answer is flagged when the car price or bill goes below what was paid, or the bill is gone', () => {
+  const buy = pay('buy:c1', 'c1', 'QS5092N', 3977005, 'Buy car', { buy: true });
+  const rep = pay('r1', 'c2', 'QCD5678', 50000);
+  const answers = [
+    ans('A', 'L1', 'car', [{ id: 'buy:c1', cents: 4200000 }], { overCents: 150000, overKind: 'customer' }),
+    ans('B', 'L2', 'car', [{ id: 'r1', cents: 30000 }]),           // part payment, still fine
+    ans('C', 'L3', 'car', [{ id: 'gone', cents: 10000 }]),
+    ans('D', 'L4', 'general', [], { group: 'Rent' }),
+  ];
+  const by = new Map([[buy.id, buy], [rep.id, rep]]);
+  const st = T.staleAnswers(answers, by);
+  assert.deepEqual([...st.keys()], ['A', 'C']);
+  assert.deepEqual(st.get('A'), [{ billId: 'buy:c1', why: 'over', buy: true, paid: 4200000, now: 3977005 }]);
+  assert.equal(st.get('C')[0].why, 'gone');
+  // Answered again with the new price: nothing flagged.
+  const fixed = [ans('A2', 'L1', 'car', [{ id: 'buy:c1', cents: 3977005 }], { overCents: 372995, overKind: 'customer' }), answers[1]];
+  assert.equal(T.staleAnswers(fixed, by).size, 0);
+  // Two part payments that together pass the new price: both flagged.
+  const two = [ans('P1', 'L5', 'car', [{ id: 'r1', cents: 30000 }]), ans('P2', 'L6', 'car', [{ id: 'r1', cents: 30000 }])];
+  assert.deepEqual([...T.staleAnswers(two, by).keys()], ['P1', 'P2']);
+});

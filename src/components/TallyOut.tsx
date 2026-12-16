@@ -12,6 +12,7 @@ import { loadLines } from '../lib/bankCheckLines';
 import {
   ADD_WHAT, GROUP_SECTIONS, customerMoneyIn, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
   type OldDraft, type OutAdd, type OutAnswer, type OutItem, type OutLine, type Payable, type Proposal,
+  staleAnswers, type Stale,
 } from '../lib/tallyOut';
 import { TallySwitch, CarIcon, ReceiptIcon, ClockIcon } from './TallySwitch';
 import './tally.css';
@@ -28,6 +29,7 @@ type Pick = { lineId: string; p: Proposal };
 export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () => void; onSide: (s: 'in' | 'out') => void; onGeneral: () => void }) {
   const me = useStore((s) => s.currentUser);
   const cars = useStore((s) => s.cars), payments = useStore((s) => s.payments);
+  const allLoaded = useStore((s) => s.phase2Loaded && s.financeLoaded);
   const director = me?.role === 'director';
   const ansQ = useInvestorQuery(me ? `tally-out:${me.id}` : null, () => claimRequest<{ answers: OutAnswer[] }>('out_list'));
   const linesQ = useInvestorQuery(me ? `tally-lines:${me.id}` : null, async () => { const r = await loadLines(); return [...r.history, ...r.lines]; });
@@ -77,6 +79,10 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const payById = useMemo(() => new Map(payables.map((p) => [p.id, p])), [payables]);
   const carIdOfPlate = useMemo(() => { const m = new Map(carRows.filter((c) => c.plate).map((c) => [c.plate.replace(/[^A-Z0-9]/g, ''), c.id])); return (plate: string) => m.get(plate.toUpperCase().replace(/[^A-Z0-9]/g, '')); }, [carRows]);
   // Which bank line used each bill (for "✓ bank 9 Jun").
+  // Saved answers that no longer match the bill or car price (only once every car and bill is loaded).
+  const stale = useMemo(() => allLoaded ? staleAnswers(answers, payById) : new Map<string, Stale[]>(), [allLoaded, answers, payById]);
+  const staleText = (x: Stale) => x.why === 'gone' ? (x.buy ? 'Car or its price is gone' : 'Bill removed')
+    : `${x.buy ? 'Car price' : 'Bill'} now ${rm(x.now)} · paid ${rm(x.paid)}`;
   const usedOn = useMemo(() => { const m = new Map<string, string>(); for (const a of answers) for (const b of a.bills) { const l = lineById.get(a.lineId); if (l) m.set(b.id, l.date); } return m; }, [answers, lineById]);
 
   const months = useMemo(() => outMonths(new Date().toISOString().slice(0, 10)), []);
@@ -128,7 +134,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   if (ansQ.error) return <div className="tl"><p className="tl-err" role="alert">{ansQ.error.message}</p><button type="button" className="tl-back" onClick={onClose}>‹ To check</button></div>;
   const loading = !ansQ.data || !linesQ.data || !month;
   const checked = inMonth.length - left.length;
-  const label = (b: OutItem) => { const p = payById.get(b.id); return p ? `${p.plate || p.to || '—'} · ${p.what}` : b.id; };
+  const label = (b: OutItem) => { const p = payById.get(b.id); return p ? `${p.plate || p.to || '—'} · ${p.what}` : b.id.startsWith('buy:') ? `${carById.get(b.id.slice(4))?.plate || 'Car'} · Buy car` : 'Bill'; };
 
   return <div className="tl">
     <div className="tl-top">
@@ -145,6 +151,14 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
 
     {loading ? <p className="tl-mut tl-center">Loading…</p> : <>
       <div className="tl-left"><b>{left.length}</b><span>payments left · {checked} of {inMonth.length} checked</span><div className="tl-prog"><i style={{ width: `${inMonth.length ? Math.round(checked / inMonth.length * 100) : 0}%` }} /></div></div>
+
+      {stale.size > 0 && <div className="tl-glass tl-stale" role="alert">
+        <div className="tl-lbl"><i className="tl-dot r" />{stale.size} {stale.size === 1 ? 'answer no longer matches' : 'answers no longer match'}</div>
+        {[...stale].map(([id, xs]) => { const a = answers.find((y) => y.id === id)!, x = lineById.get(a.lineId); return <div key={id} className="tl-row">
+          <span><b>{x ? `${who(x)} · ${day(x.date)}` : 'Bank line'}</b><small>{xs.map((s) => `${label({ id: s.billId, cents: 0 })} · ${staleText(s)}`).join(' · ')} · Undo and answer again</small></span>
+          <span className="tl-rowr">{x && <span className="tl-a">{rm(x.cents)}</span>}{x && <button type="button" className="tl-small" onClick={() => { setMonth(x.date.slice(0, 7)); setPos(0); setPick(null); setError(''); setSheet('l-car'); }}>Show</button>}</span>
+        </div>; })}
+      </div>}
 
       {!l ? <div className="tl-glass tl-card tl-done tl-one">
         <b>{inMonth.length ? '✓' : '—'}</b>
@@ -344,8 +358,9 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
               const a = byLine.get(x.id)!;
               const said = a.kind === 'car' ? '= ' + [...a.bills.map(label), ...a.adds.map((d) => `${carById.get(d.carId)?.plate ?? ''} · ${d.what} (to add)`), ...(a.overCents ? [a.overKind === 'customer' ? `${rm(a.overCents)} top up` : `${rm(a.overCents)} to get back`] : [])].join(' + ')
                 : a.kind === 'general' ? [a.group, a.note].filter(Boolean).join(' · ') : a.why;
-              return <div key={x.id} className="tl-row">
-                <span><b>{who(x)} · {day(x.date)}</b><small>{said}</small></span>
+              const bad = stale.get(a.id);
+              return <div key={x.id} className={`tl-row${bad ? ' tl-bad' : ''}`}>
+                <span><b>{bad && <i className="tl-dot r" />}{who(x)} · {day(x.date)}</b><small>{said}</small>{bad && <small className="tl-badtxt">{bad.map(staleText).join(' · ')} · Undo and answer again</small>}</span>
                 <span className="tl-rowr"><span className="tl-a">{rm(x.cents)}</span>{director && <button type="button" className="tl-small" disabled={busy} onClick={() => void undo(a.id)}>Undo</button>}</span>
               </div>;
             })}

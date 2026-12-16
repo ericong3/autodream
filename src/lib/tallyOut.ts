@@ -28,6 +28,22 @@ export function usedCents(answers: OutAnswer[]): Map<string, number> {
   for (const a of answers) if (a.kind === 'car') for (const b of a.bills) m.set(b.id, (m.get(b.id) ?? 0) + b.cents);
   return m;
 }
+/** A saved answer that no longer matches the app: the bill or car price went down below what the
+ *  bank lines paid on it, or the bill / car is gone. Saved answers never change by themselves. */
+export type Stale = { billId: string; why: 'over' | 'gone'; buy: boolean; paid: number; now: number };
+export function staleAnswers(answers: OutAnswer[], payById: Map<string, Payable>): Map<string, Stale[]> {
+  const used = usedCents(answers), out = new Map<string, Stale[]>();
+  for (const a of answers) {
+    if (a.kind !== 'car') continue;
+    for (const b of a.bills) {
+      const p = payById.get(b.id), paid = used.get(b.id) ?? 0;
+      const st: Stale | null = !p ? { billId: b.id, why: 'gone', buy: b.id.startsWith('buy:'), paid, now: 0 }
+        : paid > p.cents ? { billId: b.id, why: 'over', buy: !!p.buy, paid, now: p.cents } : null;
+      if (st) out.set(a.id, [...(out.get(a.id) ?? []), st]);
+    }
+  }
+  return out;
+}
 export const roomOf = (p: Payable, used: Map<string, number>) => Math.max(p.cents - (used.get(p.id) ?? 0), 0);
 
 /** Ticked bills (with the part of each), bills to add and "to get back" against the bank line. */

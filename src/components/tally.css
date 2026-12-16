@@ -147,3 +147,9 @@ button.tl-row:hover{background:rgba(255,255,255,.06)!important}.tl-row b{font-we
 .tl-sub2 button{padding:6px 15px;border-radius:999px;color:var(--mut);font-size:13.5px}.tl-sub2 button.on{background:rgba(255,255,255,.16);color:#fff}
 .tl-tie{margin:10px 0 4px;padding:11px 14px;border-radius:16px;background:rgba(52,211,153,.08);border:1px solid rgba(52,211,153,.3);font-size:14px}
 .tl-tie>div{display:flex;justify-content:space-between;gap:10px;color:var(--mut);padding:2px 0}.tl-tie>div span:last-child{color:var(--ink)}
+/* Saved answers that no longer match the bill or car price */
+.tl-stale{border-radius:24px;padding:14px 16px;margin:0 0 12px;border:1px solid rgba(255,69,58,.45);background:rgba(255,69,58,.07)}
+.tl-stale .tl-lbl{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.tl-row.tl-bad{background:rgba(255,69,58,.07)}
+.tl-row.tl-bad b .tl-dot{margin-right:6px;vertical-align:middle}
+.tl-badtxt{display:block;color:#ff8a80!important}
