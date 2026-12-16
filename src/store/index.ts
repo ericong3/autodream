@@ -10,6 +10,7 @@ import { financeFrom } from '../lib/privateFinance';
 import { forgetQueries } from '../lib/investorFinance';
 import { privateFinanceCacheJson } from '../utils/privateFinanceCache';
 import { applyStaffPayFixes, staffPayFixes } from '../lib/staffPayFollowsCar';
+import { applySpotterStep, spotChanged, spotterBillPlan, spotterLockProblem } from '../lib/spotterBill';
 import { payrollLockProblem, type DirectorAmounts, type DirectorFee, type PayrollMonth } from '../utils/payrollMonth';
 import { carInDateOnLeavingComingSoon } from '../utils/generatePayments';
 import { User, Car, RepairJob, Quotation, Instruction, Customer, TestDrive, PersonalReminder, Dealer, Workshop, Supplier, Merchant, ClaimCategory, LedgerAccount, JournalEntry, JournalLine, MiscCost, ExternalSalesman, Banker, LoanCase, LoanCaseDocument, LoanCaseActivity, Payment, AppNotification, InvestorTransaction, Shipment, CarMovement, KanbanColumn, Payslip, BankStatementUpload, BankTransaction } from '../types';
@@ -2130,6 +2131,16 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     // Pay saved in a locked payroll month never moves or changes.
     const lockProblem = prev && payrollLockProblem({ locked: get().payrollMonths ?? [], carBefore: prev, carAfter: { ...prev, ...car }, customersBefore: get().customers, customersAfter: get().customers });
     if (lockProblem) throw new Error(lockProblem);
+    // A spotter on a delivered car: its bill must follow, so a paid bill locks the spotter
+    // and only the Director (who can make bills) changes it.
+    const savedPayBills = new Set((get().payrollMonths ?? []).flatMap(m => m.paymentIds ?? []));
+    if (prev) {
+      if (prev.status === 'delivered' && !get().financeLoaded && spotChanged(prev, { ...prev, ...car })) throw new Error('The bills are still loading. Try again in a moment.');
+      const spotLock = spotterLockProblem(prev, { ...prev, ...car }, get().payments, savedPayBills);
+      if (spotLock) throw new Error(spotLock);
+      if (prev.status === 'delivered' && get().currentUser?.role !== 'director' && spotterBillPlan({ before: prev, after: { ...prev, ...car }, payments: get().payments, journalEntries: get().journalEntries, users: get().users, agents: get().externalSalesmen, savedBillIds: savedPayBills, actorId: '', today: '' }))
+        throw new Error('Ask the Director to change the spotter on a delivered car.');
+    }
     set((s) => ({ cars: s.cars.map((c) => (c.id === id ? { ...c, ...car } : c)) }));
     pendingCarWrites.add(id);
     let error;
@@ -2147,6 +2158,18 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     // An unpaid staff pay bill follows the car's commission, intake bonus or sourcing.
     const me = get().currentUser;
     const saved = get().cars.find(c => c.id === id);
+    // Spotter added / changed / removed on a delivered car: its bill and books entry follow.
+    if (prev && saved && me?.role === 'director') {
+      const step = spotterBillPlan({ before: prev, after: saved, payments: get().payments, journalEntries: get().journalEntries, users: get().users, agents: get().externalSalesmen, savedBillIds: savedPayBills, actorId: me.id, today: new Date().toISOString().slice(0, 10) });
+      if (step) await applySpotterStep(step, me.id, {
+        addPayment: (p) => get().addPayment(p),
+        updatePayment: (pid, p) => get().updatePayment(pid, p),
+        deletePayment: (pid) => get().deletePayment(pid),
+        addJournalEntry: (e) => get().addJournalEntry(e),
+        voidJournalEntry: (jid, by, why) => get().voidJournalEntry(jid, by, why),
+        restoreJournalEntry: (jid) => get().restoreJournalEntry(jid),
+      });
+    }
     if (saved && me?.role === 'director') {
       const savedBillIds = new Set((get().payrollMonths ?? []).flatMap(m => m.paymentIds ?? []));
       const fixes = staffPayFixes({ car: saved, customers: get().customers, payments: get().payments, savedBillIds });
