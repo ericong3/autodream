@@ -248,7 +248,7 @@ interface StoreState {
   updateBankTransaction: (id: string, updates: Partial<BankTransaction>) => Promise<void>;
 
   // External Salesmen
-  addExternalSalesman: (s: ExternalSalesman) => Promise<void>;
+  addExternalSalesman: (s: ExternalSalesman) => Promise<string>;
   updateExternalSalesman: (id: string, s: Partial<ExternalSalesman>) => Promise<void>;
   deleteExternalSalesman: (id: string) => Promise<void>;
 
@@ -2927,10 +2927,15 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     }
     // Replace temp optimistic entry with real DB record (gets the proper UUID)
     if (data) {
+      const saved = rowToExternalSalesman(data);
       set((st) => ({
-        externalSalesmen: st.externalSalesmen.map((x) => x.id === s.id ? rowToExternalSalesman(data) : x),
+        externalSalesmen: st.externalSalesmen.some((x) => x.id === saved.id)
+          ? st.externalSalesmen.filter((x) => x.id !== s.id)
+          : st.externalSalesmen.map((x) => x.id === s.id ? saved : x),
       }));
+      return saved.id;
     }
+    return s.id;
   },
   updateExternalSalesman: async (id, s) => {
     set((st) => ({ externalSalesmen: st.externalSalesmen.map((x) => x.id === id ? { ...x, ...s } : x) }));

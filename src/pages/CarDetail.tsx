@@ -76,6 +76,7 @@ import { completeRepairJob } from '../utils/completeRepair';
 import { recordInvestorMiscCost } from '../utils/completeInvestorMisc';
 import TradeInFundingChoice from '../components/TradeInFundingChoice';
 import CompanyPurchaseStart from '../components/CompanyPurchaseStart';
+import { NewAgentButton } from '../components/carForm/NewAgent';
 import { GlassSheet, GSection, GField, GGrid, Seg, Choices, SwitchRow, Chips, COMING_SOON_TYPES, Plate, Slip, SlipRule, SlipCaption, gInput, rm } from '../components/carForm/Glass';
 import ConsignmentFinancePanel, { type DealTerms } from '../components/ConsignmentFinancePanel';
 import MoneyReceivedPanel from '../components/MoneyReceivedPanel';
@@ -3021,10 +3022,10 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
               </GGrid>}
               {ef.sourceType === 'external' && <div className="flex flex-col gap-3.5 mt-3.5">
                 <GGrid>
-                  <GField label="Agent" help={externalSalesmen.length === 0 ? 'No agents yet. Add them in Data, under Ext. Salesmen.' : undefined}><select className={gInput(undefined, chg('externalSalesmanId'))} value={ef.externalSalesmanId ?? ''} onChange={(e) => { const s = externalSalesmen.find(x => x.id === e.target.value); set({ externalSalesmanId: e.target.value || undefined, sourceSalesman: s?.name }); }}>
+                  <GField label="Agent" help={externalSalesmen.length === 0 ? 'No agents yet. Tap ＋ New.' : undefined}><div className="na-row"><select className={gInput(undefined, chg('externalSalesmanId'))} value={ef.externalSalesmanId ?? ''} onChange={(e) => { const s = externalSalesmen.find(x => x.id === e.target.value); set({ externalSalesmanId: e.target.value || undefined, sourceSalesman: s?.name }); }}>
                     <option value="">Choose an agent</option>
                     {externalSalesmen.map(s => <option key={s.id} value={s.id}>{s.name}{s.ic ? ` (${s.ic})` : ''}</option>)}
-                  </select></GField>
+                  </select><NewAgentButton onAdded={(id, name) => set({ externalSalesmanId: id, sourceSalesman: name })} /></div></GField>
                   <GField label="Their commission (RM)"><input type="number" inputMode="decimal" className={`${gInput(undefined, chg('sourceCommission'))} g-num`} value={ef.sourceCommission ?? ''} placeholder="e.g. 500" onChange={e => set({ sourceCommission: e.target.value ? Number(e.target.value) : undefined })} /></GField>
                 </GGrid>
                 <GField label="Bonus for our salesperson who took the car in (RM)" group>
