@@ -76,7 +76,7 @@ import { completeRepairJob } from '../utils/completeRepair';
 import { recordInvestorMiscCost } from '../utils/completeInvestorMisc';
 import TradeInFundingChoice from '../components/TradeInFundingChoice';
 import CompanyPurchaseStart from '../components/CompanyPurchaseStart';
-import { NewAgentButton } from '../components/carForm/NewAgent';
+import { SpotterSection } from '../components/carForm/Spotter';
 import { GlassSheet, GSection, GField, GGrid, Seg, Choices, SwitchRow, Chips, COMING_SOON_TYPES, Plate, Slip, SlipRule, SlipCaption, gInput, rm } from '../components/carForm/Glass';
 import ConsignmentFinancePanel, { type DealTerms } from '../components/ConsignmentFinancePanel';
 import MoneyReceivedPanel from '../components/MoneyReceivedPanel';
@@ -3009,30 +3009,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
               </div>
             </GSection>}
 
-            <GSection title="Who brought the car in?" lede="Only if someone gets a finder's commission.">
-              <Seg label="Who brought the car in" className="max-w-[540px]" value={ef.sourceType ?? 'none'}
-                onChange={(v) => set({ sourceType: v === 'none' ? undefined : v, externalSalesmanId: undefined, sourceSalesmanId: undefined, sourceSalesman: undefined, ...(v === 'none' ? { sourceCommission: undefined, intakeCommission: undefined } : {}) })}
-                options={[{ value: 'none', label: 'No one' }, { value: 'internal', label: 'Our salesperson' }, { value: 'external', label: 'Outside agent' }]} />
-              {ef.sourceType === 'internal' && <GGrid className="mt-3.5">
-                <GField label="Salesperson"><select className={gInput(undefined, chg('sourceSalesmanId'))} value={ef.sourceSalesmanId ?? ''} onChange={(e) => { const u = users.find(x => x.id === e.target.value); set({ sourceSalesmanId: e.target.value || undefined, sourceSalesman: u?.name }); }}>
-                  <option value="">Choose a salesperson</option>
-                  {salespeople.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
-                </select></GField>
-                <GField label="Their commission (RM)"><input type="number" inputMode="decimal" className={`${gInput(undefined, chg('sourceCommission'))} g-num`} value={ef.sourceCommission ?? ''} placeholder="e.g. 500" onChange={e => set({ sourceCommission: e.target.value ? Number(e.target.value) : undefined })} /></GField>
-              </GGrid>}
-              {ef.sourceType === 'external' && <div className="flex flex-col gap-3.5 mt-3.5">
-                <GGrid>
-                  <GField label="Agent" help={externalSalesmen.length === 0 ? 'No agents yet. Tap ＋ New.' : undefined}><div className="na-row"><select className={gInput(undefined, chg('externalSalesmanId'))} value={ef.externalSalesmanId ?? ''} onChange={(e) => { const s = externalSalesmen.find(x => x.id === e.target.value); set({ externalSalesmanId: e.target.value || undefined, sourceSalesman: s?.name }); }}>
-                    <option value="">Choose an agent</option>
-                    {externalSalesmen.map(s => <option key={s.id} value={s.id}>{s.name}{s.ic ? ` (${s.ic})` : ''}</option>)}
-                  </select><NewAgentButton onAdded={(id, name) => set({ externalSalesmanId: id, sourceSalesman: name })} /></div></GField>
-                  <GField label="Their commission (RM)"><input type="number" inputMode="decimal" className={`${gInput(undefined, chg('sourceCommission'))} g-num`} value={ef.sourceCommission ?? ''} placeholder="e.g. 500" onChange={e => set({ sourceCommission: e.target.value ? Number(e.target.value) : undefined })} /></GField>
-                </GGrid>
-                <GField label="Bonus for our salesperson who took the car in (RM)" group>
-                  <Seg label="Intake bonus" className="max-w-[420px]" value={String(ef.intakeCommission ?? 0) as '0' | '500' | '1000'} onChange={(v) => set({ intakeCommission: Number(v) })} options={[{ value: '0', label: 'None' }, { value: '500', label: 'RM 500' }, { value: '1000', label: 'RM 1,000' }]} />
-                </GField>
-              </div>}
-            </GSection>
+            <SpotterSection value={ef} salespeople={salespeople} onChange={(patch) => set(patch)} changed={chg('sourceType') || chg('sourceSalesmanId') || chg('externalSalesmanId') || chg('sourceCommission') || chg('intakeCommission')} />
 
             <GSection title="Papers and notes">
               <span className="g-label">Green card (JPG, PNG or PDF)</span>

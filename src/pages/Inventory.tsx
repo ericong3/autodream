@@ -67,7 +67,7 @@ import { consignmentBasisPoints } from '../../shared/consignmentRules.mjs';
 import { SkeletonCard, SkeletonRow } from '../components/Skeleton';
 import '../components/carSummary.css';
 import './inventory.css';
-import { NewAgentButton } from '../components/carForm/NewAgent';
+import { SpotterSection } from '../components/carForm/Spotter';
 import { GlassSheet, GSection, GField, GGrid, Seg, Choices, SwitchRow, Chips, COMING_SOON_TYPES, Plate, Slip, SlipRule, SlipCaption, SlipBill, SlipTotal, Checklist, gInput, rm } from '../components/carForm/Glass';
 
 
@@ -185,7 +185,6 @@ export default function Inventory() {
   const updateCar = useStore((s) => s.updateCar);
   const deleteCar = useStore((s) => s.deleteCar);
   const dealers = useStore((s) => s.dealers);
-  const externalSalesmen = useStore((s) => s.externalSalesmen);
   const viewPreference = useStore((s) => s.viewPreference);
   const setViewPreference = useStore((s) => s.setViewPreference);
   const updateCustomer = useStore((s) => s.updateCustomer);
@@ -1902,30 +1901,7 @@ export default function Inventory() {
               </GGrid>
             </GSection>
 
-            <GSection title="Who brought the car in?" lede="Only if someone gets a finder's commission.">
-              <Seg label="Who brought the car in" className="max-w-[540px]" value={form.sourceType ?? 'none'}
-                onChange={(v) => setForm({ ...form, sourceType: v === 'none' ? undefined : v, externalSalesmanId: undefined, sourceSalesmanId: undefined, sourceSalesman: undefined, ...(v === 'none' ? { sourceCommission: undefined, intakeCommission: undefined } : {}) })}
-                options={[{ value: 'none', label: 'No one' }, { value: 'internal', label: 'Our salesperson' }, { value: 'external', label: 'Outside agent' }]} />
-              {form.sourceType === 'internal' && <GGrid className="mt-3.5">
-                <GField label="Salesperson"><select className={gInput()} value={form.sourceSalesmanId ?? ''} onChange={(e) => { const u = users.find(x => x.id === e.target.value); setForm({ ...form, sourceSalesmanId: e.target.value || undefined, sourceSalesman: u?.name }); }}>
-                  <option value="">Choose a salesperson</option>
-                  {users.filter(u => u.role === 'salesperson').map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
-                </select></GField>
-                <GField label="Their commission (RM)"><input type="number" inputMode="decimal" className={`${gInput()} g-num`} value={form.sourceCommission ?? ''} placeholder="e.g. 500" onChange={e => setForm({ ...form, sourceCommission: e.target.value ? Number(e.target.value) : undefined })} /></GField>
-              </GGrid>}
-              {form.sourceType === 'external' && <div className="flex flex-col gap-3.5 mt-3.5">
-                <GGrid>
-                  <GField label="Agent" help={externalSalesmen.length === 0 ? 'No agents yet. Tap ＋ New.' : undefined}><div className="na-row"><select className={gInput()} value={form.externalSalesmanId ?? ''} onChange={(e) => { const s = externalSalesmen.find(x => x.id === e.target.value); setForm({ ...form, externalSalesmanId: e.target.value || undefined, sourceSalesman: s?.name }); }}>
-                    <option value="">Choose an agent</option>
-                    {externalSalesmen.map(s => <option key={s.id} value={s.id}>{s.name}{s.ic ? ` (${s.ic})` : ''}</option>)}
-                  </select><NewAgentButton onAdded={(id, name) => setForm({ ...form, externalSalesmanId: id, sourceSalesman: name })} /></div></GField>
-                  <GField label="Their commission (RM)"><input type="number" inputMode="decimal" className={`${gInput()} g-num`} value={form.sourceCommission ?? ''} placeholder="e.g. 500" onChange={e => setForm({ ...form, sourceCommission: e.target.value ? Number(e.target.value) : undefined })} /></GField>
-                </GGrid>
-                <GField label="Bonus for our salesperson who took the car in (RM)" group>
-                  <Seg label="Intake bonus" className="max-w-[420px]" value={String(form.intakeCommission ?? 0) as '0' | '500' | '1000'} onChange={(v) => setForm({ ...form, intakeCommission: Number(v) as 0 | 500 | 1000 })} options={[{ value: '0', label: 'None' }, { value: '500', label: 'RM 500' }, { value: '1000', label: 'RM 1,000' }]} />
-                </GField>
-              </div>}
-            </GSection>
+            <SpotterSection value={form} salespeople={users.filter(u => u.role === 'salesperson')} onChange={(patch) => setForm({ ...form, ...patch })} />
 
             <GSection title="Photos and notes" lede={isComingSoon ? 'Photos can wait until the car arrives.' : form.consignment ? 'At least 1 photo. Drag to change the order; the first is the cover.' : 'At least 4 photos: front, back, sides and inside. Drag to change the order; the first is the cover.'}>
               {!isComingSoon && <>
