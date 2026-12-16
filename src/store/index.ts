@@ -397,7 +397,7 @@ function rowToCar(r: any): Car {
     sourceType: r.source_type ?? undefined,
     externalSalesmanId: r.external_salesman_id ?? undefined,
     sourceSalesmanId: r.source_salesman_id ?? undefined,
-    sourceCommission: r.source_commission ?? undefined,
+    sourceCommission: r.source_commission == null ? undefined : Number(r.source_commission), // numeric column: may arrive as text
     intakeCommission: r.intake_commission ?? undefined,
     carInDate: r.car_in_date ?? undefined,
     disbursementAmount: r.disbursement_amount ?? undefined,
