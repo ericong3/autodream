@@ -5,13 +5,13 @@
 export type OutItem = { id: string; cents: number };          // a bill, or "buy:<car id>" (the car's purchase price)
 export type OutAdd = { carId: string; what: string; cents: number }; // a bill the app never had
 export type OutKind = 'car' | 'general' | 'wait';
-export type OutAnswer = { id: string; lineId: string; kind: OutKind; bills: OutItem[]; adds: OutAdd[]; overCents: number; group: string | null; note: string | null; why: string | null; by: string | null; at: string };
+export type OutAnswer = { id: string; lineId: string; kind: OutKind; bills: OutItem[]; adds: OutAdd[]; overCents: number; overKind?: 'back' | 'customer'; group: string | null; note: string | null; why: string | null; by: string | null; at: string };
 /** A money-out bank line. `cents` is positive. */
 export type OutLine = { id: string; date: string; cents: number; text: string; who?: string };
 /** Something a payment can pay: a bill in the app, or a car's purchase price. `cents` = its full price. */
 export type Payable = { id: string; carId?: string; plate: string; car: string; what: string; to: string; cents: number; date: string; buy?: boolean };
 /** What the Director is about to save (or what the app suggests). */
-export type Proposal = { kind: 'car'; bills: OutItem[]; adds: OutAdd[]; overCents: number; from: 'draft' | 'match' | 'you' }
+export type Proposal = { kind: 'car'; bills: OutItem[]; adds: OutAdd[]; overCents: number; overKind?: 'back' | 'customer'; from: 'draft' | 'match' | 'you' }
   | { kind: 'general'; group: string; note?: string; from: 'draft' | 'you' };
 
 export const GROUPS = ['Rent', 'Bank charges', 'Utilities', 'Phone & internet', 'Office', 'Accountant & lawyer', 'Advertising', 'Licence & permits', 'Insurance (company)', 'Entertainment', 'Fixed assets', 'Deposit', 'Salary', 'Director', 'Garage', 'Customer refund', 'Loan payoff', 'Investor / dealer', 'Other'];

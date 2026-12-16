@@ -106,3 +106,27 @@ test('A land deposit paid to a lawyer is never guessed as a fee', () => {
   const p = T.fromDraft({ id: 'l', date: '2026-01-03', cents: -2400000, who: 'MUSTAFA KUEH & TAMBI ADV', text: 'TSFR FUND DR-ATM/EFT 958899 LAND FULL DEPOSIT' }, { answer: { kind: 'other', note: 'Remaining Land Deposit' } }, new Map(), new Map(), () => null);
   assert.equal(p.group, 'Other');
 });
+
+const inB = await build({ entryPoints: [fileURLToPath(new URL('../src/lib/tallyIn.ts', import.meta.url))], bundle: true, format: 'esm', write: false, platform: 'neutral', logLevel: 'silent' });
+const I = await import('data:text/javascript;base64,' + Buffer.from(inB.outputFiles[0].text).toString('base64'));
+
+test('Other money in: open ties, the one same-amount "passed on", old Bank check answers', () => {
+  const outs = [ans('o1', 'O1', 'car', [{ id: 'buy:c1', cents: 4200000 }], { overCents: 150000, overKind: 'customer' }),
+    ans('o2', 'O2', 'car', [{ id: 'p1', cents: 78000 }], { overCents: 22000, overKind: 'back' }),
+    ans('o3', 'O3', 'car', [{ id: 'p2', cents: 100 }], { overCents: 50 })];
+  let ties = I.openTies(outs, []);
+  assert.deepEqual(ties.map((t) => [t.id, t.kind, t.openCents]), [['o1', 'customer', 150000], ['o2', 'back', 22000], ['o3', 'back', 50]]);
+  const inLine = { id: 'I1', date: '2026-01-13', cents: 150000, text: 'CR' };
+  assert.deepEqual(I.tieMatch(inLine, ties), { kind: 'passed_on', tieId: 'o1', from: 'tie' });
+  assert.equal(I.tieMatch({ ...inLine, cents: 100 }, ties), null, 'no same amount');
+  ties = I.openTies(outs, [{ id: 'i1', lineId: 'I1', kind: 'passed_on', carId: null, tieId: 'o1', cents: 150000 }]);
+  assert.equal(ties.some((t) => t.id === 'o1'), false, 'used up');
+  assert.equal(I.tieMatch(inLine, ties), null);
+  assert.deepEqual(I.inQueue([inLine, { ...inLine, id: 'I2' }, { ...inLine, id: 'I3', date: '2026-02-01' }], new Set(['I1']), '2026-01').map((l) => l.id), ['I2']);
+  assert.deepEqual(I.inFromDraft({ kind: 'loan_in', car: 'QAB 1234' }, carOf), { kind: 'loan_payout', carId: 'c1', from: 'draft' });
+  assert.equal(I.inFromDraft({ kind: 'loan_in' }, carOf), null, 'loan needs its car');
+  assert.deepEqual(I.inFromDraft({ kind: 'director_in' }, carOf), { kind: 'director_in', from: 'draft' });
+  assert.deepEqual(I.inFromDraft({ kind: 'garage_money', note: 'card' }, carOf), { kind: 'garage', note: 'card', from: 'draft' });
+  assert.equal(I.inFromDraft({ kind: 'ask_slip' }, carOf), null);
+  assert.equal(I.inFromDraft({ kind: 'other' }, carOf), null, 'other needs a note');
+});

@@ -8,7 +8,7 @@ const PNG=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]);
 function fixture(role){
  const user={id:'private-user',username:'staff',name:'Sample',password:bcrypt.hashSync('sample-password',4),role,business_access:role==='director'?'both':'used_car',enabled:true,registration_status:'active'};
  const sessions=new Map(),calls=[],uploads=[],limits=[];
- const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},car_money:{carId:'car-1',owed:[],money:[]},gaps:{cars:[]},bank_money:{money:[]},tally:{claims:[],marks:[]},tally_mark:{mark:{kind:'same'}},tally_undo:{undone:true},out_list:{answers:[]},out_mark:{answer:{kind:'car'}},out_undo:{undone:true},tally_reject:{mark:{kind:'reject'}},gap_answer:{carId:'car-1',answer:{kind:'remind'}},gap_undo:{carId:'car-1',undone:true},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
+ const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},car_money:{carId:'car-1',owed:[],money:[]},gaps:{cars:[]},bank_money:{money:[]},tally:{claims:[],marks:[]},tally_mark:{mark:{kind:'same'}},tally_undo:{undone:true},out_list:{answers:[]},out_mark:{answer:{kind:'car'}},out_undo:{undone:true},oin_list:{answers:[],receiptLines:[]},oin_mark:{answer:{kind:'director_in'}},oin_undo:{undone:true},tally_reject:{mark:{kind:'reject'}},gap_answer:{carId:'car-1',answer:{kind:'remind'}},gap_undo:{carId:'car-1',undone:true},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
  const refuse={};
  const repo={findUserByUsername:async()=>user,findUserById:async()=>user,createSession:async s=>sessions.set(s.tokenHash,s),findSession:async h=>sessions.get(h),touchSession:async()=>{},deleteSession:async h=>sessions.delete(h),deleteExpiredSessions:async()=>{},
   throttleHit:async(key,count,windowSeconds)=>{limits.push({key,count,windowSeconds});return {allowed:true};},throttleClear:async()=>{},
@@ -251,4 +251,41 @@ test('Tally money out: Director answers, admin reads, salesman blocked; checks b
  assert.match(sql,/enable row level security/);
  assert.match(sql,/uc_tally_out_one on public\.uc_tally_out\(line_id\) where undone_at is null/,'one answer per bank line');
  assert.doesNotMatch(sql,/update bank_transactions|insert into bank_transactions|update payments|insert into payments|journal/i,'an answer never changes the bank line, a bill or the books');
+});
+
+test('Tally other money in: Director answers, admin reads, salesman blocked; passed on needs a tie; overKind needs overCents',async()=>{
+ const id='11111111-2222-4333-8444-555555555555',lineId='bc-11223344-2026-01-13-i150000-1';
+ const s=fixture('salesperson'),sc=await s.login();
+ assert.equal((await s.call({scope,action:'oin_list'},sc)).status,403);
+ const a=fixture('admin'),ac=await a.login();
+ a.limits.length=0;assert.equal((await a.call({scope,action:'oin_list'},ac)).status,200);
+ assert.equal(a.calls.at(-1).fn,'uc_tally_in_action');
+ assert.equal(a.limits.find(l=>l.key.startsWith('claims:')).count,600,'the list is a read');
+ assert.equal((await a.call({scope,action:'oin_mark',lineId,kind:'director_in'},ac)).status,403,'admin cannot answer');
+ const d=fixture('director'),dc=await d.login();
+ const ok=async(body,label)=>assert.equal((await d.call({scope,action:'oin_mark',lineId,...body},dc)).status,200,label);
+ const bad=async(body,label)=>assert.equal((await d.call({scope,action:'oin_mark',lineId,...body},dc)).status,400,label);
+ await ok({kind:'passed_on',tieId:id},'passed on');
+ assert.deepEqual(d.calls.at(-1),{fn:'uc_tally_in_action',args:{p_actor:'private-user',p_action:'oin_mark',p_data:{lineId,kind:'passed_on',tieId:id}}});
+ await ok({kind:'customer_car',carId:'car-1',note:'balance'},'customer car');
+ await ok({kind:'refund'},'refund without a tie');
+ await ok({kind:'wait',why:'Not sure'},'wait');
+ await bad({kind:'passed_on'},'passed on needs a tie');
+ await bad({kind:'customer_car'},'customer car needs a car');
+ await bad({kind:'director_in',carId:'car-1'},'no car on director in');
+ await bad({kind:'director_in',tieId:id},'no tie on director in');
+ await bad({kind:'other'},'other needs a note');
+ await bad({kind:'wait'},'wait needs why');
+ await bad({kind:'nope'},'kind');
+ await bad({kind:'director_in',z:1},'extra field');
+ assert.equal((await d.call({scope,action:'oin_undo',id},dc)).status,200);
+ assert.equal((await d.call({scope,action:'oin_undo',id:'nope'},dc)).status,400);
+ assert.equal((await d.call({scope,action:'out_mark',lineId:'bc-1',kind:'car',bills:[{id:'buy:car-1',cents:100}],overCents:50,overKind:'customer'},dc)).status,200,'customer passed on');
+ assert.equal((await d.call({scope,action:'out_mark',lineId:'bc-1',kind:'car',bills:[{id:'buy:car-1',cents:100}],overKind:'customer'},dc)).status,400,'overKind needs overCents');
+ for(const c of ['LINE_HAS_RECEIPT','TIE_NOT_OPEN','TIE_TOO_SMALL','HAS_MONEY_IN'])assert.equal(claimError({message:c}).status,409,c);
+ const sql=readFileSync(new URL('../supabase/migrations/20261216000000_tally_in_other.sql',import.meta.url),'utf8');
+ assert.match(sql,/enable row level security/);
+ assert.match(sql,/uc_tally_in_one on public\.uc_tally_in\(line_id\) where undone_at is null/,'one answer per bank line');
+ assert.match(sql,/HAS_MONEY_IN/,'undo money out only after the money in tied to it');
+ assert.doesNotMatch(sql,/update bank_transactions|insert into bank_transactions|journal/i,'answers only');
 });

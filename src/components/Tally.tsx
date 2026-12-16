@@ -12,6 +12,7 @@ import { lineTitle } from '../lib/bankTally';
 import { dealCustomerOf } from '../lib/customerMoney';
 import { answers, daysFrom, lineRoom, markLines, monthOf, pickList, queue, sameAmountCount, suggestLine, suggestPair, tallyMonths, ticksFit, type InLine, type TallyMark } from '../lib/tally';
 import { TallySwitch } from './TallySwitch';
+import { InSwitch } from './TallyOtherIn';
 import './tally.css';
 
 const rm = (c: number) => formatCents(Math.abs(c)).replace('RM ', '');
@@ -23,7 +24,7 @@ const REJECT_WHY = ['Wrong amount', 'Wrong car', 'Sent twice', 'Slip not clear']
 type Sheet = null | 'no' | 'pick' | 'wait' | 'reject' | 'same' | 'waiting' | 'rejected';
 type Slip = { claimId: string; url: string; pdf: boolean } | { claimId: string; error: true };
 
-export default function Tally({ onClose, onSide }: { onClose: () => void; onSide?: (s: 'in' | 'out') => void }) {
+export default function Tally({ onClose, onSide, onPart }: { onClose: () => void; onSide?: (s: 'in' | 'out') => void; onPart?: (p: 'receipts' | 'other') => void }) {
   const me = useStore((s) => s.currentUser);
   const cars = useStore((s) => s.cars), customers = useStore((s) => s.customers);
   const director = me?.role === 'director';
@@ -130,6 +131,7 @@ export default function Tally({ onClose, onSide }: { onClose: () => void; onSide
       </div>
     </div>
     {onSide && <TallySwitch side="in" onSide={onSide} />}
+    {onPart && <InSwitch part="receipts" onPart={onPart} />}
     {toast && !sheet && <div className="tl-toast" role="status"><span>{toast.text}</span>{toast.markId && director && <button type="button" disabled={busy} onClick={() => void undo(toast.markId!)}>Undo</button>}</div>}
 
     {loading ? <p className="tl-mut tl-center">Loading…</p> : <>

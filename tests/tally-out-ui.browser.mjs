@@ -38,7 +38,7 @@ try{
    if(b.scope==='payment_claims'){
     sent.push(b);
     if(b.action==='out_list')return route.fulfill({json:{answers}});
-    if(b.action==='out_mark'){const a={id:uid(50+ ++n),lineId:b.lineId,kind:b.kind,bills:b.bills??[],adds:b.adds??[],overCents:b.overCents??0,group:b.group??null,note:b.note??null,why:b.why??null,by:'Sample Director',at:'x'};answers.push(a);return route.fulfill({json:{answer:a}});}
+    if(b.action==='out_mark'){const a={id:uid(50+ ++n),lineId:b.lineId,kind:b.kind,bills:b.bills??[],adds:b.adds??[],overCents:b.overCents??0,overKind:b.overKind,group:b.group??null,note:b.note??null,why:b.why??null,by:'Sample Director',at:'x'};answers.push(a);return route.fulfill({json:{answer:a}});}
     if(b.action==='out_undo'){const i=answers.findIndex(a=>a.id===b.id);if(i>=0)answers.splice(i,1);return route.fulfill({json:{undone:true,id:b.id}});}
    }
    return route.fulfill({status:404,json:{error:{code:'SETUP',message:'not in test'}}});
@@ -67,7 +67,7 @@ try{
   await page.getByText('1 of 7').count().then(c=>assert.equal(c,0));
   await page.getByText('2 of 7').waitFor();
   // Part of the purchase price: price, paid before, this payment, left.
-  const left=page.locator('.tl-left');
+  const left=page.locator('.tl-rest');
   await left.getByText('42,000.00').waitFor();
   await left.getByText('− 40,000.00').waitFor();
   await left.getByText('2,000.00',{exact:true}).waitFor();
@@ -156,11 +156,13 @@ try{
   await sheet.getByText('220.00 short').waitFor();
   assert.equal(await sheet.getByRole('button',{name:'Use this bill'}).isDisabled(),true);
   await shot('7-short');
-  await sheet.getByRole('button',{name:'Paid too much · 220.00 to get back'}).click();
+  await sheet.getByText('Extra 220.00 is').waitFor();
+  await sheet.getByRole('button',{name:/Customer’s money/}).waitFor();
+  await sheet.getByRole('button',{name:/Paid too much/}).click();
   await page.getByText('To get back',{exact:true}).waitFor();
   await page.getByRole('button',{name:'✓ Same'}).click();
   await page.getByText('Jul 2026 money out is done').waitFor();
-  assert.deepEqual(last(),{scope:'payment_claims',action:'out_mark',lineId:'O7',kind:'car',bills:[{id:'p6',cents:78000}],overCents:22000});
+  assert.deepEqual(last(),{scope:'payment_claims',action:'out_mark',lineId:'O7',kind:'car',bills:[{id:'p6',cents:78000}],overCents:22000,overKind:'back'});
   await page.getByText('5 car · 2 general · 0 waiting').waitFor();
   await shot('8-done');
 

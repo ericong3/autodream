@@ -23,6 +23,7 @@ import MoneyIn from '../components/MoneyIn';
 import ShortOver from '../components/ShortOver';
 import Tally from '../components/Tally';
 import TallyOut from '../components/TallyOut';
+import TallyOtherIn from '../components/TallyOtherIn';
 import GeneralExpenses from '../components/GeneralExpenses';
 
 type Tab = 'check' | 'overview' | 'payments' | 'general' | 'banks' | 'balance_sheet' | 'ledger';
@@ -132,7 +133,8 @@ export default function Finance() {
       {tab === 'check' && (() => {
         const see = (v: string | null) => setParams((previous) => { const p = new URLSearchParams(previous); if (v) p.set('see', v); else p.delete('see'); return p; });
         return params.get('see') === 'gaps' ? <ShortOver onClose={() => see(null)} />
-          : params.get('see') === 'tally' ? <Tally onClose={() => see(null)} onSide={(s) => see(s === 'out' ? 'tally-out' : 'tally')} />
+          : params.get('see') === 'tally' ? <Tally onClose={() => see(null)} onSide={(s) => see(s === 'out' ? 'tally-out' : 'tally')} onPart={(p) => see(p === 'other' ? 'tally-other' : 'tally')} />
+          : params.get('see') === 'tally-other' ? <TallyOtherIn onClose={() => see(null)} onSide={(s) => see(s === 'out' ? 'tally-out' : 'tally-other')} onPart={(p) => see(p === 'other' ? 'tally-other' : 'tally')} />
           : params.get('see') === 'tally-out' ? <TallyOut onClose={() => see(null)} onSide={(s) => see(s === 'out' ? 'tally-out' : 'tally')} onGeneral={() => go('general')} />
           : <MoneyIn onGaps={() => see('gaps')} onTally={() => see('tally')} />;
       })()}

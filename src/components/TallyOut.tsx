@@ -108,7 +108,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const who = (x: OutLine) => x.who ?? x.text.slice(0, 40);
   const save = (x: OutLine, p: Proposal) => run(async () => {
     const body = p.kind === 'car'
-      ? { lineId: x.id, kind: 'car', ...(p.bills.length ? { bills: p.bills } : {}), ...(p.adds.length ? { adds: p.adds } : {}), ...(p.overCents > 0 ? { overCents: p.overCents } : {}) }
+      ? { lineId: x.id, kind: 'car', ...(p.bills.length ? { bills: p.bills } : {}), ...(p.adds.length ? { adds: p.adds } : {}), ...(p.overCents > 0 ? { overCents: p.overCents, overKind: p.overKind ?? 'back' } : {}) }
       : { lineId: x.id, kind: 'general', group: p.group, ...(p.note?.trim() ? { note: p.note.trim().slice(0, 300) } : {}) };
     const r = await claimRequest<{ answer: OutAnswer }>('out_mark', body);
     say(p.kind === 'car' ? `✓ ${who(x)} · car` : `✓ ${who(x)} · ${p.group}`, r.answer.id);
@@ -168,7 +168,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
               </dl>
               {p && proposal.bills[0].cents < p.cents && (() => {
                 const before = used.get(p.id) ?? 0, n = paidTimes.get(p.id) ?? 0, left = p.cents - before - proposal.bills[0].cents;
-                return <div className="tl-left">
+                return <div className="tl-rest">
                   <div><span>Price</span><span>{rm(p.cents)}</span></div>
                   <div><span>Paid before{n ? ` · ${n}×` : ''}</span><span>{before ? '− ' + rm(before) : '0.00'}</span></div>
                   <div><span>This payment</span><span>− {rm(proposal.bills[0].cents)}</span></div>
@@ -181,7 +181,9 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
             <div className="tl-parts">
               {proposal.bills.map((b) => { const p = payById.get(b.id); return <div key={b.id}><span><b>{label(b)}</b><small>{[p?.to, p?.date && day(p.date), p && b.cents < p.cents ? `${rm(p.cents)} · left ${rm(p.cents - (used.get(p.id) ?? 0) - b.cents)}` : ''].filter(Boolean).join(' · ')}</small></span><span className="tl-a">{rm(b.cents)}</span></div>; })}
               {proposal.adds.map((a, i) => <div key={'a' + i}><span><b>{carById.get(a.carId)?.plate ?? '—'} · {a.what}</b><small>To add · not in the app yet</small></span><span className="tl-a">{rm(a.cents)}</span></div>)}
-              {proposal.overCents > 0 && <div><span><b>To get back</b><small>Paid too much · {who(l)}</small></span><span className="tl-a">{rm(proposal.overCents)}</span></div>}
+              {proposal.overCents > 0 && (proposal.overKind === 'customer'
+                ? <div><span><b>Customer’s money</b><small>Passed on to {who(l)} · ties to money in</small></span><span className="tl-a">{rm(proposal.overCents)}</span></div>
+                : <div><span><b>To get back</b><small>Paid too much · {who(l)}</small></span><span className="tl-a">{rm(proposal.overCents)}</span></div>)}
             </div>
           </>}
           <div className="tl-tags">
@@ -255,7 +257,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
           const fit = carFit(l.cents, ticks, adds);
           const myAdds = adds.map((a, i) => ({ a, i })).filter((x) => x.a.carId === carSel);
           const toggle = (p: Payable) => setTicks((t) => t.some((x) => x.id === p.id) ? t.filter((x) => x.id !== p.id) : [...t, { id: p.id, cents: tickCents(p, used, l.cents, carFit(l.cents, t, adds).sum) }]);
-          const use = (over: number) => { setPick({ lineId: l.id, p: { kind: 'car', bills: ticks, adds, overCents: over, from: 'you' } }); setSheet(null); };
+          const use = (over: number, overKind: 'back' | 'customer' = 'back') => { setPick({ lineId: l.id, p: { kind: 'car', bills: ticks, adds, overCents: over, overKind, from: 'you' } }); setSheet(null); };
           return <>
             <button type="button" className="tl-backs" onClick={() => setSheet('car')}>‹ Cars</button>
             <div className="tl-carhead"><b>{c.plate} · {c.name}</b><small>All costs · {rm(mine.reduce((s, p) => s + p.cents, 0))}</small></div>
@@ -273,7 +275,13 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
             <div className="tl-sum">
               <span>{ticks.length + adds.length ? <>Ticked <b>{rm(fit.sum)}</b> of {rm(l.cents)}{fit.gap > 0 ? <em> · {rm(fit.gap)} short</em> : fit.gap < 0 ? <em> · {rm(-fit.gap)} too much</em> : null}</> : <>Tick bills that add up to {rm(l.cents)}</>}</span>
               <button type="button" className="tl-go" disabled={!fit.ok} onClick={() => use(0)}>{ticks.length + adds.length > 1 ? `Use ${ticks.length + adds.length} bills` : 'Use this bill'}</button>
-              {fit.gap > 0 && ticks.length + adds.length > 0 && <button type="button" className="tl-go2" onClick={() => use(fit.gap)}>Paid too much · {rm(fit.gap)} to get back</button>}
+              {fit.gap > 0 && ticks.length + adds.length > 0 && <>
+                <p className="tl-lab">Extra {rm(fit.gap)} is</p>
+                <div className="tl-extra">
+                  <button type="button" onClick={() => use(fit.gap, 'customer')}><b>Customer’s money</b><small>passed on to the seller</small></button>
+                  <button type="button" onClick={() => use(fit.gap, 'back')}><b>Paid too much</b><small>to get back</small></button>
+                </div>
+              </>}
             </div>
           </>;
         })()}
@@ -326,7 +334,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
             {error && <p className="tl-err" role="alert">{error}</p>}
             {list.map((x) => {
               const a = byLine.get(x.id)!;
-              const said = a.kind === 'car' ? '= ' + [...a.bills.map(label), ...a.adds.map((d) => `${carById.get(d.carId)?.plate ?? ''} · ${d.what} (to add)`), ...(a.overCents ? [`${rm(a.overCents)} to get back`] : [])].join(' + ')
+              const said = a.kind === 'car' ? '= ' + [...a.bills.map(label), ...a.adds.map((d) => `${carById.get(d.carId)?.plate ?? ''} · ${d.what} (to add)`), ...(a.overCents ? [a.overKind === 'customer' ? `${rm(a.overCents)} customer’s money` : `${rm(a.overCents)} to get back`] : [])].join(' + ')
                 : a.kind === 'general' ? [a.group, a.note].filter(Boolean).join(' · ') : a.why;
               return <div key={x.id} className="tl-row">
                 <span><b>{who(x)} · {day(x.date)}</b><small>{said}</small></span>
@@ -342,10 +350,10 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
 }
 
 /** One choice per row; the picked row turns light with a white ✓. */
-function PickList({ rows, value, onPick }: { rows: [string, string?][]; value: string; onPick: (v: string) => void }) {
+export function PickList({ rows, value, onPick, label = (v) => v }: { rows: [string, string?][]; value: string; onPick: (v: string) => void; label?: (v: string) => string }) {
   return <div className="tl-plist" role="radiogroup">
     {rows.map(([x, hint]) => <button type="button" key={x} role="radio" aria-checked={value === x} className={value === x ? 'on' : ''} onClick={() => onPick(x)}>
-      <span>{x}{hint && <small>{hint}</small>}</span><i className="tl-rad">{value === x ? '✓' : ''}</i>
+      <span>{label(x)}{hint && <small>{hint}</small>}</span><i className="tl-rad">{value === x ? '✓' : ''}</i>
     </button>)}
   </div>;
 }
