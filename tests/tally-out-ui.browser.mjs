@@ -160,6 +160,8 @@ try{
   await sheet.getByRole('button',{name:/Customer’s money/}).waitFor();
   await sheet.getByRole('button',{name:/Paid too much/}).click();
   await page.getByText('To get back',{exact:true}).waitFor();
+  await page.locator('.tl-tags').getByText('Adds up').waitFor();
+  assert.equal(await page.locator('.tl-card .tl-amt').nth(1).textContent(),'1,000.00','in the app = the whole bank line');
   await page.getByRole('button',{name:'✓ Same'}).click();
   await page.getByText('Jul 2026 money out is done').waitFor();
   assert.deepEqual(last(),{scope:'payment_claims',action:'out_mark',lineId:'O7',kind:'car',bills:[{id:'p6',cents:78000}],overCents:22000,overKind:'back'});

@@ -157,3 +157,14 @@ export function guessGroup(text: string): string | null {
   for (const [re, g] of GUESS) if (re.test(t)) return g;
   return null;
 }
+
+/** The customer's money in that a "passed on" extra most likely came from: same amount, within
+ *  30 days before (or 7 after) the payment out; one with the car plate on it wins. Only a hint. */
+export function customerMoneyIn<L extends OutLine>(ins: L[], out: OutLine, cents: number, plates: string[]): L | null {
+  const t = Date.parse(out.date.slice(0, 10));
+  const near = ins.filter((x) => x.cents === cents && Date.parse(x.date.slice(0, 10)) - t <= 7 * 864e5 && t - Date.parse(x.date.slice(0, 10)) <= 30 * 864e5);
+  const keys = plates.map(norm).filter(Boolean);
+  const withPlate = near.filter((x) => keys.some((k) => norm(`${x.who ?? ''} ${x.text}`).includes(k)));
+  const pool = withPlate.length ? withPlate : near;
+  return pool.length === 1 ? pool[0] : null;
+}

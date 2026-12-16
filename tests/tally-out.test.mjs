@@ -130,3 +130,14 @@ test('Other money in: open ties, the one same-amount "passed on", old Bank check
   assert.equal(I.inFromDraft({ kind: 'ask_slip' }, carOf), null);
   assert.equal(I.inFromDraft({ kind: 'other' }, carOf), null, 'other needs a note');
 });
+
+test('Customer money passed on: finds the money in it came from (same amount, near the date, plate wins)', () => {
+  const out = line('O1', '2026-01-14', 4350000, 'QS5092N SETTLEMENT', 'ABDUL AZIZ');
+  const a = line('I1', '2026-01-13', 150000, 'DUITNOW TRSF CR QS5092N BAL', 'HAZIQ');
+  const b = line('I2', '2026-01-10', 150000, 'DUITNOW TRSF CR OTHER', 'SOMEONE');
+  const far = line('I3', '2025-11-01', 150000, 'QS5092N', 'OLD');
+  assert.equal(T.customerMoneyIn([a, b, far], out, 150000, ['QS5092N']).id, 'I1', 'plate wins');
+  assert.equal(T.customerMoneyIn([b], out, 150000, ['QS5092N']).id, 'I2', 'one near line with the same amount');
+  assert.equal(T.customerMoneyIn([b, { ...b, id: 'I4' }], out, 150000, ['QS5092N']), null, 'two could be it: say nothing');
+  assert.equal(T.customerMoneyIn([far], out, 150000, ['QS5092N']), null, 'too far back');
+});

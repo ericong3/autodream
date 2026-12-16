@@ -10,7 +10,7 @@ import { formatCents, useInvestorQuery } from '../lib/investorFinance';
 import { claimRequest } from '../lib/paymentClaims';
 import { loadLines } from '../lib/bankCheckLines';
 import {
-  ADD_WHAT, GROUP_SECTIONS, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
+  ADD_WHAT, GROUP_SECTIONS, customerMoneyIn, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
   type OldDraft, type OutAdd, type OutAnswer, type OutItem, type OutLine, type Payable, type Proposal,
 } from '../lib/tallyOut';
 import { TallySwitch, CarIcon, ReceiptIcon, ClockIcon } from './TallySwitch';
@@ -58,6 +58,8 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
     return { lines, drafts };
   }, [linesQ.data]);
   const lineById = useMemo(() => new Map(lines.map((l) => [l.id, l])), [lines]);
+  // Money in lines, only to show where a customer's money passed on came from.
+  const insLines = useMemo(() => (linesQ.data ?? []).filter((x) => x.cents > 0).map((x) => { const d = x.details as { who?: string; memo?: string }; return { id: x.id, date: x.date, cents: x.cents, text: [x.text, d.memo].filter((t) => typeof t === 'string' && t.trim()).join(' '), who: typeof d.who === 'string' && d.who.trim() ? d.who.trim() : undefined }; }), [linesQ.data]);
 
   // What a payment can pay: bills in the app, and each car's purchase price.
   const carRows = useMemo(() => cars.map((c) => ({ id: c.id, plate: (c.carPlate ?? '').toUpperCase(), name: [c.make, c.model, c.year].filter(Boolean).join(' '), price: Math.round((c.purchasePrice || 0) * 100) })), [cars]);
@@ -177,17 +179,23 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
               })()}
             </>;
           })() : <>
-            <div className="tl-amt">{rm(proposal.bills.reduce((s, b) => s + b.cents, 0) + proposal.adds.reduce((s, a) => s + a.cents, 0))}</div>
+            <div className="tl-amt">{rm(proposal.bills.reduce((s, b) => s + b.cents, 0) + proposal.adds.reduce((s, a) => s + a.cents, 0) + proposal.overCents)}</div>
             <div className="tl-parts">
               {proposal.bills.map((b) => { const p = payById.get(b.id); return <div key={b.id}><span><b>{label(b)}</b><small>{[p?.to, p?.date && day(p.date), p && b.cents < p.cents ? `${rm(p.cents)} · left ${rm(p.cents - (used.get(p.id) ?? 0) - b.cents)}` : ''].filter(Boolean).join(' · ')}</small></span><span className="tl-a">{rm(b.cents)}</span></div>; })}
               {proposal.adds.map((a, i) => <div key={'a' + i}><span><b>{carById.get(a.carId)?.plate ?? '—'} · {a.what}</b><small>To add · not in the app yet</small></span><span className="tl-a">{rm(a.cents)}</span></div>)}
               {proposal.overCents > 0 && (proposal.overKind === 'customer'
-                ? <div><span><b>Customer’s money</b><small>Passed on to {who(l)} · ties to money in</small></span><span className="tl-a">{rm(proposal.overCents)}</span></div>
+                ? (() => {
+                  const plates = [...proposal.bills.map((b) => payById.get(b.id)?.plate ?? ''), ...proposal.adds.map((a) => carById.get(a.carId)?.plate ?? '')];
+                  const src = customerMoneyIn(insLines, l, proposal.overCents, plates);
+                  return <div><span><b>Customer’s money</b><small>Passed on to {who(l)}</small>
+                    <small>{src ? <>From money in · {day(src.date)} · {src.who ?? src.text.slice(0, 50)}{src.who ? <> · {src.text.slice(0, 60)}</> : null}</> : 'Money in not found with the same amount · tie it in Money in › Other'}</small></span>
+                    <span className="tl-a">{rm(proposal.overCents)}</span></div>;
+                })()
                 : <div><span><b>To get back</b><small>Paid too much · {who(l)}</small></span><span className="tl-a">{rm(proposal.overCents)}</span></div>)}
             </div>
           </>}
           <div className="tl-tags">
-            <span>{proposal.bills.length + proposal.adds.length > 1 ? `${proposal.bills.length + proposal.adds.length} bills add up` : 'Same amount'}</span>
+            <span>{proposal.overCents > 0 ? 'Adds up' : proposal.bills.length + proposal.adds.length > 1 ? `${proposal.bills.length + proposal.adds.length} bills add up` : 'Same amount'}</span>
             {proposal.from === 'draft' && <span className="w">From Bank check</span>}
             {proposal.from === 'you' && <span className="w">You picked</span>}
           </div>
