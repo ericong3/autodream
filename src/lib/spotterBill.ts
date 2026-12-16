@@ -115,3 +115,13 @@ export async function applySpotterStep(step: SpotterStep, actorId: string, d: Sp
     throw new Error(ok ? `Car saved, but the spotter's commission bill could not be updated, so it was left as before.${why}` : `Car saved, but the spotter's commission bill could not be updated or put back. Tell Claude.${why}`);
   }
 }
+
+/** A delivered car with a spotter but no spotter bill at all (e.g. the spotter was saved before
+ *  this check existed). Shown on the car page as "Spotter bill missing · Make bill" — the
+ *  Director decides, so old cars whose commission was paid outside the app never get one by surprise. */
+export function missingSpotterBill(o: { car: Car; payments: Payment[]; journalEntries: JournalEntry[]; users: User[]; agents: ExternalSalesman[]; actorId: string; today: string }): (SpotterStep & { kind: 'add' }) | null {
+  const { car } = o;
+  if (car.commissionSettledOutside || o.payments.some((p) => p.type === 'source_commission' && p.carId === car.id)) return null;
+  const st = spotterBillPlan({ ...o, before: { ...car, sourceType: undefined, sourceSalesmanId: undefined, externalSalesmanId: undefined, sourceCommission: undefined }, after: car, savedBillIds: new Set() });
+  return st?.kind === 'add' ? st : null;
+}

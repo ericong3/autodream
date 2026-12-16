@@ -78,7 +78,8 @@ const cents = (rm: number) => Math.round(rm * 100);
  * (Sold → Money in → Bills paid → Dealer → Paperwork → Closed). Any stage can
  * be opened at any time; each one ends with a button to the next.
  */
-export default function CarSummary({ car, actorId, role, profit, costs, buyerName, salespersonName, onOpenMedia, onEditDeal, onAddRepair, onAddMisc, deal, generatingReceipt, onReceipt, delivery, dealerPanel, refund, billCosts, onPanelCharge, records, investorLink, moneyPlan, onRecordSettlement, consignDocs, buyer, consignOut, dealerSaleRetry, moneyDeal }: {
+export default function CarSummary({ car, actorId, role, profit, costs, buyerName, salespersonName, onOpenMedia, onEditDeal, onAddRepair, onAddMisc, deal, generatingReceipt, onReceipt, delivery, dealerPanel, refund, billCosts, onPanelCharge, records, investorLink, moneyPlan, onRecordSettlement, consignDocs, buyer, consignOut, dealerSaleRetry, moneyDeal, spotterBill }: {
+  spotterBill?: { who: string; amount: number; busy: boolean; run: () => void };
   car: Car; actorId: string; role: string; profit: number | null; costs: ProfitRow[];
   buyerName?: string; salespersonName?: string;
   onOpenMedia: (tab: 'photos' | 'card') => void;
@@ -665,6 +666,10 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
               <h2 className="text-white font-semibold mb-1">How the profit adds up</h2>
               <div className="flex justify-between gap-3 text-sm"><span className="text-gray-300 min-w-0">Sold for</span><span className="text-white whitespace-nowrap">{formatCents(cents(soldFor))}</span></div>
               {costs.filter((r) => r.amount !== 0).map((r) => <div key={r.label} className="flex justify-between gap-3 text-sm"><span className="text-gray-300 min-w-0">{r.label}</span><span className="text-white whitespace-nowrap">− {formatCents(cents(r.amount))}</span></div>)}
+              {spotterBill && <div className="cs-spotbill flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/[0.07] px-3 py-2.5 text-sm">
+                <span className="min-w-0"><span className="text-[#F6C88F] font-medium">Spotter bill missing</span><span className="block text-xs text-gray-400">{spotterBill.who} · {formatCents(cents(spotterBill.amount))}</span></span>
+                <button type="button" className="shrink-0 px-3 py-1.5 rounded-lg border border-white/15 bg-white/[0.06] text-white text-sm disabled:opacity-40" disabled={spotterBill.busy} onClick={spotterBill.run}>{spotterBill.busy ? 'Making…' : 'Make bill'}</button>
+              </div>}
               <div className="flex justify-between pt-2.5 border-t border-white/[0.08]"><span className="font-semibold text-white">Profit</span><span className={`font-bold ${profit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{formatCents(cents(profit))}</span></div>
             </div>}
             {tab === 'deal' && deal && <div className="space-y-3">

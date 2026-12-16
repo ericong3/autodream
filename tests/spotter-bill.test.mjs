@@ -82,3 +82,13 @@ test('apply: a failed step puts back what was done', async () => {
   await assert.rejects(S.applySpotterStep(ch, 'dir', d), /left as before/);
   assert.deepEqual(log, [['void', 'j1'], ['upd', 'b1', 2000], ['upd', 'b1', 2229.95], ['restore', 'j1']]);
 });
+
+test('car page: a delivered car with a spotter but no spotter bill offers "Make bill"; never for paid-outside or when any bill exists', () => {
+  const m = (c, payments = []) => S.missingSpotterBill({ car: c, payments, journalEntries: [sold], users, agents, actorId: 'dir', today: '2026-12-16' });
+  const st = m(car(spot));
+  assert.deepEqual([st.kind, st.bill.recipientName, st.bill.amount, st.entry.date], ['add', 'LIEW CHUEN YEW', 2229.95, '2026-01-20']);
+  assert.equal(m(car({ ...spot, commissionSettledOutside: true })), null);
+  assert.equal(m(car(spot), [{ id: 'x', type: 'source_commission', carId: 'c1', status: 'transferred', amount: 1 }]), null);
+  assert.equal(m(car({ ...spot, status: 'available' })), null);
+  assert.equal(m(car()), null);
+});

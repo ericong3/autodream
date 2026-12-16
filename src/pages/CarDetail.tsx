@@ -77,6 +77,7 @@ import { recordInvestorMiscCost } from '../utils/completeInvestorMisc';
 import TradeInFundingChoice from '../components/TradeInFundingChoice';
 import CompanyPurchaseStart from '../components/CompanyPurchaseStart';
 import { SpotterSection } from '../components/carForm/Spotter';
+import { applySpotterStep, missingSpotterBill } from '../lib/spotterBill';
 import { GlassSheet, GSection, GField, GGrid, Seg, Choices, SwitchRow, Chips, COMING_SOON_TYPES, Plate, Slip, SlipRule, SlipCaption, gInput, rm } from '../components/carForm/Glass';
 import ConsignmentFinancePanel, { type DealTerms } from '../components/ConsignmentFinancePanel';
 import MoneyReceivedPanel from '../components/MoneyReceivedPanel';
@@ -227,6 +228,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
 
   const car = cars.find((c) => c.id === id);
   const isDirector = currentUser?.role === 'director';
+  const [spotterBusy, setSpotterBusy] = useState(false);
   const isShareHolder = currentUser?.role === 'shareholder';
   const isDirectorView = isDirector || isShareHolder;
   const isAdmin = currentUser?.role === 'admin';
@@ -1297,6 +1299,18 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
     rejectionNotes: car.finalDeal.rejectionNotes,
     receiptUrl: car.dealReceiptUrl,
   } : null;
+  // Delivered car with a spotter but no spotter bill: the Director makes it here (bill + books entry).
+  const spotterMissing = isDirector && phase2Loaded && currentUser ? missingSpotterBill({ car, payments, journalEntries, users, agents: externalSalesmen, actorId: currentUser.id, today: new Date().toISOString().slice(0, 10) }) : null;
+  const makeSpotterBill = async () => {
+    if (!spotterMissing || !currentUser || spotterBusy) return;
+    setSpotterBusy(true);
+    try {
+      const st = useStore.getState();
+      await applySpotterStep(spotterMissing, currentUser.id, { addPayment: st.addPayment, updatePayment: st.updatePayment, deletePayment: st.deletePayment, addJournalEntry: st.addJournalEntry, voidJournalEntry: st.voidJournalEntry, restoreJournalEntry: st.restoreJournalEntry });
+      toast.success(`Bill made · ${spotterMissing.bill.recipientName} · RM ${spotterMissing.bill.amount.toLocaleString('en-MY', { minimumFractionDigits: 2 })}`);
+    } catch (e) { toast.error(e instanceof Error ? e.message.replace('Car saved, but the', 'The') : 'Could not make the bill.'); }
+    finally { setSpotterBusy(false); }
+  };
   const profitCosts = [
     { label: 'Bought for', amount: car.purchasePrice + _sourceCommission },
     { label: 'Repairs', amount: totalRepairCost },
@@ -1390,7 +1404,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
           <ChevronRight size={12} className="text-gray-600" />
           <span className="text-gray-300 truncate max-w-[200px]">{car.year} {car.make} {car.model}</span>
         </nav>
-        <CarSummary car={car} actorId={currentUser.id} role={currentUser.role} profit={isDirectorView && !car.investorFunded ? netProfit : null} costs={profitCosts} onOpenMedia={(tab) => openGallery(0, tab)}
+        <CarSummary spotterBill={spotterMissing ? { who: spotterMissing.bill.recipientName, amount: spotterMissing.bill.amount, busy: spotterBusy, run: () => void makeSpotterBill() } : undefined} car={car} actorId={currentUser.id} role={currentUser.role} profit={isDirectorView && !car.investorFunded ? netProfit : null} costs={profitCosts} onOpenMedia={(tab) => openGallery(0, tab)}
           buyerName={dealCustomer?.name} salespersonName={assignedSalesperson?.name} buyer={buyerOf(dealWo)}
           consignOut={dealerSale ? {
             ...dealerSale,
