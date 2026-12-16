@@ -51,10 +51,10 @@ try{
   await page.getByRole('button',{name:'Receipts'}).click();
   assert.deepEqual(await page.evaluate(()=>window.parts),['receipts']);
 
-  // 1) 1,500 from the customer = the 1,500 passed on to the seller.
+  // 1) 1,500 from the customer = the 1,500 top up paid on to the seller.
   await page.getByText('MUHAMMAD HAZIQ').waitFor();
   await page.getByText('Ties to money out').waitFor();
-  await page.getByText('Customer · passed on',{exact:true}).waitFor();
+  await page.locator('.tl-grp',{hasText:'Top up'}).waitFor();
   await page.locator('.tl-tie').getByText('QS 5092 N · ABDUL AZIZ BIN BRAHIM · 14 Jan').waitFor();
   await page.locator('.tl-tie').getByText('✓ 0.00').waitFor();
   await shot('1-passed-on');
@@ -75,7 +75,7 @@ try{
   await page.getByRole('button',{name:'Choose'}).click();
   await sheet.getByText('Owner & investors').waitFor();
   assert.equal(await sheet.getByRole('button',{name:'Save',exact:true}).isDisabled(),true);
-  await sheet.getByRole('radio',{name:/Customer · passed on/}).click();
+  await sheet.getByRole('radio',{name:/Top up/}).click();
   await sheet.getByText(/None open/).waitFor();
   await sheet.getByRole('radio',{name:/Customer · car/}).click();
   assert.equal(await sheet.getByRole('button',{name:'Save · Customer · car'}).isDisabled(),true,'needs a car');

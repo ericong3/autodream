@@ -58,7 +58,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
     return { lines, drafts };
   }, [linesQ.data]);
   const lineById = useMemo(() => new Map(lines.map((l) => [l.id, l])), [lines]);
-  // Money in lines, only to show where a customer's money passed on came from.
+  // Money in lines, only to show where a top up came from.
   const insLines = useMemo(() => (linesQ.data ?? []).filter((x) => x.cents > 0).map((x) => { const d = x.details as { who?: string; memo?: string }; return { id: x.id, date: x.date, cents: x.cents, text: [x.text, d.memo].filter((t) => typeof t === 'string' && t.trim()).join(' '), who: typeof d.who === 'string' && d.who.trim() ? d.who.trim() : undefined }; }), [linesQ.data]);
 
   // What a payment can pay: bills in the app, and each car's purchase price.
@@ -187,7 +187,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
                 ? (() => {
                   const plates = [...proposal.bills.map((b) => payById.get(b.id)?.plate ?? ''), ...proposal.adds.map((a) => carById.get(a.carId)?.plate ?? '')];
                   const src = customerMoneyIn(insLines, l, proposal.overCents, plates);
-                  return <div><span><b>Customer’s money</b><small>Passed on to {who(l)}</small>
+                  return <div><span><b>Top up</b><small>Their money, paid to {who(l)} with ours</small>
                     <small>{src ? <>From money in · {day(src.date)} · {src.who ?? src.text.slice(0, 50)}{src.who ? <> · {src.text.slice(0, 60)}</> : null}</> : 'Money in not found with the same amount · tie it in Money in › Other'}</small></span>
                     <span className="tl-a">{rm(proposal.overCents)}</span></div>;
                 })()
@@ -286,7 +286,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
               {fit.gap > 0 && ticks.length + adds.length > 0 && <>
                 <p className="tl-lab">Extra {rm(fit.gap)} is</p>
                 <div className="tl-extra">
-                  <button type="button" onClick={() => use(fit.gap, 'customer')}><b>Customer’s money</b><small>passed on to the seller</small></button>
+                  <button type="button" onClick={() => use(fit.gap, 'customer')}><b>Top up</b><small>their money, paid on with ours</small></button>
                   <button type="button" onClick={() => use(fit.gap, 'back')}><b>Paid too much</b><small>to get back</small></button>
                 </div>
               </>}
@@ -342,7 +342,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
             {error && <p className="tl-err" role="alert">{error}</p>}
             {list.map((x) => {
               const a = byLine.get(x.id)!;
-              const said = a.kind === 'car' ? '= ' + [...a.bills.map(label), ...a.adds.map((d) => `${carById.get(d.carId)?.plate ?? ''} · ${d.what} (to add)`), ...(a.overCents ? [a.overKind === 'customer' ? `${rm(a.overCents)} customer’s money` : `${rm(a.overCents)} to get back`] : [])].join(' + ')
+              const said = a.kind === 'car' ? '= ' + [...a.bills.map(label), ...a.adds.map((d) => `${carById.get(d.carId)?.plate ?? ''} · ${d.what} (to add)`), ...(a.overCents ? [a.overKind === 'customer' ? `${rm(a.overCents)} top up` : `${rm(a.overCents)} to get back`] : [])].join(' + ')
                 : a.kind === 'general' ? [a.group, a.note].filter(Boolean).join(' · ') : a.why;
               return <div key={x.id} className="tl-row">
                 <span><b>{who(x)} · {day(x.date)}</b><small>{said}</small></span>

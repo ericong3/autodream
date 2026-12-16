@@ -157,7 +157,7 @@ try{
   assert.equal(await sheet.getByRole('button',{name:'Use this bill'}).isDisabled(),true);
   await shot('7-short');
   await sheet.getByText('Extra 220.00 is').waitFor();
-  await sheet.getByRole('button',{name:/Customer’s money/}).waitFor();
+  await sheet.getByRole('button',{name:/Top up/}).waitFor();
   await sheet.getByRole('button',{name:/Paid too much/}).click();
   await page.getByText('To get back',{exact:true}).waitFor();
   await page.locator('.tl-tags').getByText('Adds up').waitFor();

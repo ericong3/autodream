@@ -1,7 +1,7 @@
 // Accounting > To check > Tally > Money in > Other (Director). Every bank line coming in that no
-// salesman receipt took, one at a time: customer (for a car / passed on to a seller), loan payout,
+// salesman receipt took, one at a time: customer (for a car), top up (their money we paid on), loan payout,
 // dealer paid us, refund, garage, deposit back, director put in, investor / dealer, other, or not
-// sure yet. "Passed on" ties to the money out where the customer's money went on to the seller.
+// sure yet. "Top up" ties to the money out it was paid on with.
 // Only the answer is saved: the books are not touched.
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store';
@@ -206,9 +206,9 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
           </>}
 
           {kind && tieKind(kind) && <>
-            <p className="tl-lab">{kind === 'passed_on' ? 'Passed on in' : 'Closes (if any)'}</p>
+            <p className="tl-lab">{kind === 'passed_on' ? 'Top up paid in' : 'Closes (if any)'}</p>
             {myTies.length ? <PickList rows={myTies.map((t) => [t.id, `${rm(t.openCents)} open`])} value={tieId} onPick={(v) => setTieId(v === tieId && kind === 'refund' ? '' : v)} label={(v) => tieText(ties.find((t) => t.id === v))} />
-              : <p className="tl-m">{kind === 'passed_on' ? 'None open. In Money out, tick the car’s bills and pick Customer’s money for the extra first.' : 'No “to get back” open. Save without one.'}</p>}
+              : <p className="tl-m">{kind === 'passed_on' ? 'None open. In Money out, tick the car’s bills and pick Top up for the extra first.' : 'No “to get back” open. Save without one.'}</p>}
           </>}
 
           <input className="tl-field tl-gap" placeholder={kind === 'other' ? 'What was it?' : 'Note (optional)'} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
@@ -248,7 +248,7 @@ function TieBox({ text, open, cents }: { text: string; open: number; cents: numb
   const rest = open - cents;
   return <div className="tl-tie">
     <b>{text}</b>
-    <div><span>Passed on</span><span>{rm(open)}</span></div>
+    <div><span>Top up</span><span>{rm(open)}</span></div>
     <div><span>This money in</span><span>− {rm(cents)}</span></div>
     <div><span>Left</span><span className={rest === 0 ? 'tl-ok' : ''}>{rest === 0 ? '✓ 0.00' : rm(rest)}</span></div>
   </div>;

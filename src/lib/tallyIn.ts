@@ -1,21 +1,21 @@
 // Tally, other money in (Director): every bank line coming in that is not a salesman receipt,
 // answered one by one. Pure rules, no I/O. Money in cents, positive.
-// "Passed on" and "refund" tie to a money-out answer that has an extra over its bills.
+// "Top up" and "refund" tie to a money-out answer that has an extra over its bills.
 import type { OutAnswer } from './tallyOut';
 
 export type InKind = 'customer_car' | 'passed_on' | 'loan_payout' | 'dealer_paid' | 'refund' | 'garage' | 'deposit_back' | 'director_in' | 'investor' | 'other' | 'wait';
 export type InAnswer = { id: string; lineId: string; kind: InKind; carId: string | null; tieId: string | null; cents: number; note: string | null; why: string | null; by: string | null; at: string };
 export type InLine = { id: string; date: string; cents: number; text: string; who?: string };
 export type InProposal = { kind: InKind; carId?: string; tieId?: string; note?: string; from: 'draft' | 'tie' };
-/** An open extra on a money-out answer: customer's money passed on, or paid too much (to get back). */
+/** An open extra on a money-out answer: a top up (their money paid on with ours), or paid too much (to get back). */
 export type Tie = { id: string; kind: 'customer' | 'back'; openCents: number; outLineId: string };
 
 export const IN_LABEL: Record<InKind, string> = {
-  customer_car: 'Customer · car', passed_on: 'Customer · passed on', loan_payout: 'Loan payout', dealer_paid: 'Dealer paid us',
+  customer_car: 'Customer · car', passed_on: 'Top up', loan_payout: 'Loan payout', dealer_paid: 'Dealer paid us',
   refund: 'Refund', garage: 'Garage', deposit_back: 'Deposit back', director_in: 'Director put in', investor: 'Investor / dealer', other: 'Other', wait: 'Not sure yet',
 };
 export const IN_SECTIONS: [string, [InKind, string?][]][] = [
-  ['Customer', [['customer_car', 'not sent by a salesman'], ['passed_on', 'we paid it on to the seller']]],
+  ['Customer & seller', [['customer_car', 'not sent by a salesman'], ['passed_on', 'their money, we paid it on']]],
   ['Bank & loans', [['loan_payout', 'bank pays the car loan'], ['dealer_paid']]],
   ['Back to us', [['refund', 'closes a “to get back”'], ['garage', 'card money, garage transfer'], ['deposit_back']]],
   ['Owner & investors', [['director_in'], ['investor']]],
