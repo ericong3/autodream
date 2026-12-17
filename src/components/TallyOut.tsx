@@ -23,7 +23,7 @@ import { TallySwitch, CarIcon, ReceiptIcon, ClockIcon } from './TallySwitch';
 
 const PayIcon = () => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5" /><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" /></svg>;
 import { useMoneyGaps } from './ShortOver';
-import { directorMonth, payrollMonthLabel } from '../utils/payrollMonth';
+import { defaultPayrollMonth, directorMonth, payrollMonthLabel } from '../utils/payrollMonth';
 import './tally.css';
 
 const rm = (c: number) => formatCents(Math.abs(c)).replace('RM ', '');
@@ -40,7 +40,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const cars = useStore((s) => s.cars), payments = useStore((s) => s.payments), repairs = useStore((s) => s.repairs);
   const merchants = useStore((s) => s.merchants);
   const payrollMonths = useStore((s) => s.payrollMonths), directorFees = useStore((s) => s.directorFees), users = useStore((s) => s.users), payslipsAll = useStore((s) => s.payslips), customers = useStore((s) => s.customers);
-  const [slipSel, setSlipSel] = useState<string | null>(null);
+  const [slipSel, setSlipSel] = useState<string | null>(null), [slipMonth, setSlipMonth] = useState('');
   const allLoaded = useStore((s) => s.phase2Loaded && s.financeLoaded);
   const director = me?.role === 'director';
   const ansQ = useInvestorQuery(me ? `tally-out:${me.id}` : null, () => claimRequest<{ answers: OutAnswer[] }>('out_list'));
@@ -214,7 +214,14 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   };
   const open = (s: Sheet) => {
     setError(''); setQ(''); setWhy(''); setNote('');
-    if (s === 'pay') setSlipSel(null);
+    if (s === 'pay' && l) {
+      // Start on the payslip month this bank line most likely pays: same amount, else the pay month of its date.
+      setSlipSel(null);
+      const have = [...new Set(slips.map((x) => x.month))].sort();
+      const same = slips.find((x) => x.leftCents === l.cents)?.month;
+      const guess = defaultPayrollMonth(new Date(l.date.slice(0, 10) + 'T12:00:00'));
+      setSlipMonth(same ?? (have.includes(guess) ? guess : have.filter((m) => m <= guess).pop() ?? have[0] ?? ''));
+    }
     if (s === 'car' && sheet !== 'bills' && sheet !== 'add') { setTicks(proposal?.kind === 'car' ? proposal.bills : []); setAdds(proposal?.kind === 'car' ? proposal.adds : []); }
     if (s === 'group' && proposal?.kind === 'general') { setWhy(proposal.group); setNote(proposal.note ?? ''); }
     setSheet(s);
@@ -358,11 +365,13 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
           const sel = slips.find((x) => x.key === slipSel);
           if (!sel) {
             const qq = q.trim().toLowerCase();
-            const list = slips.filter((x) => !qq || x.name.toLowerCase().includes(qq));
+            const slipMonths = [...new Set(slips.map((x) => x.month))].sort().reverse();
+            const list = slips.filter((x) => qq ? x.name.toLowerCase().includes(qq) : x.month === slipMonth);
             return <>
               <button type="button" className="tl-backs" onClick={() => open('no')}>‹ Back</button>
               <h2>Whose pay?</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>
-              <input className="tl-field" placeholder="Search name" value={q} onChange={(e) => setQ(e.target.value)} />
+              <div className="tl-mchips" role="group" aria-label="Payslip month">{slipMonths.map((m) => <button type="button" key={m} aria-pressed={!q.trim() && m === slipMonth} className={!q.trim() && m === slipMonth ? 'on' : ''} onClick={() => { setSlipMonth(m); setQ(''); }}>{new Date(m + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'short', year: '2-digit' })}</button>)}</div>
+              <input className="tl-field" placeholder="Search name (all months)" value={q} onChange={(e) => setQ(e.target.value)} />
               {list.map((x) => <button type="button" key={x.key} className="tl-row" onClick={() => setSlipSel(x.key)}>
                 <span><b>{x.name}</b><small>{payrollMonthLabel(x.month)}{x.leftCents === l.cents ? ' · same amount' : ''}</small></span><span className="tl-rowr"><span className="tl-a">{rm(x.leftCents)}</span>›</span></button>)}
               {!list.length && <p className="tl-m">{slips.length ? 'No one found' : 'No payslip to pay. Confirm the month in Payroll first.'}</p>}

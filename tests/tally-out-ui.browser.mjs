@@ -267,6 +267,8 @@ try{
   await shot('10-payslip');
   await page.getByRole('button',{name:'No'}).click();
   await sheet.getByRole('button',{name:/^Pay/}).click();
+  // Only one month shows at a time: the month this line most likely pays.
+  assert.equal(await sheet.getByRole('button',{name:'Jul 26'}).getAttribute('aria-pressed'),'true');
   await sheet.getByRole('button',{name:/Sample Voon/}).click();
   await sheet.getByText('Payslip · July 2026').waitFor();
   await sheet.getByText('2,300.00 ✓').waitFor();
