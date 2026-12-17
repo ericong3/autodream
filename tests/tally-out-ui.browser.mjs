@@ -31,7 +31,9 @@ try{
    row('I1','2026-07-10',500,'DUITNOW TRSF CR SOMEONE',8,{},'credit'),
    row('I2','2026-07-14',100,'DUITNOW TRSF CR QGH3456 TOP UP',10,{who:'MYVI OWNER'},'credit'),
    row('I3','2026-07-17',120,'DUITNOW TRSF CR QGH3456 BAL',11,{who:'MYVI OWNER'},'credit'),
-   row('O8','2026-08-02',100,'AUG LINE',9)];
+   row('O8','2026-08-02',100,'AUG LINE',9),
+   row('O9','2026-08-05',318,'TSFR FUND DR QAB1234 TRAILER',12,{who:'KM TRANSPORT',toAdd:[{plate:'QAB1234',what:'Trailer Fee',cents:31800}]}),
+   row('O10','2026-08-06',95.71,'DUITNOW TRSF DR PETROL',13,{who:'SAMPLE STAFF PETROL',toAdd:[{plate:'QAB1234',what:'Petrol',cents:9571}]})];
   const answers=[];const sent=[];let n=0;
   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
   await page.route('**/api/**',route=>{
@@ -136,17 +138,25 @@ try{
   await sheet.getByText('All costs · 55,200.00').waitFor();
   await sheet.getByText('Buy car',{exact:true}).waitFor();
   await shot('6-car-bills');
-  await sheet.getByRole('button',{name:'＋ Add bill to QEF 9012'}).click();
+  await sheet.getByRole('button',{name:'＋ Add cost to QEF 9012'}).click();
   assert.equal(await sheet.locator('input[inputmode=decimal]').inputValue(),'680.00');
   await sheet.getByRole('radio',{name:'Polish'}).click();
-  await sheet.getByRole('button',{name:'Add bill · Polish'}).click();
+  await sheet.getByRole('button',{name:'Add cost · Polish'}).click();
   await sheet.getByText('Ticked 680.00 of 680.00').waitFor();
   await sheet.getByRole('button',{name:'Use this bill'}).click();
   await page.getByText('QEF 9012 · Polish').waitFor();
+  await page.getByText('Not on the car yet · add it').waitFor();
   await page.getByText('You picked').waitFor();
-  await page.getByRole('button',{name:'✓ Same'}).click();
+  await page.getByRole('button',{name:'Add 680.00'}).click();
+  await sheet.getByText('Add to the car').waitFor();
+  assert.equal(await sheet.getByLabel('Name').inputValue(),'Polish');
+  await sheet.getByRole('button',{name:'Add 680.00'}).click();
   await page.getByText('payments left · 6 of 7 checked').waitFor();
-  assert.deepEqual(last(),{scope:'payment_claims',action:'out_mark',lineId:'O6',kind:'car',adds:[{carId:'c5',what:'Polish',cents:68000}]});
+  {const m=await page.evaluate(()=>window.calls.find(c=>c[0]==='addMiscCost'&&c[1]==='c5')[2]);
+   assert.deepEqual([m.description,m.amount,m.category,m.merchant,m.paidOn,m.tallyLineId],['Polish',680,'Polish',undefined,'2026-07-15','O6']);
+   assert.deepEqual(last(),{scope:'payment_claims',action:'out_mark',lineId:'O6',kind:'car',bills:[{id:'cost:'+m.id,cents:68000}]});
+   const e=await page.evaluate(()=>window.calls.find(c=>c[0]==='addJournalEntry')[1]);
+   assert.deepEqual([e.date,e.sourceType,e.sourceId,e.carId,e.lines.map(x=>[x.accountId,x.debit,x.credit])],['2026-07-15','tally_cost',m.id,'c5',[['acct-inv-own',680,0],['acct-bank-operating',0,680]]]);}
 
   // 7) Paid 1,000 for a 780 bill: 220 to get back.
   await page.getByText('KACA AUTO').waitFor();
@@ -191,11 +201,54 @@ try{
   await page.getByRole('button',{name:'Next month'}).click();
   await page.getByText('AUG LINE').first().waitFor();
 
+  // 8) KM Transport 318: Bank check said "add", but QAB 1234 already has it (a cost with no bill) -> Link.
+  await page.getByRole('button',{name:'Next ›'}).click();
+  await page.getByText('KM TRANSPORT',{exact:true}).waitFor();
+  await page.locator('.tl-tags').getByText('Already in the app').waitFor();
+  await page.getByText('KM Transport',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Not on the car yet').count(),0);
+  await shot('10-already');
+  await page.getByRole('button',{name:'Link'}).click();
+  await page.getByText('payments left · 1 of 3 checked').waitFor();
+  assert.deepEqual(last(),{scope:'payment_claims',action:'out_mark',lineId:'O9',kind:'car',bills:[{id:'cost:m1',cents:31800}]});
+
+  // 9) Petrol 95.71: not on the car -> Add here, with a new shop.
+  await page.getByText('SAMPLE STAFF PETROL').waitFor();
+  await page.getByText('QAB 1234 · Petrol').waitFor();
+  await page.getByRole('button',{name:'Add 95.71'}).click();
+  await sheet.getByRole('button',{name:'Transport'}).click();
+  assert.equal(await sheet.getByLabel('Name').inputValue(),'Transport','name follows the type until typed');
+  await sheet.getByRole('button',{name:'Petrol'}).click();
+  await sheet.getByLabel('Name').fill('Petrol for Alza');
+  assert.equal(await sheet.getByLabel('Shop',{exact:true}).inputValue(),'','shop empty');
+  await sheet.getByRole('button',{name:'＋ New shop'}).click();
+  await sheet.getByLabel('Shop name').fill('Shell Kuching');
+  await sheet.getByLabel('Bank',{exact:true}).fill('Maybank');
+  await shot('11-new-shop');
+  await sheet.getByRole('button',{name:'Save shop'}).click();
+  assert.equal(await sheet.getByLabel('Shop',{exact:true}).inputValue(),'Shell Kuching');
+  await sheet.getByRole('button',{name:'Add 95.71'}).click();
+  await page.getByText('payments left · 2 of 3 checked').waitFor();
+  await page.locator('.tl-toast').getByText('added to QAB 1234').waitFor();
+  // Undo (from the message): the cost comes off the car and its books entry is cancelled.
+  await page.locator('.tl-toast').getByRole('button',{name:'Undo'}).click({timeout:4000});
+  await page.getByText('payments left · 1 of 3 checked').waitFor();
+  {const shop=await page.evaluate(()=>window.calls.find(c=>c[0]==='addMerchant')[1]);
+   assert.deepEqual([shop.name,shop.bankName,shop.category],['Shell Kuching','Maybank','Supplier']);
+   const m=await page.evaluate(()=>window.calls.filter(c=>c[0]==='addMiscCost'&&c[1]==='c1').at(-1)[2]);
+   assert.deepEqual([m.description,m.merchant,m.paidOn,m.tallyLineId],['Petrol for Alza','Shell Kuching','2026-08-06','O10']);
+   assert.deepEqual(last().bills,[{id:'cost:'+m.id,cents:9571}]);
+   const after=await page.evaluate(()=>window.calls.slice(-3).map(c=>c[0]));
+   assert.deepEqual(after.slice(-2),['voidJournalEntry','deleteMiscCost']);
+   assert.equal(sent.at(-2).action,'out_undo');}
+
   // No sideways scroll; nothing opened in another tab.
   await page.waitForTimeout(500);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
 
   // A saved answer whose car price went down below what was paid gets a red warning (it never changes by itself).
+  // (The Polish cost lived only in the page, so a reload would show it as gone: take that answer out.)
+  answers.splice(answers.findIndex(x=>x.lineId==='O6'),1);
   answers.push({id:uid(99),lineId:'O8',kind:'car',bills:[{id:'buy:c5',cents:6000000}],adds:[],overCents:0,group:null,note:null,why:null,by:'Sample Director',at:'x'});
   await page.goto(base+'tests/tally-out-ui/index.html');
   const warn=page.locator('.tl-stale');

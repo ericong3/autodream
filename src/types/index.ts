@@ -856,6 +856,10 @@ export interface MiscCost {
   merchant?: string;
   createdAt: string;
   createdBy?: string;
+  /** Added from Tally: already paid from the bank on this date, so it never gets a bill. */
+  paidOn?: string;
+  /** The bank line (Tally money out) that paid it. Undo there removes the cost. */
+  tallyLineId?: string;
 }
 
 export interface RepairJob {

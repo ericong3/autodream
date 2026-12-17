@@ -8,10 +8,21 @@ const boss={id:'dir',name:'Sample Director',username:'dir',password:'x',role:'di
 const car=(id:string,plate:string,make:string,model:string,year:number,price:number)=>({id,carPlate:plate,make,model,year,purchasePrice:price,status:'in_stock'});
 const pay=(id:string,carId:string|undefined,type:string,cents:number,description:string,to:string)=>({id,carId,type,amount:cents/100,description,recipientName:to,recipientType:'supplier',recipientId:'s',status:'pending',createdAt:'2026-06-20T02:00:00Z'});
 useStore.setState({currentUser:boss as any,users:[boss] as any,
- cars:[car('c1','QAB 1234','Honda','City',2019,38500),car('c2','QCD 5678','Toyota','Vios',2020,42000),car('c3','QGH 3456','Perodua','Myvi',2021,31000),car('c4','QJK 7890','Proton','X50',2022,0),car('c5','QEF 9012','Mazda','CX-5',2018,55200)] as any,
+ cars:[{...car('c1','QAB 1234','Honda','City',2019,38500),miscCosts:[{id:'m1',description:'KM Transport',amount:318,createdAt:'2026-04-28T02:00:00Z'}]},car('c2','QCD 5678','Toyota','Vios',2020,42000),car('c3','QGH 3456','Perodua','Myvi',2021,31000),car('c4','QJK 7890','Proton','X50',2022,0),car('c5','QEF 9012','Mazda','CX-5',2018,55200)] as any,
  payments:[pay('p1','c1','repair',185000,'Tyres','Kedai Tayar Ah Seng'),pay('p3','c3','repair',120000,'Service','Bengkel Jaya Motor'),pay('p4','c1','repair',78000,'Paint','Bengkel Jaya Motor'),
   pay('p5','c4','repair',45000,'Aircon','Bengkel Jaya Motor'),pay('p6','c3','misc_cost',78000,'Windscreen','Kaca Auto'),pay('s1',undefined,'salary',300000,'Salary','Staff')] as any,
- customers:[],financeLoaded:true,phase2Loaded:true} as any);
+ customers:[],repairs:[],merchants:[{id:'sh1',name:'Petronas Test'}],journalEntries:[],financeLoaded:true,phase2Loaded:true} as any);
+// Store writes stay in this page: recorded on window, nothing is sent.
+const W=window as any;W.calls=[];
+const setCar=(carId:string,fn:(l:any[])=>any[])=>useStore.setState((s:any)=>({cars:s.cars.map((c:any)=>c.id===carId?{...c,miscCosts:fn(c.miscCosts??[])}:c)}));
+useStore.setState({
+ addMiscCost:async(carId:string,m:any)=>{W.calls.push(['addMiscCost',carId,m]);setCar(carId,(l)=>[...l,m]);return true;},
+ deleteMiscCost:async(carId:string,id:string)=>{W.calls.push(['deleteMiscCost',carId,id]);setCar(carId,(l)=>l.filter((x)=>x.id!==id));return true;},
+ addJournalEntry:async(e:any)=>{W.calls.push(['addJournalEntry',e]);useStore.setState((s:any)=>({journalEntries:[...s.journalEntries,e]}));},
+ voidJournalEntry:async(id:string)=>{W.calls.push(['voidJournalEntry',id]);useStore.setState((s:any)=>({journalEntries:s.journalEntries.map((e:any)=>e.id===id?{...e,voided:true}:e)}));},
+ restoreJournalEntry:async(id:string)=>{W.calls.push(['restoreJournalEntry',id]);},
+ addMerchant:async(m:any)=>{W.calls.push(['addMerchant',m]);useStore.setState((s:any)=>({merchants:[...s.merchants,m]}));return true;},
+} as any);
 const w=window as any;w.sides=[];w.general=0;
 const ge=new URLSearchParams(location.search).has('ge');
 createRoot(document.getElementById('root')!).render(<main className="min-h-screen bg-obsidian-950 p-3 sm:p-6">

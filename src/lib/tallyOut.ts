@@ -3,15 +3,15 @@
 // The answer only says what the payment was; the books are rebuilt from the answers later.
 
 export type OutItem = { id: string; cents: number };          // a bill, or "buy:<car id>" (the car's purchase price)
-export type OutAdd = { carId: string; what: string; cents: number }; // a bill the app never had
+export type OutAdd = { carId: string; what: string; cents: number; name?: string; shop?: string }; // a cost the app never had (name/shop: only while adding it)
 export type OutKind = 'car' | 'general' | 'wait';
 export type OutAnswer = { id: string; lineId: string; kind: OutKind; bills: OutItem[]; adds: OutAdd[]; overCents: number; overKind?: 'back' | 'customer'; group: string | null; note: string | null; why: string | null; by: string | null; at: string };
 /** A money-out bank line. `cents` is positive. */
 export type OutLine = { id: string; date: string; cents: number; text: string; who?: string };
 /** Something a payment can pay: a bill in the app, or a car's purchase price. `cents` = its full price. */
-export type Payable = { id: string; carId?: string; plate: string; car: string; what: string; to: string; cents: number; date: string; buy?: boolean };
+export type Payable = { id: string; carId?: string; plate: string; car: string; what: string; to: string; cents: number; date: string; buy?: boolean; noBill?: boolean };
 /** What the Director is about to save (or what the app suggests). */
-export type Proposal = { kind: 'car'; bills: OutItem[]; adds: OutAdd[]; overCents: number; overKind?: 'back' | 'customer'; from: 'draft' | 'match' | 'you' }
+export type Proposal = { kind: 'car'; bills: OutItem[]; adds: OutAdd[]; overCents: number; overKind?: 'back' | 'customer'; from: 'draft' | 'match' | 'you'; known?: string[] }
   | { kind: 'general'; group: string; note?: string; from: 'draft' | 'you' };
 
 export const GROUPS = ['Rent', 'Bank charges', 'Utilities', 'Phone & internet', 'Office', 'Accountant & lawyer', 'Advertising', 'Licence & permits', 'Insurance (company)', 'Entertainment', 'Fixed assets', 'Deposit', 'Salary', 'Director', 'Garage', 'Customer refund', 'Loan payoff', 'Investor / dealer', 'Other'];
@@ -30,11 +30,17 @@ export function usedCents(answers: OutAnswer[]): Map<string, number> {
 }
 /** A saved answer that no longer matches the app: the bill or car price went down below what the
  *  bank lines paid on it, or the bill / car is gone. Saved answers never change by themselves. */
-export type Stale = { billId: string; why: 'over' | 'gone'; buy: boolean; paid: number; now: number };
+export type Stale = { billId: string; why: 'over' | 'gone' | 'dup'; buy: boolean; paid: number; now: number };
 export function staleAnswers(answers: OutAnswer[], payById: Map<string, Payable>): Map<string, Stale[]> {
   const used = usedCents(answers), out = new Map<string, Stale[]>();
+  const taken = new Set<string>();
   for (const a of answers) {
     if (a.kind !== 'car') continue;
+    // An old "to add" when the car already has a cost of that amount still free: it would be counted twice.
+    for (const d of a.adds) {
+      const p = [...payById.values()].find((x) => !x.buy && x.carId === d.carId && !taken.has(x.id) && x.cents === d.cents && roomOf(x, used) >= d.cents);
+      if (p) { taken.add(p.id); out.set(a.id, [...(out.get(a.id) ?? []), { billId: p.id, why: 'dup', buy: false, paid: d.cents, now: p.cents }]); }
+    }
     for (const b of a.bills) {
       const p = payById.get(b.id), paid = used.get(b.id) ?? 0;
       const st: Stale | null = !p ? { billId: b.id, why: 'gone', buy: b.id.startsWith('buy:'), paid, now: 0 }
@@ -94,9 +100,16 @@ export function fromDraft(line: OutLine, d: OldDraft | undefined, payables: Map<
       if (want <= 0 || want > roomOf(p, used)) return null;
       bills.push({ id, cents: want });
     }
-    const adds: OutAdd[] = [];
-    for (const a of adds0) { const carId = carIdOfPlate(a.plate); if (!carId || a.cents <= 0) return null; adds.push({ carId, what: a.what.slice(0, 60) || 'Other', cents: a.cents }); }
-    return carFit(line.cents, bills, adds).ok ? { kind: 'car', bills, adds, overCents: 0, from: 'draft' } : null;
+    const adds: OutAdd[] = [], known: string[] = [];
+    for (const a of adds0) {
+      const carId = carIdOfPlate(a.plate);
+      if (!carId || a.cents <= 0) return null;
+      // Already on the car (a bill, or a cost with no bill) with this amount free: link it, never add it twice.
+      const have = [...payables.values()].find((p) => !p.buy && p.carId === carId && p.cents === a.cents && roomOf(p, used) >= a.cents && !bills.some((b) => b.id === p.id));
+      if (have) { bills.push({ id: have.id, cents: a.cents }); known.push(have.id); continue; }
+      adds.push({ carId, what: a.what.slice(0, 60) || 'Other', cents: a.cents });
+    }
+    return carFit(line.cents, bills, adds).ok ? { kind: 'car', bills, adds, overCents: 0, from: 'draft', ...(known.length ? { known } : {}) } : null;
   }
   const a = d.answer;
   if (!a) return null;
@@ -121,6 +134,24 @@ export function matchOne(line: OutLine, payables: Payable[], used: Map<string, n
   const key = norm(`${line.text} ${line.who ?? ''}`);
   const fits = payables.filter((p) => p.plate.length >= 4 && key.includes(norm(p.plate)) && roomOf(p, used) === line.cents);
   return fits.length === 1 ? { kind: 'car', bills: [{ id: fits[0].id, cents: line.cents }], adds: [], overCents: 0, from: 'match' } : null;
+}
+
+/** Costs on cars that have no bill ("No one to pay", old repairs): a bank line can be linked to them.
+ *  "cost:<id>" = a car cost, "rep:<id>" = a finished repair. Costs paid from the loan are left out. */
+export function noBillCosts(cars: { id: string; miscCosts?: { id: string; description: string; amount: number; merchant?: string; createdAt: string; loanDeduction?: boolean; paidOn?: string }[] }[],
+  repairs: { id: string; carId: string; status: string; typeOfRepair: string; location?: string; actualCost?: number; totalCost: number; completedAt?: string; createdAt: string }[],
+  billed: { miscCostId?: string; repairJobId?: string; obligationReplaced?: boolean }[]): { id: string; carId: string; what: string; to: string; cents: number; date: string }[] {
+  const miscB = new Set(billed.filter((p) => p.miscCostId).map((p) => p.miscCostId)), repB = new Set(billed.filter((p) => p.repairJobId).map((p) => p.repairJobId));
+  const out: { id: string; carId: string; what: string; to: string; cents: number; date: string }[] = [];
+  for (const c of cars) for (const m of c.miscCosts ?? []) {
+    const cents = Math.round(Math.abs(m.amount) * 100);
+    if (cents > 0 && !m.loanDeduction && !miscB.has(m.id)) out.push({ id: 'cost:' + m.id, carId: c.id, what: m.description || 'Cost', to: m.merchant ?? '', cents, date: (m.paidOn ?? m.createdAt ?? '').slice(0, 10) });
+  }
+  for (const r of repairs) {
+    const cents = Math.round(Math.abs(r.actualCost ?? r.totalCost ?? 0) * 100);
+    if (r.status === 'done' && cents > 0 && !repB.has(r.id)) out.push({ id: 'rep:' + r.id, carId: r.carId, what: r.typeOfRepair || 'Repair', to: r.location ?? '', cents, date: (r.completedAt ?? r.createdAt ?? '').slice(0, 10) });
+  }
+  return out;
 }
 
 /** Cars for the search: plate or name has the words typed. */

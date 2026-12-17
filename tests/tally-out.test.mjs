@@ -180,3 +180,39 @@ test('a top up made of two money in lines shows each line; the plate wins; part 
   // One line with the same amount still wins.
   assert.deepEqual(T.topUpSources([line('I8', '2026-01-13', 372995, 'QS5092N', 'A')], out, 372995, ['QS5092N']).lines.map((x) => x.id), ['I8']);
 });
+
+test('car costs with no bill can be linked: misc costs and finished repairs; billed, loan-paid and unfinished ones are left out', () => {
+  const cars = [{ id: 'c1', miscCosts: [
+    { id: 'm1', description: 'KM Transport', amount: 318, createdAt: '2026-04-28T02:00:00Z' },
+    { id: 'm2', description: 'Petrol', amount: 107.5, createdAt: '2026-04-28T02:00:00Z' },
+    { id: 'm3', description: 'Loan fee', amount: 200, createdAt: '2026-04-28T02:00:00Z', loanDeduction: true },
+    { id: 'm4', description: 'Petrol', amount: 95.71, createdAt: '2026-12-17T02:00:00Z', paidOn: '2026-01-20', merchant: 'Shell' }] }];
+  const repairs = [{ id: 'r1', carId: 'c1', status: 'done', typeOfRepair: 'Aircon', location: 'Bengkel', totalCost: 500, createdAt: '2026-03-01' },
+    { id: 'r2', carId: 'c1', status: 'in_progress', typeOfRepair: 'Paint', totalCost: 900, createdAt: '2026-03-01' },
+    { id: 'r3', carId: 'c1', status: 'done', typeOfRepair: 'Tyres', totalCost: 400, createdAt: '2026-03-01' }];
+  const got = T.noBillCosts(cars, repairs, [{ miscCostId: 'm2' }, { repairJobId: 'r3' }]);
+  assert.deepEqual(got.map((x) => [x.id, x.cents, x.date, x.to]), [['cost:m1', 31800, '2026-04-28', ''], ['cost:m4', 9571, '2026-01-20', 'Shell'], ['rep:r1', 50000, '2026-03-01', 'Bengkel']]);
+});
+
+test('an old Bank check "to add" that is already on the car is linked instead (never counted twice)', () => {
+  const km = pay('cost:m1', 'c1', 'QAB 1234', 31800, 'KM Transport', { noBill: true });
+  const payables = new Map([[km.id, km]]);
+  const l = line('L', '2026-01-20', 31800, 'QAB1234 TRAILER');
+  const p = T.fromDraft(l, { toAdd: [{ plate: 'QAB1234', what: 'Trailer Fee', cents: 31800 }] }, payables, new Map(), carOf);
+  assert.deepEqual([p.bills, p.adds, p.known], [[{ id: 'cost:m1', cents: 31800 }], [], ['cost:m1']]);
+  // Already used by another bank line: really missing, so it is a cost to add.
+  const q = T.fromDraft(l, { toAdd: [{ plate: 'QAB1234', what: 'Trailer Fee', cents: 31800 }] }, payables, new Map([['cost:m1', 31800]]), carOf);
+  assert.deepEqual([q.bills, q.adds.map((a) => [a.carId, a.what, a.cents]), q.known], [[], [['c1', 'Trailer Fee', 31800]], undefined]);
+  // Another amount on the car does not count.
+  const r = T.fromDraft(line('L2', '2026-01-20', 9571), { toAdd: [{ plate: 'QAB1234', what: 'Petrol', cents: 9571 }] }, payables, new Map(), carOf);
+  assert.equal(r.adds.length, 1);
+});
+
+test('a saved "to add" answer whose cost is already on the car gets the red warning', () => {
+  const km = pay('cost:m1', 'c1', 'QAB 1234', 31800, 'KM Transport', { noBill: true });
+  const a = ans('a1', 'L', 'car', [], { adds: [{ carId: 'c1', what: 'Trailer Fee', cents: 31800 }] });
+  assert.deepEqual(T.staleAnswers([a], new Map([[km.id, km]])).get('a1'), [{ billId: 'cost:m1', why: 'dup', buy: false, paid: 31800, now: 31800 }]);
+  // Once that cost is linked to another line, it is not a double.
+  const b = ans('b1', 'L2', 'car', [{ id: 'cost:m1', cents: 31800 }]);
+  assert.equal(T.staleAnswers([a, b], new Map([[km.id, km]])).has('a1'), false);
+});

@@ -393,7 +393,8 @@ export async function generateMiscCostPayment(opts: {
   id?: string;
 }): Promise<string | undefined> {
   const { carId, misc, payments, merchants, addPayment } = opts;
-  if (!misc.merchant) return;
+  // Paid from the bank already (added from Tally): no bill, or it would be paid twice.
+  if (!misc.merchant || misc.paidOn) return;
   if (exists(payments, 'misc_cost', { miscCostId: misc.id })) return;
   const merchant = merchants.find(m => m.name.toLowerCase() === misc.merchant!.toLowerCase());
   const id = opts.id ?? generateId();
@@ -658,7 +659,7 @@ export function collectMissingPayments(data: {
 
     // Misc costs — skip ones a claim already paid for (linked via miscCostId, any payment type)
     for (const misc of car.miscCosts ?? []) {
-      if (misc.merchant && !alreadyExists('misc_cost', { miscCostId: misc.id }) && !payments.some(p => p.miscCostId === misc.id)) {
+      if (misc.merchant && !misc.paidOn && !alreadyExists('misc_cost', { miscCostId: misc.id }) && !payments.some(p => p.miscCostId === misc.id)) {
         const merchant = merchants.find(m => m.name.toLowerCase() === misc.merchant!.toLowerCase());
         result.push({
           id: generateId(), type: 'misc_cost', carId: car.id, miscCostId: misc.id,

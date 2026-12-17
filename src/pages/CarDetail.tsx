@@ -229,6 +229,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
   const car = cars.find((c) => c.id === id);
   const isDirector = currentUser?.role === 'director';
   const [spotterBusy, setSpotterBusy] = useState(false);
+  const [shopPick, setShopPick] = useState<{ miscId: string; shop: string; error: string; busy?: boolean } | null>(null);
   const isShareHolder = currentUser?.role === 'shareholder';
   const isDirectorView = isDirector || isShareHolder;
   const isAdmin = currentUser?.role === 'admin';
@@ -1062,9 +1063,11 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
       out.push({
         id: 'm:' + m.id, group: /panel|bank fee/i.test(m.category ?? '') ? 'fees' : 'costs', name: [m.description, m.merchant].filter(Boolean).join(' · '),
         sub: ['Misc cost', m.category, short(m.createdAt)].filter(Boolean).join(' · '), amount: m.amount, billId: bill?.id, fromLoan,
-        state: bill || fromLoan ? 'billed' : m.amount <= 0 ? 'free' : 'nobill',
+        state: bill || fromLoan ? 'billed' : m.amount <= 0 ? 'free' : 'nobill', paidOn: bill ? undefined : m.paidOn,
         noBillWhy: m.merchant ? undefined : 'No shop name, so no one to pay.',
-        actions: canEdit && !fromLoan && (!bill || !billIsPaid(bill)) ? [{ label: 'Delete', danger: true, run: () => setDeleteTarget({ label: costDeleteLabel(m), action: () => deleteCostAndBill(m) }) }] : [],
+        // Added from Tally (paid from the bank): Undo there takes it off; here only its shop can be picked.
+        actions: m.tallyLineId ? (isDirector ? [{ label: m.merchant ? 'Change shop' : 'Pick shop', run: () => setShopPick({ miscId: m.id, shop: m.merchant ?? '', error: '' }) }] : [])
+          : canEdit && !fromLoan && (!bill || !billIsPaid(bill)) ? [{ label: 'Delete', danger: true, run: () => setDeleteTarget({ label: costDeleteLabel(m), action: () => deleteCostAndBill(m) }) }] : [],
       });
     }
     if (car.panelDealerId) {
@@ -3268,6 +3271,23 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
             setShowMiscModal(false); setJobTab('misc');
           } catch (e) { setMiscErrors({ amount: e instanceof Error ? e.message : 'Could not confirm this cost.' }); }
         }}>Retry original cost save</button>}
+      </Modal>
+
+      {/* ── Pick the shop of a cost added from Tally (only the shop changes) ── */}
+      <Modal isOpen={!!shopPick} onClose={() => setShopPick(null)} title="Shop" maxWidth="max-w-sm">
+        {shopPick && car && <div className="space-y-3">
+          <select aria-label="Shop" className="input w-full rounded-lg px-3 py-2 text-sm" value={shopPick.shop} onChange={(e) => setShopPick({ ...shopPick, shop: e.target.value })}>
+            <option value="">Empty</option>
+            {shopPick.shop && !merchants.some((x) => x.name === shopPick.shop) && <option value={shopPick.shop}>{shopPick.shop}</option>}
+            {[...merchants].sort((a, b) => a.name.localeCompare(b.name)).map((x) => <option key={x.id} value={x.name}>{x.name}</option>)}
+          </select>
+          {shopPick.error && <p role="alert" className="text-xs text-red-400">{shopPick.error}</p>}
+          <button type="button" className="w-full px-4 py-2.5 rounded-lg text-sm font-semibold bg-[#EAB820] text-black disabled:opacity-50" disabled={shopPick.busy} onClick={async () => {
+            setShopPick({ ...shopPick, busy: true, error: '' });
+            try { await useStore.getState().setMiscCostShop(car.id, shopPick.miscId, shopPick.shop); setShopPick(null); toast.success('Shop saved'); }
+            catch (e) { setShopPick({ ...shopPick, busy: false, error: e instanceof Error ? e.message : 'Could not save the shop.' }); }
+          }}>{shopPick.busy ? 'Saving…' : 'Save'}</button>
+        </div>}
       </Modal>
 
       {/* ── Add Repair Modal ── */}

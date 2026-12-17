@@ -213,7 +213,8 @@ interface StoreState {
   deleteSupplier: (id: string) => Promise<void>;
 
   // Merchants
-  addMerchant: (merchant: Merchant) => Promise<void>;
+  addMerchant: (merchant: Merchant) => Promise<boolean>;
+  setMiscCostShop: (carId: string, miscId: string, shop: string) => Promise<void>;
   updateMerchant: (id: string, updates: Partial<Merchant>) => Promise<void>;
   deleteMerchant: (id: string) => Promise<void>;
 
@@ -2764,7 +2765,15 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
   addMerchant: async (merchant) => {
     set((s) => ({ merchants: [...s.merchants, merchant] }));
     const { error } = await supabase.from('merchants').insert(merchant);
-    if (error) console.error('addMerchant failed:', error.message);
+    if (error) { console.error('addMerchant failed:', error.message); set((s) => ({ merchants: s.merchants.filter((m) => m.id !== merchant.id) })); return false; }
+    return true;
+  },
+  // Only the shop of one car cost changes (inside the database, against the list as it is now).
+  setMiscCostShop: async (carId, miscId, shop) => {
+    const { data, error } = await supabase.rpc('uc_car_misc_cost_set_merchant', { p_car_id: carId, p_misc_id: miscId, p_merchant: shop });
+    if (error) throw new Error(/uc_car_misc_cost_set_merchant/.test(error.message) ? 'Run the SQL for car costs first.' : 'Could not save the shop. Try again.');
+    const list = parseJsonField<MiscCost[]>(data) ?? [];
+    set((s) => ({ cars: s.cars.map((c) => c.id === carId ? { ...c, miscCosts: list } : c) }));
   },
   updateMerchant: async (id, updates) => {
     set((s) => ({ merchants: s.merchants.map((m) => m.id === id ? { ...m, ...updates } : m) }));

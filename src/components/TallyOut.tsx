@@ -3,7 +3,8 @@
 // Bank check draft when it still adds up, else the one bill whose car plate is on the line.
 // ✓ Same saves it. No / nothing found: Car (find the car, tick its bills, add a missing bill,
 // paid too much = to get back) or General (a group). Not sure yet keeps it waiting.
-// Only the answer is saved: no bill is made or paid and the books are not touched.
+// Car costs with no bill can be linked too. A cost the car never had is added right here: it goes
+// on the car as paid from the bank that day, with its books entry; Undo takes it back off.
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store';
 import { formatCents, useInvestorQuery } from '../lib/investorFinance';
@@ -12,8 +13,11 @@ import { loadLines } from '../lib/bankCheckLines';
 import {
   ADD_WHAT, GROUP_SECTIONS, topUpSources, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
   type OldDraft, type OutAdd, type OutAnswer, type OutItem, type OutLine, type Payable, type Proposal,
-  staleAnswers, type Stale,
+  staleAnswers, type Stale, noBillCosts,
 } from '../lib/tallyOut';
+import { addTallyCost, removeTallyCost } from '../lib/tallyCost';
+import { generateId } from '../utils/format';
+import type { MiscCost } from '../types';
 import { TallySwitch, CarIcon, ReceiptIcon, ClockIcon } from './TallySwitch';
 import './tally.css';
 
@@ -23,12 +27,13 @@ const monthName = (m: string) => new Date(m + '-01T00:00:00').toLocaleDateString
 const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Could not save. Try again.');
 const TYPE_WORD: Record<string, string> = { repair: 'Repair', misc_cost: 'Cost', expense_claim: 'Staff claim', salesman_commission: 'Commission', source_commission: 'Source commission', intake_bonus: 'Intake bonus', purchase_settlement: 'Car purchase', customer_refund: 'Customer refund', consignment_payout: 'Consignment payout' };
 const toCentsInput = (s: string) => { const v = Number(s.replace(/[,\s]/g, '')); return Number.isFinite(v) && v > 0 ? Math.round(v * 100) : 0; };
-type Sheet = null | 'no' | 'car' | 'bills' | 'add' | 'group' | 'wait' | 'l-car' | 'l-general' | 'l-wait';
+type Sheet = null | 'no' | 'car' | 'bills' | 'add' | 'addnow' | 'group' | 'wait' | 'l-car' | 'l-general' | 'l-wait';
 type Pick = { lineId: string; p: Proposal };
 
 export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () => void; onSide: (s: 'in' | 'out') => void; onGeneral: () => void }) {
   const me = useStore((s) => s.currentUser);
-  const cars = useStore((s) => s.cars), payments = useStore((s) => s.payments);
+  const cars = useStore((s) => s.cars), payments = useStore((s) => s.payments), repairs = useStore((s) => s.repairs);
+  const merchants = useStore((s) => s.merchants);
   const allLoaded = useStore((s) => s.phase2Loaded && s.financeLoaded);
   const director = me?.role === 'director';
   const ansQ = useInvestorQuery(me ? `tally-out:${me.id}` : null, () => claimRequest<{ answers: OutAnswer[] }>('out_list'));
@@ -41,6 +46,8 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const [q, setQ] = useState(''), [why, setWhy] = useState(''), [note, setNote] = useState(''), [addWhat, setAddWhat] = useState(''), [addAmt, setAddAmt] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [toast, setToast] = useState<{ text: string; id?: string } | null>(null);
+  const [newCosts, setNewCosts] = useState<OutAdd[]>([]), [shopFor, setShopFor] = useState<number | null>(null);
+  const [shopForm, setShopForm] = useState({ name: '', phone: '', category: 'Supplier', bank: '', account: '' });
 
   const answers = useMemo(() => ansQ.data?.answers ?? [], [ansQ.data]);
   const byLine = useMemo(() => new Map(answers.map((a) => [a.lineId, a])), [answers]);
@@ -74,14 +81,19 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
       const c = p.carId ? carById.get(p.carId) : undefined;
       out.push({ id: p.id, carId: p.carId, plate: c?.plate ?? '', car: c?.name ?? '', what: p.description || TYPE_WORD[p.type] || p.type, to: p.recipientName || '', cents: Math.round(Math.abs(p.amount) * 100), date: p.createdAt?.slice(0, 10) ?? '' });
     }
+    // Costs on the car with no bill ("No one to pay", old repairs).
+    for (const x of noBillCosts(cars, repairs, payments.filter((p) => !p.obligationReplaced))) {
+      const c = carById.get(x.carId);
+      out.push({ ...x, plate: c?.plate ?? '', car: c?.name ?? '', noBill: true });
+    }
     return out;
-  }, [payments, carRows, carById]);
+  }, [payments, carRows, carById, cars, repairs]);
   const payById = useMemo(() => new Map(payables.map((p) => [p.id, p])), [payables]);
   const carIdOfPlate = useMemo(() => { const m = new Map(carRows.filter((c) => c.plate).map((c) => [c.plate.replace(/[^A-Z0-9]/g, ''), c.id])); return (plate: string) => m.get(plate.toUpperCase().replace(/[^A-Z0-9]/g, '')); }, [carRows]);
   // Which bank line used each bill (for "✓ bank 9 Jun").
   // Saved answers that no longer match the bill or car price (only once every car and bill is loaded).
   const stale = useMemo(() => allLoaded ? staleAnswers(answers, payById) : new Map<string, Stale[]>(), [allLoaded, answers, payById]);
-  const staleText = (x: Stale) => x.why === 'gone' ? (x.buy ? 'Car or its price is gone' : 'Bill removed')
+  const staleText = (x: Stale) => x.why === 'dup' ? 'already in the app · would count twice' : x.why === 'gone' ? (x.buy ? 'Car or its price is gone' : 'Bill removed')
     : `${x.buy ? 'Car price' : 'Bill'} now ${rm(x.now)} · paid ${rm(x.paid)}`;
   const usedOn = useMemo(() => { const m = new Map<string, string>(); for (const a of answers) for (const b of a.bills) { const l = lineById.get(a.lineId); if (l) m.set(b.id, l.date); } return m; }, [answers, lineById]);
 
@@ -114,15 +126,61 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
     finally { setBusy(false); }
   };
   const who = (x: OutLine) => x.who ?? x.text.slice(0, 40);
+  const deps = () => { const st = useStore.getState(); return { addMiscCost: st.addMiscCost, deleteMiscCost: st.deleteMiscCost, addJournalEntry: st.addJournalEntry, voidJournalEntry: st.voidJournalEntry, restoreJournalEntry: st.restoreJournalEntry }; };
   const save = (x: OutLine, p: Proposal) => run(async () => {
-    const body = p.kind === 'car'
-      ? { lineId: x.id, kind: 'car', ...(p.bills.length ? { bills: p.bills } : {}), ...(p.adds.length ? { adds: p.adds } : {}), ...(p.overCents > 0 ? { overCents: p.overCents, overKind: p.overKind ?? 'back' } : {}) }
-      : { lineId: x.id, kind: 'general', group: p.group, ...(p.note?.trim() ? { note: p.note.trim().slice(0, 300) } : {}) };
-    const r = await claimRequest<{ answer: OutAnswer }>('out_mark', body);
-    say(p.kind === 'car' ? `✓ ${who(x)} · car` : `✓ ${who(x)} · ${p.group}`, r.answer.id);
+    // Costs the car never had go on the car first (paid from the bank that day), then are linked.
+    const made: { car: (typeof cars)[number]; misc: MiscCost }[] = [];
+    let bills = p.kind === 'car' ? p.bills : [];
+    try {
+      if (p.kind === 'car') for (const a of p.adds) {
+        const car = useStore.getState().cars.find((c) => c.id === a.carId);
+        if (!car || !me) throw new Error('Car not found. Reload and try again.');
+        const misc = await addTallyCost({ car, cents: a.cents, name: a.name ?? a.what, type: a.what, shop: a.shop, date: x.date, lineId: x.id, actorId: me.id, id: generateId(), entryId: generateId() }, deps());
+        made.push({ car, misc });
+        bills = [...bills, { id: 'cost:' + misc.id, cents: a.cents }];
+      }
+      const body = p.kind === 'car'
+        ? { lineId: x.id, kind: 'car', bills, ...(p.overCents > 0 ? { overCents: p.overCents, overKind: p.overKind ?? 'back' } : {}) }
+        : { lineId: x.id, kind: 'general', group: p.group, ...(p.note?.trim() ? { note: p.note.trim().slice(0, 300) } : {}) };
+      const r = await claimRequest<{ answer: OutAnswer }>('out_mark', body);
+      say(p.kind === 'car' ? `✓ ${who(x)} · ${made.length ? `added to ${made.map((m) => m.car.carPlate).join(', ')}` : 'car'}` : `✓ ${who(x)} · ${p.group}`, r.answer.id);
+    } catch (e) {
+      // Nothing left half done: costs added a moment ago come back off.
+      for (const m of made) { try { await removeTallyCost(m.car, m.misc, useStore.getState().journalEntries, me!.id, deps()); } catch { /* shown below */ } }
+      throw e;
+    }
   });
   const wait = (x: OutLine) => run(async () => { const r = await claimRequest<{ answer: OutAnswer }>('out_mark', { lineId: x.id, kind: 'wait', why }); say(`${who(x)} · waiting`, r.answer.id); });
-  const undo = (id: string) => run(async () => { await claimRequest('out_undo', { id }); setToast(null); });
+  // Undo: costs this answer added to cars come off (books entry cancelled) first; if the answer
+  // can't be undone, they are put back.
+  const undo = (id: string) => run(async () => {
+    const a = answers.find((y) => y.id === id), st = useStore.getState();
+    const mine = (a?.bills ?? []).filter((b) => b.id.startsWith('cost:')).flatMap((b) => {
+      const miscId = b.id.slice(5);
+      for (const c of st.cars) { const m = (c.miscCosts ?? []).find((z) => z.id === miscId && z.tallyLineId === a!.lineId); if (m) return [{ car: c, misc: m }]; }
+      return [];
+    });
+    const putBack: (() => Promise<void>)[] = [];
+    try {
+      for (const m of mine) putBack.push(await removeTallyCost(m.car, m.misc, useStore.getState().journalEntries, me!.id, deps()));
+      await claimRequest('out_undo', { id });
+    } catch (e) { for (const f of putBack) { try { await f(); } catch { /* */ } } throw e; }
+    setToast(null);
+  });
+  const openAddNow = (p: Proposal) => { if (p.kind !== 'car') return; setNewCosts(p.adds.map((a) => ({ ...a, name: a.name ?? a.what, shop: a.shop ?? '' }))); setShopFor(null); setError(''); setSheet('addnow'); };
+  const saveShop = async (i: number) => {
+    const name = shopForm.name.trim();
+    if (!name) return;
+    const have = merchants.find((m) => m.name.toLowerCase() === name.toLowerCase());
+    if (!have) {
+      setBusy(true); setError('');
+      const ok = await useStore.getState().addMerchant({ id: generateId(), name: name.slice(0, 120), phone: shopForm.phone.trim() || undefined, category: shopForm.category, bankName: shopForm.bank.trim() || undefined, bankAccountNumber: shopForm.account.trim() || undefined });
+      setBusy(false);
+      if (!ok) { setError('Could not save the shop. Try again.'); return; }
+    }
+    setNewCosts((xs) => xs.map((x, j) => j === i ? { ...x, shop: have?.name ?? name } : x));
+    setShopFor(null); setShopForm({ name: '', phone: '', category: 'Supplier', bank: '', account: '' });
+  };
   const open = (s: Sheet) => {
     setError(''); setQ(''); setWhy(''); setNote('');
     if (s === 'car' && sheet !== 'bills' && sheet !== 'add') { setTicks(proposal?.kind === 'car' ? proposal.bills : []); setAdds(proposal?.kind === 'car' ? proposal.adds : []); }
@@ -179,7 +237,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
               <dl>
                 <dt>Car</dt><dd>{p?.plate ? `${p.plate} · ${p.car}` : '—'}</dd>
                 <dt>For</dt><dd>{p?.what}</dd>
-                {p?.to && <><dt>To</dt><dd>{p.to}</dd></>}
+                {p?.to && <><dt>{p.noBill ? 'Shop' : 'To'}</dt><dd>{p.to}</dd></>}
                 {p?.date && <><dt>Keyed</dt><dd>{day(p.date)}</dd></>}
               </dl>
               {p && proposal.bills[0].cents < p.cents && (() => {
@@ -196,7 +254,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
             <div className="tl-amt">{rm(proposal.bills.reduce((s, b) => s + b.cents, 0) + proposal.adds.reduce((s, a) => s + a.cents, 0) + proposal.overCents)}</div>
             <div className="tl-parts">
               {proposal.bills.map((b) => { const p = payById.get(b.id); return <div key={b.id}><span><b>{label(b)}</b><small>{[p?.to, p?.date && day(p.date), p && b.cents < p.cents ? `${rm(p.cents)} · left ${rm(p.cents - (used.get(p.id) ?? 0) - b.cents)}` : ''].filter(Boolean).join(' · ')}</small></span><span className="tl-a">{rm(b.cents)}</span></div>; })}
-              {proposal.adds.map((a, i) => <div key={'a' + i}><span><b>{carById.get(a.carId)?.plate ?? '—'} · {a.what}</b><small>To add · not in the app yet</small></span><span className="tl-a">{rm(a.cents)}</span></div>)}
+              {proposal.adds.map((a, i) => <div key={'a' + i}><span><b>{carById.get(a.carId)?.plate ?? '—'} · {a.name ?? a.what}</b><small><i className="tl-dot o" /> Not on the car yet · add it{a.shop ? ' · ' + a.shop : ''}</small></span><span className="tl-a">{rm(a.cents)}</span></div>)}
               {proposal.overCents > 0 && (proposal.overKind === 'customer'
                 ? (() => {
                   const plates = [...proposal.bills.map((b) => payById.get(b.id)?.plate ?? ''), ...proposal.adds.map((a) => carById.get(a.carId)?.plate ?? '')];
@@ -211,6 +269,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
             </div>
           </>}
           <div className="tl-tags">
+            {!!proposal.known?.length && <span>Already in the app</span>}
             <span>{proposal.overCents > 0 ? 'Adds up' : proposal.bills.length + proposal.adds.length > 1 ? `${proposal.bills.length + proposal.adds.length} bills add up` : 'Same amount'}</span>
             {proposal.from === 'draft' && <span className="w">From Bank check</span>}
             {proposal.from === 'you' && <span className="w">You picked</span>}
@@ -227,7 +286,9 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
 
         {director ? (proposal ? <div className="tl-acts">
           <button type="button" className="tl-no" disabled={busy} onClick={() => open('no')}>No</button>
-          <button type="button" className="tl-yes" disabled={busy} onClick={() => void save(l, proposal)}>{busy ? 'Saving…' : '✓ Same'}</button>
+          {proposal.kind === 'car' && proposal.adds.length
+            ? <button type="button" className="tl-yes" disabled={busy} onClick={() => openAddNow(proposal)}>Add {rm(proposal.adds.reduce((t, a) => t + a.cents, 0))}</button>
+            : <button type="button" className="tl-yes" disabled={busy} onClick={() => void save(l, proposal)}>{busy ? 'Saving…' : proposal.kind === 'car' && proposal.known?.length ? 'Link' : '✓ Same'}</button>}
         </div> : <div className="tl-two">
           <button type="button" className="tl-big2" disabled={busy} onClick={() => open('car')}><span className="tl-bi"><CarIcon /></span><b>Car</b><small>Find the car · its bills</small></button>
           <button type="button" className="tl-big2" disabled={busy} onClick={() => open('group')}><span className="tl-bi"><ReceiptIcon /></span><b>General</b><small>Rent, bank charges…</small></button>
@@ -290,11 +351,11 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
               const t = ticks.find((x) => x.id === p.id), on = !!t;
               return <button type="button" key={p.id} className={`tl-row tl-tick${on ? ' on' : ''}`} aria-pressed={on} onClick={() => toggle(p)}>
                 <i className="tl-box">{on ? '✓' : ''}</i>
-                <span><b>{p.what}</b><small>{[p.to, p.date && day(p.date), roomOf(p, used) < p.cents ? `${rm(roomOf(p, used))} left of ${rm(p.cents)}` : '', t && t.cents < roomOf(p, used) ? `part ${rm(t.cents)}` : ''].filter(Boolean).join(' · ')}</small></span>
+                <span><b>{p.what}</b><small>{[p.to, p.date && day(p.date), p.noBill ? 'no bill' : '', roomOf(p, used) < p.cents ? `${rm(roomOf(p, used))} left of ${rm(p.cents)}` : '', t && t.cents < roomOf(p, used) ? `part ${rm(t.cents)}` : ''].filter(Boolean).join(' · ')}</small></span>
                 <span className="tl-a">{rm(t ? t.cents : roomOf(p, used))}</span></button>;
             })}
-            {myAdds.map(({ a, i }) => <div key={'a' + i} className="tl-row tl-tick on"><i className="tl-box">✓</i><span><b>{a.what}</b><small>To add · not in the app yet</small></span><span className="tl-rowr"><span className="tl-a">{rm(a.cents)}</span><button type="button" className="tl-small" onClick={() => setAdds((x) => x.filter((_, j) => j !== i))}>Remove</button></span></div>)}
-            <button type="button" className="tl-add" onClick={() => { setAddWhat(''); setAddAmt(fit.gap > 0 ? (fit.gap / 100).toFixed(2) : ''); setSheet('add'); }}>＋ Add bill to {c.plate}</button>
+            {myAdds.map(({ a, i }) => <div key={'a' + i} className="tl-row tl-tick on"><i className="tl-box">✓</i><span><b>{a.what}</b><small>Not on the car yet · add it</small></span><span className="tl-rowr"><span className="tl-a">{rm(a.cents)}</span><button type="button" className="tl-small" onClick={() => setAdds((x) => x.filter((_, j) => j !== i))}>Remove</button></span></div>)}
+            <button type="button" className="tl-add" onClick={() => { setAddWhat(''); setAddAmt(fit.gap > 0 ? (fit.gap / 100).toFixed(2) : ''); setSheet('add'); }}>＋ Add cost to {c.plate}</button>
             {done.map((p) => <div key={p.id} className="tl-row tl-used"><span><b>{p.what}</b><small>{[p.to, p.date && day(p.date)].filter(Boolean).join(' · ')} · <em className="tl-ok">✓ bank {usedOn.has(p.id) ? day(usedOn.get(p.id)!) : ''}</em></small></span><span className="tl-a">{rm(p.cents)}</span></div>)}
             <div className="tl-sum">
               <span>{ticks.length + adds.length ? <>Ticked <b>{rm(fit.sum)}</b> of {rm(l.cents)}{fit.gap > 0 ? <em> · {rm(fit.gap)} short</em> : fit.gap < 0 ? <em> · {rm(-fit.gap)} too much</em> : null}</> : <>Tick bills that add up to {rm(l.cents)}</>}</span>
@@ -314,12 +375,50 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
           const c = carById.get(carSel)!, cents = toCentsInput(addAmt);
           return <>
             <button type="button" className="tl-backs" onClick={() => setSheet('bills')}>‹ {c.plate}</button>
-            <h2>Add bill to {c.plate}</h2><p className="tl-m">{c.name} · paid {day(l.date)}</p>
+            <h2>Add cost to {c.plate}</h2><p className="tl-m">{c.name} · paid {day(l.date)}</p>
             <p className="tl-lab">For</p>
             <PickList rows={ADD_WHAT.map((x) => [x])} value={addWhat} onPick={setAddWhat} />
             <p className="tl-lab">Amount</p>
             <input className="tl-field" inputMode="decimal" value={addAmt} onChange={(e) => setAddAmt(e.target.value)} placeholder="0.00" />
-            <div className="tl-foot"><button type="button" className="tl-go" disabled={!addWhat || !cents} onClick={() => { setAdds((a) => [...a, { carId: c.id, what: addWhat, cents }]); setSheet('bills'); }}>{addWhat ? `Add bill · ${addWhat}` : 'Add bill'}</button></div>
+            <div className="tl-foot"><button type="button" className="tl-go" disabled={!addWhat || !cents} onClick={() => { setAdds((a) => [...a, { carId: c.id, what: addWhat, cents }]); setSheet('bills'); }}>{addWhat ? `Add cost · ${addWhat}` : 'Add cost'}</button></div>
+          </>;
+        })()}
+
+        {sheet === 'addnow' && l && proposal?.kind === 'car' && (() => {
+          const total = newCosts.reduce((t, a) => t + a.cents, 0);
+          const shops = [...merchants].sort((a, b) => a.name.localeCompare(b.name));
+          return <>
+            <h2>Add to the car</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · paid {day(l.date)}</p>
+            {newCosts.map((a, i) => {
+              const c = carById.get(a.carId), set = (patch: Partial<OutAdd>) => setNewCosts((xs) => xs.map((x, j) => j === i ? { ...x, ...patch } : x));
+              return <div key={i} className="tl-newcost">
+                <div className="tl-carhead"><b>{c?.plate ?? '—'} · {c?.name}</b><small className="tl-a">{rm(a.cents)}</small></div>
+                <p className="tl-lab">Type</p>
+                <div className="tl-chips">{ADD_WHAT.map((w) => <button type="button" key={w} className={a.what === w ? 'on' : ''} aria-pressed={a.what === w} onClick={() => set({ what: w, name: !a.name || a.name === a.what ? w : a.name })}>{w}</button>)}</div>
+                <p className="tl-lab">Name</p>
+                <input className="tl-field" aria-label="Name" maxLength={200} value={a.name ?? ''} onChange={(e) => set({ name: e.target.value })} />
+                <p className="tl-lab">Shop</p>
+                <select className="tl-field" aria-label="Shop" value={a.shop ?? ''} onChange={(e) => set({ shop: e.target.value })}>
+                  <option value="">Empty · add later</option>
+                  {a.shop && !shops.some((m) => m.name === a.shop) && <option value={a.shop}>{a.shop}</option>}
+                  {shops.map((m) => <option key={m.id} value={m.name}>{m.name}</option>)}
+                </select>
+                {!a.shop && shopFor !== i && <button type="button" className="tl-add" onClick={() => { setShopFor(i); setShopForm({ name: '', phone: '', category: 'Supplier', bank: '', account: '' }); }}>＋ New shop</button>}
+                {shopFor === i && <div className="tl-newshop" role="group" aria-label="New shop">
+                  <div className="tl-nshead"><b>New shop</b><button type="button" className="tl-small" aria-label="Close new shop" onClick={() => setShopFor(null)}>✕</button></div>
+                  <input className="tl-field" aria-label="Shop name" placeholder="Name" maxLength={120} value={shopForm.name} onChange={(e) => setShopForm({ ...shopForm, name: e.target.value })} autoFocus />
+                  <div className="tl-two2">
+                    <input className="tl-field" aria-label="Phone" placeholder="Phone (optional)" maxLength={40} value={shopForm.phone} onChange={(e) => setShopForm({ ...shopForm, phone: e.target.value })} />
+                    <select className="tl-field" aria-label="Shop type" value={shopForm.category} onChange={(e) => setShopForm({ ...shopForm, category: e.target.value })}>{['Supplier', 'Workshop', 'Transport', 'Other'].map((x) => <option key={x}>{x}</option>)}</select>
+                    <input className="tl-field" aria-label="Bank" placeholder="Bank (optional)" maxLength={80} value={shopForm.bank} onChange={(e) => setShopForm({ ...shopForm, bank: e.target.value })} />
+                    <input className="tl-field" aria-label="Account no." placeholder="Account no. (optional)" maxLength={40} value={shopForm.account} onChange={(e) => setShopForm({ ...shopForm, account: e.target.value })} />
+                  </div>
+                  <button type="button" className="tl-go" disabled={!shopForm.name.trim() || busy} onClick={() => void saveShop(i)}>Save shop</button>
+                </div>}
+              </div>;
+            })}
+            {error && <p className="tl-err" role="alert">{error}</p>}
+            <div className="tl-foot"><button type="button" className="tl-go" disabled={busy || newCosts.some((a) => !(a.name ?? '').trim())} onClick={() => void save(l, { ...proposal, adds: newCosts })}>{busy ? 'Adding…' : `Add ${rm(total)}`}</button></div>
           </>;
         })()}
 

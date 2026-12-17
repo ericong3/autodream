@@ -55,7 +55,7 @@ export type CostAction = { label: string; run: () => void; danger?: boolean; dis
 export type BillCost = {
   id: string; name: string; sub: string; amount: number | null; receiptUrl?: string;
   state: 'open' | 'nobill' | 'billed' | 'free'; billId?: string; fromLoan?: boolean; group?: 'repairs' | 'costs' | 'fees';
-  noBillWhy?: string; actions: CostAction[];
+  noBillWhy?: string; actions: CostAction[]; paidOn?: string;
   /** Parts, labour and notes of a repair. */
   detail?: RepairDetail | null;
 };
@@ -248,7 +248,8 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   // Bills stage: every cost on the car, grouped by what still has to happen.
   const costByBill = new Map((billCosts ?? []).filter((x) => x.billId).map((x) => [x.billId!, x]));
   const inProgress = (billCosts ?? []).filter((x) => x.state === 'open');
-  const noBill = (billCosts ?? []).filter((x) => x.state === 'nobill');
+  const noBill = (billCosts ?? []).filter((x) => x.state === 'nobill' && !x.paidOn);
+  const bankPaid = (billCosts ?? []).filter((x) => x.state === 'nobill' && x.paidOn);
   const paidBills = bills.filter((p) => !(p.status === 'pending' && paymentBalanceCents(p) > 0));
   const freeCosts = (billCosts ?? []).filter((x) => x.state === 'free');
   const billsLeft = inProgress.length + unpaid.length;
@@ -557,7 +558,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
 
             {shown === 'bills' && (() => {
               const toPayItems = [...unpaid.map((p) => billItem(p, false)), ...inProgress.map((x) => costItem(x, chip('blue', 'Repair not finished'), false))];
-              const paidItems = [...paidBills.map((p) => billItem(p, true)), ...freeCosts.map((x) => costItem(x, chip('grey', 'No cost'), true))];
+              const paidItems = [...paidBills.map((p) => billItem(p, true)), ...bankPaid.map((x) => costItem(x, chip('green', `Paid ${day(x.paidOn)} · bank`), true)), ...freeCosts.map((x) => costItem(x, chip('grey', 'No cost'), true))];
               const oldItems = noBill.map((x) => costItem(x, chip('grey', x.noBillWhy?.startsWith('Finished before') ? 'Not in Payments' : 'No one to pay'), true));
               const filter = billFilter ?? (toPayItems.length ? 'pay' : 'all');
               const list = filter === 'pay' ? toPayItems : filter === 'paid' ? paidItems : [...toPayItems, ...paidItems, ...oldItems];
