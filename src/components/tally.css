@@ -166,3 +166,5 @@ button.tl-row:hover{background:rgba(255,255,255,.06)!important}.tl-row b{font-we
 .tl-two2{display:grid;grid-template-columns:1fr 1fr;gap:0 8px}
 @media(max-width:420px){.tl-two2{grid-template-columns:1fr}}
 .tl-nshead{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+select.tl-field{color-scheme:dark}
+select.tl-field option{background:#141210;color:#F0EDE8}
