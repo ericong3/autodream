@@ -50,6 +50,8 @@ const ERRORS={
  LINE_HAS_RECEIPT:[409,'A salesman receipt already uses that bank line. Reload the page.'],
  TIE_NOT_OPEN:[409,'That money out is not open any more. Reload the page.'],
  TIE_TOO_SMALL:[409,'This money in is more than what is still open there. Pick another one.'],
+ ONE_PERSON_PER_LINE:[409,'One bank line pays one person. Pick one payslip.'],
+ BONUS_PAY_IN_PAYROLL:[409,'The campaign bonus is paid in Payroll.'],
  REFUND_EXISTS:[409,'This car already has a refund. Tick that one. Reload the page.'],
  REFUND_NO_BUYER:[409,'This car has no buyer, so there is no one to refund.'],
  MONEY_NOT_ON_CAR:[409,'That money is not on this car any more, or the amount is different. Reload the page.'],

@@ -12,7 +12,7 @@ import { formatCents, useInvestorQuery } from '../lib/investorFinance';
 import { claimRequest } from '../lib/paymentClaims';
 import { loadLines } from '../lib/bankCheckLines';
 import {
-  ADD_WHAT, GROUP_SECTIONS, topUpSources, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
+  ADD_WHAT, GROUP_SECTIONS, slipsToPay, slipTicks, type Slip, topUpSources, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
   type OldDraft, type OutAdd, type OutAnswer, type OutItem, type OutLine, type Payable, type Proposal,
   staleAnswers, type Stale, noBillCosts,
 } from '../lib/tallyOut';
@@ -20,22 +20,27 @@ import { addTallyCost, removeTallyCost } from '../lib/tallyCost';
 import { generateId } from '../utils/format';
 import type { MiscCost } from '../types';
 import { TallySwitch, CarIcon, ReceiptIcon, ClockIcon } from './TallySwitch';
+
+const PayIcon = () => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5" /><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" /></svg>;
 import { useMoneyGaps } from './ShortOver';
+import { directorMonth, payrollMonthLabel } from '../utils/payrollMonth';
 import './tally.css';
 
 const rm = (c: number) => formatCents(Math.abs(c)).replace('RM ', '');
 const day = (d: string) => new Date(d.slice(0, 10) + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const monthName = (m: string) => new Date(m + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
 const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Could not save. Try again.');
-const TYPE_WORD: Record<string, string> = { repair: 'Repair', misc_cost: 'Cost', expense_claim: 'Staff claim', salesman_commission: 'Commission', source_commission: 'Source commission', intake_bonus: 'Intake bonus', purchase_settlement: 'Car purchase', customer_refund: 'Customer refund', consignment_payout: 'Consignment payout' };
+const TYPE_WORD: Record<string, string> = { repair: 'Repair', misc_cost: 'Cost', expense_claim: 'Staff claim', salesman_commission: 'Commission', source_commission: 'Source commission', intake_bonus: 'Intake bonus', purchase_settlement: 'Car purchase', customer_refund: 'Customer refund', consignment_payout: 'Consignment payout', salary: 'Salary', allowance: 'Allowance' };
 const toCentsInput = (s: string) => { const v = Number(s.replace(/[,\s]/g, '')); return Number.isFinite(v) && v > 0 ? Math.round(v * 100) : 0; };
-type Sheet = null | 'no' | 'car' | 'bills' | 'add' | 'addnow' | 'group' | 'wait' | 'l-car' | 'l-general' | 'l-wait';
+type Sheet = null | 'no' | 'pay' | 'car' | 'bills' | 'add' | 'addnow' | 'group' | 'wait' | 'l-car' | 'l-general' | 'l-wait';
 type Pick = { lineId: string; p: Proposal };
 
 export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () => void; onSide: (s: 'in' | 'out') => void; onGeneral: () => void }) {
   const me = useStore((s) => s.currentUser);
   const cars = useStore((s) => s.cars), payments = useStore((s) => s.payments), repairs = useStore((s) => s.repairs);
   const merchants = useStore((s) => s.merchants);
+  const payrollMonths = useStore((s) => s.payrollMonths), directorFees = useStore((s) => s.directorFees), users = useStore((s) => s.users), payslipsAll = useStore((s) => s.payslips), customers = useStore((s) => s.customers);
+  const [slipSel, setSlipSel] = useState<string | null>(null);
   const allLoaded = useStore((s) => s.phase2Loaded && s.financeLoaded);
   const director = me?.role === 'director';
   const ansQ = useInvestorQuery(me ? `tally-out:${me.id}` : null, () => claimRequest<{ answers: OutAnswer[] }>('out_list'));
@@ -107,6 +112,15 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const usedOn = useMemo(() => { const m = new Map<string, string>(); for (const a of answers) for (const b of a.bills) { const l = lineById.get(a.lineId); if (l) m.set(b.id, l.date); } return m; }, [answers, lineById]);
 
   const months = useMemo(() => outMonths(new Date().toISOString().slice(0, 10)), []);
+  // Payslips still to pay: staff (Payroll, confirmed months) and directors (Director card, confirmed).
+  const slips = useMemo<Slip[]>(() => {
+    const people: { month: string; userId: string; name: string; paymentIds: string[] }[] = [];
+    for (const m of payrollMonths) for (const p of m.people) if (p.role !== 'director') people.push({ month: m.month, userId: p.userId, name: p.name, paymentIds: p.paymentIds });
+    for (const m of months) for (const p of directorMonth({ month: m, users, fees: directorFees, payslips: payslipsAll, cars, customers, payments })) if (p.confirmed) people.push({ month: m, userId: p.userId, name: p.name, paymentIds: p.paymentIds });
+    const pb = new Map(payments.map((p) => [p.id, p]));
+    return slipsToPay(people, pb, used);
+  }, [payrollMonths, months, users, directorFees, payslipsAll, cars, customers, payments, used]);
+  const slipOf = (bills: { id: string }[]) => bills.length ? slips.find((x) => bills.every((b) => x.items.some((i) => i.id === b.id))) : undefined;
   const answered = useMemo(() => new Set(byLine.keys()), [byLine]);
   useEffect(() => {
     if (month || !ansQ.data || !linesQ.data) return;
@@ -118,7 +132,10 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const at = left.length ? ((pos % left.length) + left.length) % left.length : 0;
   const l = left[at] ?? null;
   const proposal: Proposal | null = !l ? null : pick?.lineId === l.id ? pick.p
-    : fromDraft(l, drafts.get(l.id), payById, used, carIdOfPlate) ?? matchOne(l, payables, used);
+    : fromDraft(l, drafts.get(l.id), payById, used, carIdOfPlate) ?? matchOne(l, payables, used) ?? (() => {
+      const same = slips.filter((x) => x.leftCents === l.cents);
+      return same.length === 1 ? { kind: 'car' as const, bills: same[0].items.map((i) => ({ ...i })), adds: [], overCents: 0, from: 'match' as const } : null;
+    })();
   const oldDraft = l ? drafts.get(l.id) : undefined;
   const hadDraft = !!oldDraft && !!(oldDraft.billIds?.length || oldDraft.toAdd?.length || oldDraft.answer);
   const countOf = (k: 'car' | 'general' | 'wait') => inMonth.filter((x) => byLine.get(x.id)?.kind === k).length;
@@ -197,6 +214,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   };
   const open = (s: Sheet) => {
     setError(''); setQ(''); setWhy(''); setNote('');
+    if (s === 'pay') setSlipSel(null);
     if (s === 'car' && sheet !== 'bills' && sheet !== 'add') { setTicks(proposal?.kind === 'car' ? proposal.bills : []); setAdds(proposal?.kind === 'car' ? proposal.adds : []); }
     if (s === 'group' && proposal?.kind === 'general') { setWhy(proposal.group); setNote(proposal.note ?? ''); }
     setSheet(s);
@@ -284,6 +302,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
           </>}
           <div className="tl-tags">
             {!!proposal.known?.length && <span>Already in the app</span>}
+            {slipOf(proposal.bills) && <span>Payslip · {payrollMonthLabel(slipOf(proposal.bills)!.month)}</span>}
             <span>{proposal.overCents > 0 ? 'Adds up' : proposal.bills.length + proposal.adds.length > 1 ? `${proposal.bills.length + proposal.adds.length} bills add up` : 'Same amount'}</span>
             {proposal.from === 'draft' && <span className="w">From Bank check</span>}
             {proposal.from === 'you' && <span className="w">You picked</span>}
@@ -306,6 +325,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
         </div> : <div className="tl-two">
           <button type="button" className="tl-big2" disabled={busy} onClick={() => open('car')}><span className="tl-bi"><CarIcon /></span><b>Car</b><small>Find the car · its bills</small></button>
           <button type="button" className="tl-big2" disabled={busy} onClick={() => open('group')}><span className="tl-bi"><ReceiptIcon /></span><b>General</b><small>Rent, bank charges…</small></button>
+          <button type="button" className="tl-big2 tl-wide" disabled={busy} onClick={() => open('pay')}><span className="tl-bi"><PayIcon /></span><b>Pay</b><small>Salary · the payslip</small></button>
         </div>) : <p className="tl-mut">Only the Director answers.</p>}
         {director && !proposal && <button type="button" className="tl-later" onClick={() => open('wait')}>Not sure yet</button>}
         {left.length > 1 && <div className="tl-step">
@@ -329,9 +349,44 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
         {sheet === 'no' && l && <>
           <h2>Not this?</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>
           <button type="button" className="tl-opt" onClick={() => open('car')}><span className="tl-ic"><CarIcon /></span><span><b>Car</b><small>Find the car · tick its bills or add one</small></span></button>
+          <button type="button" className="tl-opt" onClick={() => open('pay')}><span className="tl-ic"><PayIcon /></span><span><b>Pay</b><small>Salary · the payslip</small></span></button>
           <button type="button" className="tl-opt" onClick={() => open('group')}><span className="tl-ic"><ReceiptIcon /></span><span><b>General</b><small>Rent, bank charges, utilities…</small></span></button>
           <button type="button" className="tl-opt" onClick={() => open('wait')}><span className="tl-ic"><ClockIcon /></span><span><b>Not sure yet</b><small>Keep it waiting</small></span></button>
         </>}
+
+        {sheet === 'pay' && l && (() => {
+          const sel = slips.find((x) => x.key === slipSel);
+          if (!sel) {
+            const qq = q.trim().toLowerCase();
+            const list = slips.filter((x) => !qq || x.name.toLowerCase().includes(qq));
+            return <>
+              <button type="button" className="tl-backs" onClick={() => open('no')}>‹ Back</button>
+              <h2>Whose pay?</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>
+              <input className="tl-field" placeholder="Search name" value={q} onChange={(e) => setQ(e.target.value)} />
+              {list.map((x) => <button type="button" key={x.key} className="tl-row" onClick={() => setSlipSel(x.key)}>
+                <span><b>{x.name}</b><small>{payrollMonthLabel(x.month)}{x.leftCents === l.cents ? ' · same amount' : ''}</small></span><span className="tl-rowr"><span className="tl-a">{rm(x.leftCents)}</span>›</span></button>)}
+              {!list.length && <p className="tl-m">{slips.length ? 'No one found' : 'No payslip to pay. Confirm the month in Payroll first.'}</p>}
+            </>;
+          }
+          const tk = slipTicks(sel, l.cents);
+          const short = sel.leftCents - l.cents;
+          return <>
+            <button type="button" className="tl-backs" onClick={() => setSlipSel(null)}>‹ Back</button>
+            <h2>{sel.name}</h2><p className="tl-m">Payslip · {payrollMonthLabel(sel.month)}</p>
+            <div className="tl-parts">
+              {sel.items.map((i) => { const p = payById.get(i.id); return <div key={i.id}><span><b>{p?.what ?? 'Pay'}</b><small>{p?.plate ?? ''}</small></span><span className="tl-a">{rm(i.cents)}</span></div>; })}
+            </div>
+            <div className="tl-rest">
+              <div><span>Payslip</span><span>{rm(sel.leftCents)}</span></div>
+              <div className="t"><span>Bank · {day(l.date)}</span><span className={short === 0 ? 'tl-ok' : ''}>{rm(l.cents)}{short === 0 ? ' ✓' : ''}</span></div>
+            </div>
+            {short > 0 && <p className="tl-m"><i className="tl-dot o" /> {rm(short)} left · paid on another transfer</p>}
+            {short < 0 && <p className="tl-m"><i className="tl-dot o" /> {rm(-short)} too much · to get back</p>}
+            {sel.bonusCents > 0 && <p className="tl-m"><i className="tl-dot o" /> Bonus {rm(sel.bonusCents)} · pay it in Payroll</p>}
+            {error && <p className="tl-err" role="alert">{error}</p>}
+            <div className="tl-foot"><button type="button" className="tl-go" disabled={busy} onClick={() => void save(l, { kind: 'car', bills: tk.bills, adds: [], overCents: tk.overCents, ...(tk.overCents ? { overKind: 'back' as const } : {}), from: 'you' })}>{busy ? 'Saving…' : short > 0 ? `Pay part · ${rm(l.cents)}` : 'Link · paid'}</button></div>
+          </>;
+        })()}
 
         {sheet === 'car' && l && (() => {
           const found = findCars(carRows.filter((c) => c.plate), q);

@@ -33,7 +33,8 @@ try{
    row('I3','2026-07-17',120,'DUITNOW TRSF CR QGH3456 BAL',11,{who:'MYVI OWNER'},'credit'),
    row('O8','2026-08-02',100,'AUG LINE',9),
    row('O9','2026-08-05',318,'TSFR FUND DR QAB1234 TRAILER',12,{who:'KM TRANSPORT',toAdd:[{plate:'QAB1234',what:'Trailer Fee',cents:31800}]}),
-   row('O10','2026-08-06',95.71,'DUITNOW TRSF DR PETROL',13,{who:'SAMPLE STAFF PETROL',toAdd:[{plate:'QAB1234',what:'Petrol',cents:9571}]})];
+   row('O10','2026-08-06',95.71,'DUITNOW TRSF DR PETROL',13,{who:'SAMPLE STAFF PETROL',toAdd:[{plate:'QAB1234',what:'Petrol',cents:9571}]}),
+   row('O11','2026-09-05',2300,'DUITNOW TRSF DR VOON SALARY JUL',14,{who:'SAMPLE VOON'})];
   const answers=[];const sent=[],paidBy=new Map();let n=0;
   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
   await page.route('**/api/**',route=>{
@@ -257,6 +258,23 @@ try{
    assert.deepEqual(after.slice(-1),['deleteMiscCost']);
    assert.equal(await store(id=>window.store.getState().journalEntries.find(j=>j.sourceId===id).voided,'cost:'+m.id),true);
    assert.equal(sent.at(-2).action,'out_undo');}
+
+  // Pay: Voon's salary line = his July payslip (salary + allowance), same amount.
+  await page.getByRole('button',{name:'Next month'}).click();
+  await page.getByText(/^Sept? 2026$/).waitFor();
+  await page.getByText('SAMPLE VOON',{exact:true}).waitFor();
+  await page.locator('.tl-tags').getByText('Payslip · July 2026').waitFor();
+  await shot('10-payslip');
+  await page.getByRole('button',{name:'No'}).click();
+  await sheet.getByRole('button',{name:/^Pay/}).click();
+  await sheet.getByRole('button',{name:/Sample Voon/}).click();
+  await sheet.getByText('Payslip · July 2026').waitFor();
+  await sheet.getByText('2,300.00 ✓').waitFor();
+  await shot('11-pay-sheet');
+  await sheet.getByRole('button',{name:'Link · paid'}).click();
+  await page.getByText(/Sept? 2026 money out is done/).waitFor();
+  assert.deepEqual(last().bills,[{id:'sal7',cents:200000},{id:'alw7',cents:30000}]);
+  assert.equal(last().overCents,undefined);
 
   // No sideways scroll; nothing opened in another tab.
   await page.waitForTimeout(500);

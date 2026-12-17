@@ -18,7 +18,8 @@ export const GROUPS = ['Rent', 'Bank charges', 'Utilities', 'Phone & internet', 
 export const WAIT_WHY = ['Ask salesman', 'Bill not in yet', 'Ask accountant', 'Not sure'];
 export const ADD_WHAT = ['Repair', 'Parts', 'Tyres', 'Polish', 'Puspakom', 'Road tax', 'Insurance', 'Transport', 'Petrol', 'Commission', 'Other'];
 /** Payment types that are not bills of a car or a supplier (pay, money coming in). */
-export const NOT_BILLS = new Set(['salary', 'allowance', 'campaign_bonus', 'panel_charge', 'customer_collection', 'loan_disbursement', 'consignment_collection', 'supplier_credit_collection']);
+// Salary and allowance are paid in Tally too (Pay · the payslip); a campaign bonus is paid in Payroll.
+export const NOT_BILLS = new Set(['campaign_bonus', 'panel_charge', 'customer_collection', 'loan_disbursement', 'consignment_collection', 'supplier_credit_collection']);
 
 const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
@@ -243,4 +244,39 @@ export function customerMoneyIn<L extends OutLine>(ins: L[], out: OutLine, cents
   const withPlate = near.filter((x) => keys.some((k) => norm(`${x.who ?? ''} ${x.text}`).includes(k)));
   const pool = withPlate.length ? withPlate : near;
   return pool.length === 1 ? pool[0] : null;
+}
+
+/** A person's payslip for one month, as Tally pays it: the pay lines still to pay. */
+export type Slip = { key: string; userId: string; name: string; month: string; items: { id: string; cents: number }[]; leftCents: number; bonusCents: number };
+type SlipPay = { id: string; type: string; amount: number; status: string };
+/** Payslips with something still to pay. People = each month's payslip (Payroll, Director card). */
+export function slipsToPay(people: { month: string; userId: string; name: string; paymentIds: string[] }[], payById: Map<string, SlipPay>, used: Map<string, number>): Slip[] {
+  const out: Slip[] = [];
+  const seen = new Set<string>();
+  for (const p of people) {
+    const key = p.userId + ':' + p.month;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const items: { id: string; cents: number }[] = [];
+    let bonusCents = 0;
+    for (const id of p.paymentIds) {
+      const b = payById.get(id);
+      if (!b || b.status === 'transferred') continue;
+      const room = Math.max(Math.round(Math.abs(b.amount) * 100) - (used.get(id) ?? 0), 0);
+      if (!room) continue;
+      if (b.type === 'campaign_bonus') { bonusCents += room; continue; }
+      items.push({ id, cents: room });
+    }
+    const leftCents = items.reduce((s, i) => s + i.cents, 0);
+    if (leftCents > 0) out.push({ key, userId: p.userId, name: p.name, month: p.month, items, leftCents, bonusCents });
+  }
+  return out.sort((a, b) => b.month.localeCompare(a.month) || a.name.localeCompare(b.name));
+}
+/** What one bank line pays of a payslip: all of it (extra = to get back), or a part in order (rest on another transfer). */
+export function slipTicks(s: Slip, lineCents: number): { bills: { id: string; cents: number }[]; overCents: number } {
+  if (lineCents >= s.leftCents) return { bills: s.items.map((i) => ({ ...i })), overCents: lineCents - s.leftCents };
+  const bills: { id: string; cents: number }[] = [];
+  let left = lineCents;
+  for (const i of s.items) { if (left <= 0) break; const c = Math.min(i.cents, left); bills.push({ id: i.id, cents: c }); left -= c; }
+  return { bills, overCents: 0 };
 }
