@@ -2,15 +2,18 @@
 // salesman receipt took, one at a time: customer (for a car), top up (their money we paid on), loan payout,
 // dealer paid us, refund, garage, deposit back, director put in, investor / dealer, other, or not
 // sure yet. "Top up" ties to the money out it was paid on with.
-// Only the answer is saved: the books are not touched.
+// With a car (customer, loan payout, dealer paid us) the money goes on the car in the same save:
+// Link money already on the car (same amount, not tied yet), or Add it as money received on the bank
+// date (books too). Undo takes it back. Other answers only save the answer.
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store';
 import { formatCents, useInvestorQuery } from '../lib/investorFinance';
 import { claimRequest } from '../lib/paymentClaims';
+import { moneyRequest, type MoneyEntry } from '../lib/moneyReceived';
 import { loadLines } from '../lib/bankCheckLines';
 import { findCars, outMonths, type OutAnswer } from '../lib/tallyOut';
 import {
-  IN_LABEL, IN_SECTIONS, IN_WAIT_WHY, inFromDraft, inQueue, mayHaveCar, needsCar, openTies, tieKind, tieMatch,
+  IN_LABEL, IN_SECTIONS, carMoney, IN_WAIT_WHY, inFromDraft, inQueue, mayHaveCar, needsCar, openTies, tieKind, tieMatch,
   type InAnswer, type InKind, type InLine, type InProposal, type Tie,
 } from '../lib/tallyIn';
 import { TallySwitch } from './TallySwitch';
@@ -83,6 +86,12 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
   const at = left.length ? ((pos % left.length) + left.length) % left.length : 0;
   const l = left[at] ?? null;
   const proposal: InProposal | null = !l ? null : pick?.lineId === l.id ? pick.p : tieMatch(l, ties) ?? inFromDraft(drafts.get(l.id), carIdOfPlate);
+  // The car's money received: what this bank line can link to (same amount, not tied to another line).
+  const moneyCar = sheet === 'pick' ? (carMoney(kind) && carId ? carId : '') : proposal && carMoney(proposal.kind) && proposal.carId ? proposal.carId : '';
+  const carMoneyQ = useInvestorQuery(moneyCar ? `tally-car-money:${moneyCar}` : null, () => moneyRequest<{ entries: MoneyEntry[] }>('list', { carId: moneyCar }));
+  const tiedMoney = useMemo(() => new Set(answers.map((a) => a.moneyId).filter(Boolean)), [answers]);
+  const onCar = l && moneyCar && carMoneyQ.data ? carMoneyQ.data.entries.find((m) => m.state === 'to_match' && m.amountCents === l.cents && !tiedMoney.has(m.id)) ?? null : null;
+  const moneyWait = !!moneyCar && !carMoneyQ.data;
 
   const who = (x: InLine) => x.who ?? x.text.slice(0, 40);
   const tieOf = (id?: string | null) => (outQ.data?.answers ?? []).find((o) => o.id === id);
@@ -110,12 +119,16 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
     finally { setBusy(false); }
   };
   const save = (x: InLine, p: InProposal) => run(async () => {
-    const body = { lineId: x.id, kind: p.kind, ...(p.carId && mayHaveCar(p.kind) ? { carId: p.carId } : {}), ...(p.tieId && tieKind(p.kind) ? { tieId: p.tieId } : {}), ...(p.note?.trim() ? { note: p.note.trim().slice(0, 300) } : {}) };
+    const withMoney = !!p.carId && carMoney(p.kind);
+    const body = { lineId: x.id, kind: p.kind, ...(p.carId && mayHaveCar(p.kind) ? { carId: p.carId } : {}), ...(p.tieId && tieKind(p.kind) ? { tieId: p.tieId } : {}), ...(p.note?.trim() ? { note: p.note.trim().slice(0, 300) } : {}),
+      ...(withMoney ? { money: onCar ? { link: onCar.id } : { add: true } } : {}) };
     const r = await claimRequest<{ answer: InAnswer }>('oin_mark', body);
-    say(`✓ ${who(x)} · ${IN_LABEL[p.kind]}`, r.answer.id);
+    const plate = p.carId ? carById.get(p.carId)?.plate : '';
+    say(`✓ ${who(x)} · ${IN_LABEL[p.kind]}${withMoney ? ` · ${r.answer.moneyMade ? 'added to' : 'linked to'} ${plate}` : ''}`, r.answer.id);
+    void carMoneyQ.reload();
   });
   const wait = (x: InLine) => run(async () => { const r = await claimRequest<{ answer: InAnswer }>('oin_mark', { lineId: x.id, kind: 'wait', why }); say(`${who(x)} · waiting`, r.answer.id); });
-  const undo = (id: string) => run(async () => { await claimRequest('oin_undo', { id }); setToast(null); });
+  const undo = (id: string) => run(async () => { await claimRequest('oin_undo', { id }); setToast(null); void carMoneyQ.reload(); });
   const open = (s: Sheet) => {
     setError(''); setQ(''); setWhy('');
     if (s === 'pick') { setKind(proposal?.kind ?? ''); setCarId(proposal?.carId ?? ''); setTieId(proposal?.tieId ?? ''); setNote(proposal?.note ?? ''); }
@@ -165,13 +178,14 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
           <div className="tl-h g">{proposal.from === 'tie' ? 'Ties to money out' : 'You said before'}</div>
           <div className="tl-amt tl-grp">{IN_LABEL[proposal.kind]}</div>
           {(proposal.carId || proposal.note) && <div className="tl-sub">{[proposal.carId ? carById.get(proposal.carId)?.plate : '', proposal.note ? `“${proposal.note}”` : ''].filter(Boolean).join(' · ')}</div>}
+          {moneyCar && <MoneyBox wait={moneyWait} on={onCar} cents={l.cents} date={l.date} />}
           {proposal.tieId && <TieBox text={tieText(tieOf(proposal.tieId))} open={ties.find((t) => t.id === proposal.tieId)?.openCents ?? 0} cents={l.cents} />}
           <div className="tl-tags">{proposal.from === 'draft' ? <span className="w">From Bank check</span> : proposal.from === 'tie' ? <span>Same amount</span> : null}</div>
         </> : <div className="tl-h g">What was it?</div>}
 
         {director ? (proposal ? <div className="tl-acts">
           <button type="button" className="tl-no" disabled={busy} onClick={() => open('pick')}>No</button>
-          <button type="button" className="tl-yes" disabled={busy} onClick={() => void save(l, proposal)}>{busy ? 'Saving…' : '✓ Same'}</button>
+          <button type="button" className="tl-yes" disabled={busy || moneyWait} onClick={() => void save(l, proposal)}>{busy ? 'Saving…' : moneyCar ? (onCar ? 'Link' : `Add ${rm(l.cents)}`) : '✓ Same'}</button>
         </div> : <button type="button" className="tl-go" disabled={busy} onClick={() => open('pick')}>Choose</button>) : <p className="tl-mut">Only the Director answers.</p>}
         {director && <button type="button" className="tl-later" onClick={() => open('wait')}>Not sure yet</button>}
         {left.length > 1 && <div className="tl-step">
@@ -205,6 +219,8 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
             </>}
           </>}
 
+          {moneyCar && <MoneyBox wait={moneyWait} on={onCar} cents={l.cents} date={l.date} />}
+
           {kind && tieKind(kind) && <>
             <p className="tl-lab">{kind === 'passed_on' ? 'Top up paid in' : 'Closes (if any)'}</p>
             {myTies.length ? <PickList rows={myTies.map((t) => [t.id, `${rm(t.openCents)} open`])} value={tieId} onPick={(v) => setTieId(v === tieId && kind === 'refund' ? '' : v)} label={(v) => tieText(ties.find((t) => t.id === v))} />
@@ -213,7 +229,7 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
 
           <input className="tl-field tl-gap" placeholder={kind === 'other' ? 'What was it?' : 'Note (optional)'} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
           {error && <p className="tl-err" role="alert">{error}</p>}
-          <div className="tl-foot"><button type="button" className="tl-go" disabled={!canSave || busy} onClick={() => { if (kind && kind !== 'wait') void save(l, { kind, ...(carId ? { carId } : {}), ...(tieId ? { tieId } : {}), ...(note.trim() ? { note } : {}), from: 'draft' }); }}>{busy ? 'Saving…' : kind ? `Save · ${IN_LABEL[kind]}` : 'Save'}</button></div>
+          <div className="tl-foot"><button type="button" className="tl-go" disabled={!canSave || busy || moneyWait} onClick={() => { if (kind && kind !== 'wait') void save(l, { kind, ...(carId ? { carId } : {}), ...(tieId ? { tieId } : {}), ...(note.trim() ? { note } : {}), from: 'draft' }); }}>{busy ? 'Saving…' : moneyCar ? (onCar ? `Link · ${IN_LABEL[kind as InKind]}` : `Add ${rm(l.cents)} · ${IN_LABEL[kind as InKind]}`) : kind ? `Save · ${IN_LABEL[kind]}` : 'Save'}</button></div>
         </>}
 
         {sheet === 'wait' && l && <>
@@ -251,5 +267,14 @@ function TieBox({ text, open, cents }: { text: string; open: number; cents: numb
     <div><span>Top up</span><span>{rm(open)}</span></div>
     <div><span>This money in</span><span>− {rm(cents)}</span></div>
     <div><span>Left</span><span className={rest === 0 ? 'tl-ok' : ''}>{rest === 0 ? '✓ 0.00' : rm(rest)}</span></div>
+  </div>;
+}
+
+/** The car's money for this bank line: already on the car (Link) or not yet (Add). */
+function MoneyBox({ wait, on, cents, date }: { wait: boolean; on: MoneyEntry | null; cents: number; date: string }) {
+  if (wait) return <p className="tl-m">Checking the car…</p>;
+  return <div className="tl-money">
+    <span className={on ? 'tl-pill g' : 'tl-pill o'}>{on ? 'Already on the car' : 'Not on the car yet'}</span>
+    <div className="tl-row tl-tick on"><span><b>Money received</b><small>{on ? [day(on.receivedOn), on.bankName, on.note].filter(Boolean).join(' · ') : `${day(date)} · from the bank line`}</small></span><span className="tl-a">{rm(on ? on.amountCents : cents)}</span></div>
   </div>;
 }

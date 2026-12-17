@@ -168,3 +168,5 @@ button.tl-row:hover{background:rgba(255,255,255,.06)!important}.tl-row b{font-we
 .tl-nshead{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
 select.tl-field{color-scheme:dark}
 select.tl-field option{background:#141210;color:#F0EDE8}
+.tl-money{margin-top:12px}.tl-money .tl-row{margin-top:8px}
+.tl-pill{display:inline-block;font-size:12.5px;padding:3px 10px;border-radius:99px}.tl-pill.g{background:rgba(52,211,153,.13);color:#8ff0c5}.tl-pill.o{background:rgba(255,159,10,.14);color:#FFC46B}

@@ -31,11 +31,13 @@ try{
   await page.route('**/api/**',route=>{
    const b=route.request().postDataJSON()??{};
    if(b.scope==='private_finance'&&b.table==='bank_transactions'&&b.operation==='select')return route.fulfill({json:{data:rows}});
+   // The car's money received: QCD 5678 already has the 30,000 loan money (pressed Disbursed before).
+   if(b.scope==='money_received'&&b.action==='list'){sent.push(b);return route.fulfill({json:{carId:b.carId,entries:b.carId==='c2'?[{id:uid(90),carId:'c2',amountCents:3000000,receivedOn:'2026-01-15',bankName:'Public Bank',bankReference:'x',beforeOpening:true,note:'Disbursed',state:'to_match',hasSlip:false}]:[]}});}
    if(b.scope==='payment_claims'){
     sent.push(b);
     if(b.action==='out_list')return route.fulfill({json:{answers:outs}});
     if(b.action==='oin_list')return route.fulfill({json:{answers,receiptLines:['I4']}});
-    if(b.action==='oin_mark'){const l=rows.find(r=>r.id===b.lineId);const a={id:uid(50+ ++n),lineId:b.lineId,kind:b.kind,carId:b.carId??null,tieId:b.tieId??null,cents:Math.round(l.amount*100),note:b.note??null,why:b.why??null,by:'Sample Director',at:'x'};answers.push(a);return route.fulfill({json:{answer:a}});}
+    if(b.action==='oin_mark'){const l=rows.find(r=>r.id===b.lineId);const a={id:uid(50+ ++n),lineId:b.lineId,kind:b.kind,carId:b.carId??null,tieId:b.tieId??null,cents:Math.round(l.amount*100),note:b.note??null,why:b.why??null,by:'Sample Director',at:'x',moneyId:b.money?.link??(b.money?uid(91):null),moneyMade:b.money?!!b.money.add:null};answers.push(a);return route.fulfill({json:{answer:a}});}
     if(b.action==='oin_undo'){const i=answers.findIndex(a=>a.id===b.id);if(i>=0)answers.splice(i,1);return route.fulfill({json:{undone:true,id:b.id}});}
    }
    return route.fulfill({status:404,json:{error:{code:'SETUP',message:'not in test'}}});
@@ -66,9 +68,13 @@ try{
   await page.getByText('MAYBANK',{exact:true}).waitFor();
   await page.getByText('You said before').waitFor();
   await page.getByText('Loan payout',{exact:true}).waitFor();
-  await page.getByRole('button',{name:'✓ Same'}).click();
+  // The loan money is already on the car: Link it (nothing new is made).
+  await page.getByText('Already on the car').waitFor();
+  await shot('1b-link');
+  await page.getByRole('button',{name:'Link',exact:true}).click();
   await page.getByText('left · 2 of 3 checked').waitFor();
-  assert.deepEqual(last(),{scope:'payment_claims',action:'oin_mark',lineId:'I2',kind:'loan_payout',carId:'c2'});
+  assert.deepEqual(last(),{scope:'payment_claims',action:'oin_mark',lineId:'I2',kind:'loan_payout',carId:'c2',money:{link:uid(90)}});
+  await page.locator('.tl-toast').getByText('linked to QCD 5678').waitFor();
 
   // 3) No answer yet: Choose > Director put in.
   await page.getByText('ERIC',{exact:true}).waitFor();
@@ -79,6 +85,12 @@ try{
   await sheet.getByText(/None open/).waitFor();
   await sheet.getByRole('radio',{name:/Customer · car/}).click();
   assert.equal(await sheet.getByRole('button',{name:'Save · Customer · car'}).isDisabled(),true,'needs a car');
+  // A car with no money for this line: Add it (money received on the bank date).
+  await sheet.getByPlaceholder('Search plate or car').fill('hilux');
+  await sheet.getByRole('button',{name:/QS 5092 N/}).click();
+  await sheet.getByText('Not on the car yet').waitFor();
+  await sheet.getByRole('button',{name:'Add 5,000.00 · Customer · car'}).waitFor();
+  await shot('2a-add');
   await sheet.getByRole('radio',{name:/Director put in/}).click();
   await sheet.getByPlaceholder('Note (optional)').fill('Top up');
   await shot('2-choose');

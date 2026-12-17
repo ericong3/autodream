@@ -12,7 +12,7 @@ const BODY_MAX=4096,UPLOAD_BODY_MAX=2_100_000;
 export const FIELDS={submit:['carId','piece','amountCents','paidOn','method','note','requestId','fileName','mimeType','base64'],mine:[],waiting:[],list:['carId'],car_money:['carId'],
  gaps:[],bank_money:[],tally:[],tally_mark:['claimId','kind','lineId','lineIds','why'],tally_undo:['id'],tally_reject:['claimId','reason'],gap_answer:['carId','kind','note','leftCents'],gap_undo:['carId'],
  out_list:[],out_mark:['lineId','kind','bills','adds','overCents','overKind','group','note','why'],out_undo:['id'],
- oin_list:[],oin_mark:['lineId','kind','carId','tieId','note','why'],oin_undo:['id'],
+ oin_list:[],oin_mark:['lineId','kind','carId','tieId','note','why','money'],oin_undo:['id'],
  confirm:['id','bankAccountId','bankReference','receivedOn'],send_back:['id','reason'],undo:['id','reason'],open_slip:['id']};
 const READ_ONLY=new Set(['mine','waiting','list','open_slip','car_money','gaps','bank_money','tally','out_list','oin_list']);
 const OUT_BODY_MAX=16000;
@@ -50,6 +50,9 @@ const ERRORS={
  LINE_HAS_RECEIPT:[409,'A salesman receipt already uses that bank line. Reload the page.'],
  TIE_NOT_OPEN:[409,'That money out is not open any more. Reload the page.'],
  TIE_TOO_SMALL:[409,'This money in is more than what is still open there. Pick another one.'],
+ MONEY_NOT_ON_CAR:[409,'That money is not on this car any more, or the amount is different. Reload the page.'],
+ MONEY_ALREADY_LINKED:[409,'That money is already linked to another bank line. Reload the page.'],
+ MONEY_FROM_CLAIM:[409,'This money came from a salesman receipt. Undo it in Receipts.'],
  HAS_MONEY_IN:[409,'Money in is tied to this. Undo that money in first (Money in › Other).'],
  DOES_NOT_ADD_UP:[409,'The ticked bills must add up to the bank line exactly.'],
  TALLY_INVESTOR_CAR:[409,'That car has investor money. Pay its bill on the investor car page first, then tally.'],
@@ -109,6 +112,11 @@ function validateIn(d){
  if(['customer_car','loan_payout'].includes(d.kind)&&d.carId===undefined)throw invalid('Pick the car.');
  if(d.tieId!==undefined&&(!['passed_on','refund'].includes(d.kind)||!uuid(d.tieId)))throw invalid('Reload the page.');
  if(d.kind==='passed_on'&&d.tieId===undefined)throw invalid('Pick the money out it ties to.');
+ // The car's money: link money already on the car, or add it as money received on the bank date.
+ if(d.money!==undefined){
+  const m=d.money;
+  if(d.carId===undefined||!m||typeof m!=='object'||Array.isArray(m)||Object.keys(m).length!==1||!(m.add===true||uuid(m.link)))throw invalid('Reload the page.');
+ }
 }
 
 /** Input checks before the database. Returns cleaned data. */
