@@ -12,7 +12,7 @@ import { formatCents, useInvestorQuery } from '../lib/investorFinance';
 import { claimRequest } from '../lib/paymentClaims';
 import { loadLines } from '../lib/bankCheckLines';
 import {
-  ADD_WHAT, GROUP_SECTIONS, slipsToPay, slipTicks, type Slip, topUpSources, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
+  ADD_WHAT, GROUP_SECTIONS, slipsToPay, slipTicks, rankSlips, type Slip, topUpSources, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
   type OldDraft, type OutAdd, type OutAnswer, type OutItem, type OutLine, type Payable, type Proposal,
   staleAnswers, type Stale, noBillCosts,
 } from '../lib/tallyOut';
@@ -134,7 +134,8 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const proposal: Proposal | null = !l ? null : pick?.lineId === l.id ? pick.p
     : fromDraft(l, drafts.get(l.id), payById, used, carIdOfPlate) ?? matchOne(l, payables, used) ?? (() => {
       const same = slips.filter((x) => x.leftCents === l.cents);
-      return same.length === 1 ? { kind: 'car' as const, bills: same[0].items.map((i) => ({ ...i })), adds: [], overCents: 0, from: 'match' as const } : null;
+      const pick1 = same.length === 1 ? same[0] : rankSlips(slips, l).best;
+      return pick1 ? { kind: 'car' as const, bills: pick1.items.map((i) => ({ ...i })), adds: [], overCents: 0, from: 'match' as const } : null;
     })();
   const oldDraft = l ? drafts.get(l.id) : undefined;
   const hadDraft = !!oldDraft && !!(oldDraft.billIds?.length || oldDraft.toAdd?.length || oldDraft.answer);
@@ -218,7 +219,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
       // Start on the payslip month this bank line most likely pays: same amount, else the pay month of its date.
       setSlipSel(null);
       const have = [...new Set(slips.map((x) => x.month))].sort();
-      const same = slips.find((x) => x.leftCents === l.cents)?.month;
+      const rk = rankSlips(slips, l), same = rk.topScore > 0 ? rk.ranked[0].month : undefined;
       const guess = defaultPayrollMonth(new Date(l.date.slice(0, 10) + 'T12:00:00'));
       setSlipMonth(same ?? (have.includes(guess) ? guess : have.filter((m) => m <= guess).pop() ?? have[0] ?? ''));
     }
@@ -366,7 +367,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
           if (!sel) {
             const qq = q.trim().toLowerCase();
             const slipMonths = [...new Set(slips.map((x) => x.month))].sort().reverse();
-            const list = slips.filter((x) => qq ? x.name.toLowerCase().includes(qq) : x.month === slipMonth);
+            const list = rankSlips(slips, l).ranked.filter((x) => qq ? x.name.toLowerCase().includes(qq) : x.month === slipMonth);
             return <>
               <button type="button" className="tl-backs" onClick={() => open('no')}>‹ Back</button>
               <h2>Whose pay?</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>

@@ -29,3 +29,19 @@ test('one bank line: all of it, part of it (rest on another transfer), or too mu
   assert.deepEqual(slipTicks(s, 250000), { bills: [{ id: 'sal', cents: 200000 }, { id: 'com', cents: 50000 }], overCents: 0 });
   assert.deepEqual(slipTicks(s, 360000).overCents, 10000);
 });
+
+test('which payslip a bank line pays: the name and the month on the line win', async () => {
+  const { rankSlips } = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
+  const slip = (name, month) => ({ key: name + month, userId: name, name, month, items: [{ id: name + month, cents: 200000 }], leftCents: 200000, bonusCents: 0 });
+  const all = ['Eric Ong Li Chieh', 'Nelson', 'Tan Ke Wei'].flatMap((n) => ['2026-01', '2026-02', '2026-06'].map((m) => slip(n, m)));
+  const line = { text: 'ERIC ONG LI CHIEH DIRECTOR FEE - JAN', date: '2026-01-30', cents: 200000 };
+  const r = rankSlips(all, line);
+  assert.equal(r.best?.key, 'Eric Ong Li Chieh2026-01');
+  assert.equal(r.ranked[0].key, 'Eric Ong Li Chieh2026-01');
+  // No month on the line: paid early Feb = January's pay (or February's): both close, so no single best… unless one.
+  const feb = rankSlips(all, { text: 'TRSF NELSON', date: '2026-02-03', cents: 200000 });
+  assert.equal(feb.best, null, 'Jan and Feb both fit: you pick');
+  assert.equal(feb.ranked[0].name, 'Nelson');
+  // Name not on the line: no suggestion.
+  assert.equal(rankSlips(all, { text: 'IBG TRSF', date: '2026-01-30', cents: 200000 }).best, null);
+});

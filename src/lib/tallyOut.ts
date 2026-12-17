@@ -280,3 +280,32 @@ export function slipTicks(s: Slip, lineCents: number): { bills: { id: string; ce
   for (const i of s.items) { if (left <= 0) break; const c = Math.min(i.cents, left); bills.push({ id: i.id, cents: c }); left -= c; }
   return { bills, overCents: 0 };
 }
+
+const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const prevMonth = (m: string) => { const [y, n] = m.split('-').map(Number); return n === 1 ? `${y - 1}-12` : `${y}-${String(n - 1).padStart(2, '0')}`; };
+/**
+ * Payslips for one bank line, best first: the name on the line, the month on the line
+ * ("DIRECTOR FEE - JAN"), else the bank month or the month before, and the same amount.
+ * best = the one to suggest (only when it clearly wins: name and amount match, nothing ties).
+ */
+export function rankSlips(slips: Slip[], line: { text: string; who?: string; date: string; cents: number }): { ranked: Slip[]; best: Slip | null; topScore: number } {
+  const words = (line.text + ' ' + (line.who ?? '')).toUpperCase().replace(/[^A-Z0-9]+/g, ' ');
+  const has = (w: string) => (' ' + words + ' ').includes(' ' + w + ' ');
+  const bankMonth = line.date.slice(0, 7);
+  const said = MON.map((m, i) => (has(m) || (m === 'SEP' && has('SEPT')) ? i + 1 : 0)).filter(Boolean);
+  const score = (s: Slip) => {
+    const parts = s.name.toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim().split(' ').filter((w) => w.length >= 3);
+    const hit = parts.filter(has).length;
+    const name = parts.length && hit === parts.length ? 4 : hit ? 2 : 0;
+    const n = Number(s.month.slice(5));
+    // The last 12 months up to the bank month (pay is never for a later month).
+    const within = s.month <= bankMonth && s.month > `${Number(bankMonth.slice(0, 4)) - 1}-${bankMonth.slice(5)}`;
+    const month = said.length ? (said.includes(n) && within ? 3 : 0) : s.month === bankMonth || s.month === prevMonth(bankMonth) ? 2 : 0;
+    const amount = s.leftCents === line.cents ? 3 : 0;
+    return { name, month, amount, all: name + month + amount };
+  };
+  const scored = slips.map((s) => ({ s, k: score(s) })).sort((a, b) => b.k.all - a.k.all || b.s.month.localeCompare(a.s.month));
+  const top = scored[0];
+  const best = top && top.k.name > 0 && top.k.amount > 0 && top.k.month > 0 && (scored.length < 2 || scored[1].k.all < top.k.all) ? top.s : null;
+  return { ranked: scored.map((x) => x.s), best, topScore: top?.k.all ?? 0 };
+}
