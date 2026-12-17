@@ -42,6 +42,7 @@ try{
    if(b.scope==='payment_claims'){
     sent.push(b);
     if(b.action==='out_list')return route.fulfill({json:{answers}});
+    if(b.action==='gaps')return route.fulfill({json:{cars:[{carId:'c5',owed:[{id:'pc5',type:'customer_collection',amountCents:2000000,leftCents:0}],money:[{amountCents:50000,state:'to_match'}],waitingCents:0,answer:null}]}});
     if(b.action==='out_mark'){const a={id:uid(50+ ++n),lineId:b.lineId,kind:b.kind,bills:b.bills??[],adds:b.adds??[],overCents:b.overCents??0,overKind:b.overKind,group:b.group??null,note:b.note??null,why:b.why??null,by:'Sample Director',at:'x'};answers.push(a);
      // Like the server: every ticked bill / car cost is paid on the bank date (not the car price).
      const paid=(a.bills).filter(x=>!x.id.startsWith('buy:'));
@@ -149,6 +150,8 @@ try{
   await sheet.getByText('All costs · 55,200.00').waitFor();
   await sheet.getByText('Buy car',{exact:true}).waitFor();
   await shot('6-car-bills');
+  // The buyer is owed 500 back and there is no refund bill: it can be ticked (made and paid on save).
+  await sheet.locator('.tl-row',{hasText:'Refund to customer'}).getByText('Sample Buyer').waitFor();
   await sheet.getByRole('button',{name:'＋ Add cost to QEF 9012'}).click();
   assert.equal(await sheet.locator('input[inputmode=decimal]').inputValue(),'680.00');
   await sheet.getByRole('radio',{name:'Polish'}).click();

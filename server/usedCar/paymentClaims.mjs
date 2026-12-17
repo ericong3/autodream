@@ -50,6 +50,8 @@ const ERRORS={
  LINE_HAS_RECEIPT:[409,'A salesman receipt already uses that bank line. Reload the page.'],
  TIE_NOT_OPEN:[409,'That money out is not open any more. Reload the page.'],
  TIE_TOO_SMALL:[409,'This money in is more than what is still open there. Pick another one.'],
+ REFUND_EXISTS:[409,'This car already has a refund. Tick that one. Reload the page.'],
+ REFUND_NO_BUYER:[409,'This car has no buyer, so there is no one to refund.'],
  MONEY_NOT_ON_CAR:[409,'That money is not on this car any more, or the amount is different. Reload the page.'],
  MONEY_ALREADY_LINKED:[409,'That money is already linked to another bank line. Reload the page.'],
  MONEY_FROM_CLAIM:[409,'This money came from a salesman receipt. Undo it in Receipts.'],

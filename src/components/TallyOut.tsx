@@ -20,6 +20,7 @@ import { addTallyCost, removeTallyCost } from '../lib/tallyCost';
 import { generateId } from '../utils/format';
 import type { MiscCost } from '../types';
 import { TallySwitch, CarIcon, ReceiptIcon, ClockIcon } from './TallySwitch';
+import { useMoneyGaps } from './ShortOver';
 import './tally.css';
 
 const rm = (c: number) => formatCents(Math.abs(c)).replace('RM ', '');
@@ -74,8 +75,15 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   // What a payment can pay: bills in the app, and each car's purchase price.
   const carRows = useMemo(() => cars.map((c) => ({ id: c.id, plate: (c.carPlate ?? '').toUpperCase(), name: [c.make, c.model, c.year].filter(Boolean).join(' '), price: Math.round((c.purchasePrice || 0) * 100) })), [cars]);
   const carById = useMemo(() => new Map(carRows.map((c) => [c.id, c])), [carRows]);
+  // Cars that owe the customer money back with no refund bill yet: "Refund to customer" (made and paid on save).
+  const { gaps } = useMoneyGaps();
   const payables = useMemo<Payable[]>(() => {
     const out: Payable[] = [];
+    const hasRefund = new Set(payments.filter((p) => p.type === 'customer_refund' && p.carId).map((p) => p.carId));
+    for (const g of gaps ?? []) if (g.leftCents < 0 && !hasRefund.has(g.car.id)) {
+      const c = carById.get(g.car.id);
+      out.push({ id: 'refund:' + g.car.id, carId: g.car.id, plate: c?.plate ?? '', car: c?.name ?? '', what: 'Refund to customer', to: g.buyer, cents: -g.leftCents, date: '' });
+    }
     for (const c of carRows) if (c.price > 0) out.push({ id: 'buy:' + c.id, carId: c.id, plate: c.plate, car: c.name, what: 'Buy car', to: '', cents: c.price, date: '', buy: true });
     for (const p of payments) {
       if (NOT_BILLS.has(p.type) || p.obligationReplaced) continue;
@@ -88,7 +96,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
       out.push({ ...x, plate: c?.plate ?? '', car: c?.name ?? '', noBill: true });
     }
     return out;
-  }, [payments, carRows, carById, cars, repairs]);
+  }, [payments, carRows, carById, cars, repairs, gaps]);
   const payById = useMemo(() => new Map(payables.map((p) => [p.id, p])), [payables]);
   const carIdOfPlate = useMemo(() => { const m = new Map(carRows.filter((c) => c.plate).map((c) => [c.plate.replace(/[^A-Z0-9]/g, ''), c.id])); return (plate: string) => m.get(plate.toUpperCase().replace(/[^A-Z0-9]/g, '')); }, [carRows]);
   // Which bank line used each bill (for "✓ bank 9 Jun").
@@ -351,7 +359,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
           const use = (over: number, overKind: 'back' | 'customer' = 'back') => { setPick({ lineId: l.id, p: { kind: 'car', bills: ticks, adds, overCents: over, overKind, from: 'you' } }); setSheet(null); };
           return <>
             <button type="button" className="tl-backs" onClick={() => setSheet('car')}>‹ Cars</button>
-            <div className="tl-carhead"><b>{c.plate} · {c.name}</b><small>All costs · {rm(mine.reduce((s, p) => s + p.cents, 0))}</small></div>
+            <div className="tl-carhead"><b>{c.plate} · {c.name}</b><small>All costs · {rm(mine.filter((p) => !p.id.startsWith('refund:')).reduce((s, p) => s + p.cents, 0))}</small></div>
             <p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>
             {free.map((p) => {
               const t = ticks.find((x) => x.id === p.id), on = !!t;
