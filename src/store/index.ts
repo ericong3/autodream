@@ -215,6 +215,7 @@ interface StoreState {
   // Merchants
   addMerchant: (merchant: Merchant) => Promise<boolean>;
   setMiscCostShop: (carId: string, miscId: string, shop: string) => Promise<void>;
+  applyTallyPay: (actor: string, saved: { payments?: Record<string, unknown>[]; journals?: Record<string, unknown>[]; cars?: { id: string; misc_costs: unknown }[] }) => void;
   updateMerchant: (id: string, updates: Partial<Merchant>) => Promise<void>;
   deleteMerchant: (id: string) => Promise<void>;
 
@@ -2769,6 +2770,13 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     return true;
   },
   // Only the shop of one car cost changes (inside the database, against the list as it is now).
+  // Tally money out pays bills / car costs on the server; show what changed at once.
+  applyTallyPay: (actor, saved) => {
+    if (get().currentUser?.id !== actor) return;
+    get().applyCompanyBankPayment(actor, { payments: (saved.payments ?? []) as never, journals: (saved.journals ?? []) as never });
+    const cars = saved.cars ?? [];
+    if (cars.length) set((s) => ({ cars: s.cars.map((c) => { const x = cars.find((v) => v.id === c.id); return x ? { ...c, miscCosts: parseJsonField<MiscCost[]>(x.misc_costs) ?? [] } : c; }) }));
+  },
   setMiscCostShop: async (carId, miscId, shop) => {
     const { data, error } = await supabase.rpc('uc_car_misc_cost_set_merchant', { p_car_id: carId, p_misc_id: miscId, p_merchant: shop });
     if (error) throw new Error(/uc_car_misc_cost_set_merchant/.test(error.message) ? 'Run the SQL for car costs first.' : 'Could not save the shop. Try again.');

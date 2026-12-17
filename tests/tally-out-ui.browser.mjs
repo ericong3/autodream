@@ -34,7 +34,7 @@ try{
    row('O8','2026-08-02',100,'AUG LINE',9),
    row('O9','2026-08-05',318,'TSFR FUND DR QAB1234 TRAILER',12,{who:'KM TRANSPORT',toAdd:[{plate:'QAB1234',what:'Trailer Fee',cents:31800}]}),
    row('O10','2026-08-06',95.71,'DUITNOW TRSF DR PETROL',13,{who:'SAMPLE STAFF PETROL',toAdd:[{plate:'QAB1234',what:'Petrol',cents:9571}]})];
-  const answers=[];const sent=[];let n=0;
+  const answers=[];const sent=[],paidBy=new Map();let n=0;
   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
   await page.route('**/api/**',route=>{
    const b=route.request().postDataJSON()??{};
@@ -42,13 +42,20 @@ try{
    if(b.scope==='payment_claims'){
     sent.push(b);
     if(b.action==='out_list')return route.fulfill({json:{answers}});
-    if(b.action==='out_mark'){const a={id:uid(50+ ++n),lineId:b.lineId,kind:b.kind,bills:b.bills??[],adds:b.adds??[],overCents:b.overCents??0,overKind:b.overKind,group:b.group??null,note:b.note??null,why:b.why??null,by:'Sample Director',at:'x'};answers.push(a);return route.fulfill({json:{answer:a}});}
-    if(b.action==='out_undo'){const i=answers.findIndex(a=>a.id===b.id);if(i>=0)answers.splice(i,1);return route.fulfill({json:{undone:true,id:b.id}});}
+    if(b.action==='out_mark'){const a={id:uid(50+ ++n),lineId:b.lineId,kind:b.kind,bills:b.bills??[],adds:b.adds??[],overCents:b.overCents??0,overKind:b.overKind,group:b.group??null,note:b.note??null,why:b.why??null,by:'Sample Director',at:'x'};answers.push(a);
+     // Like the server: every ticked bill / car cost is paid on the bank date (not the car price).
+     const paid=(a.bills).filter(x=>!x.id.startsWith('buy:'));
+     const journals=paid.map(x=>({id:'tp-'+a.id+'-'+x.id,date:'2026-07-01',description:'Paid',lines:[{accountId:'acct-ap',debit:x.cents/100,credit:0},{accountId:'acct-opening-review',debit:0,credit:x.cents/100}],source_type:'tally',source_id:x.id,voided:false}));
+     const payments=paid.filter(x=>/^p\d/.test(x.id)).map(x=>({id:x.id,car_id:{p1:'c1',p3:'c3',p4:'c1',p5:'c4',p6:'c3'}[x.id],type:'repair',status:'transferred',amount:x.cents/100,recipient_name:'x',description:'x',created_at:'2026-06-20T02:00:00Z'}));
+     paidBy.set(a.id,{journals,payments});
+     return route.fulfill({json:{answer:a,journals,payments}});}
+    if(b.action==='out_undo'){const i=answers.findIndex(a=>a.id===b.id);if(i>=0)answers.splice(i,1);const p=paidBy.get(b.id)??{journals:[],payments:[]};return route.fulfill({json:{undone:true,id:b.id,journals:p.journals.map(j=>({...j,voided:true})),payments:p.payments.map(x=>({...x,status:'pending'}))}});}
    }
    return route.fulfill({status:404,json:{error:{code:'SETUP',message:'not in test'}}});
   });
   const shot=async name=>{if(shots){await page.waitForTimeout(450);await page.screenshot({path:join(shots,`out-${tag}-${name}.png`),fullPage:true});}};
   const sheet=page.locator('.tl-sheet');
+  const store=(fn,arg)=>page.evaluate(fn,arg);
   const last=()=>sent.filter(s=>s.action==='out_mark').at(-1);
   await page.goto(base+'tests/tally-out-ui/index.html');
   await page.getByText('Jul 2026',{exact:true}).waitFor();
@@ -82,6 +89,10 @@ try{
   await page.getByRole('button',{name:'✓ Same'}).click();
   await page.getByText('payments left · 1 of 7 checked').waitFor();
   assert.deepEqual(last(),{scope:'payment_claims',action:'out_mark',lineId:'O1',kind:'car',bills:[{id:'p1',cents:185000}]});
+  // Tally = paid: the bill shows paid at once, with its books entry.
+  assert.equal(await store(()=>window.store.getState().payments.find(p=>p.id==='p1').status),'transferred');
+  assert.equal(await store(()=>window.store.getState().journalEntries.filter(j=>j.sourceId==='p1'&&!j.voided).length),1);
+  await page.locator('.tl-toast').getByText('paid').waitFor();
 
   // 2) Car bought, from the Bank check draft: its purchase price.
   await page.getByText('SAMPLE SELLER').waitFor();
@@ -155,8 +166,9 @@ try{
   {const m=await page.evaluate(()=>window.calls.find(c=>c[0]==='addMiscCost'&&c[1]==='c5')[2]);
    assert.deepEqual([m.description,m.amount,m.category,m.merchant,m.paidOn,m.tallyLineId],['Polish',680,'Polish',undefined,'2026-07-15','O6']);
    assert.deepEqual(last(),{scope:'payment_claims',action:'out_mark',lineId:'O6',kind:'car',bills:[{id:'cost:'+m.id,cents:68000}]});
-   const e=await page.evaluate(()=>window.calls.find(c=>c[0]==='addJournalEntry')[1]);
-   assert.deepEqual([e.date,e.sourceType,e.sourceId,e.carId,e.lines.map(x=>[x.accountId,x.debit,x.credit])],['2026-07-15','tally_cost',m.id,'c5',[['acct-inv-own',680,0],['acct-bank-operating',0,680]]]);}
+   // The books entry comes from the server with the answer (the app makes none itself).
+   assert.equal(await page.evaluate(()=>window.calls.filter(c=>c[0]==='addJournalEntry').length),0);
+   assert.equal(await store(id=>window.store.getState().journalEntries.filter(j=>j.sourceId===id&&!j.voided).length,'cost:'+m.id),1);}
 
   // 7) Paid 1,000 for a 780 bill: 220 to get back.
   await page.getByText('KACA AUTO').waitFor();
@@ -239,7 +251,8 @@ try{
    assert.deepEqual([m.description,m.merchant,m.paidOn,m.tallyLineId],['Petrol for Alza','Shell Kuching','2026-08-06','O10']);
    assert.deepEqual(last().bills,[{id:'cost:'+m.id,cents:9571}]);
    const after=await page.evaluate(()=>window.calls.slice(-3).map(c=>c[0]));
-   assert.deepEqual(after.slice(-2),['voidJournalEntry','deleteMiscCost']);
+   assert.deepEqual(after.slice(-1),['deleteMiscCost']);
+   assert.equal(await store(id=>window.store.getState().journalEntries.find(j=>j.sourceId===id).voided,'cost:'+m.id),true);
    assert.equal(sent.at(-2).action,'out_undo');}
 
   // No sideways scroll; nothing opened in another tab.

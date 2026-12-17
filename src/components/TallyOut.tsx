@@ -4,7 +4,8 @@
 // ✓ Same saves it. No / nothing found: Car (find the car, tick its bills, add a missing bill,
 // paid too much = to get back) or General (a group). Not sure yet keeps it waiting.
 // Car costs with no bill can be linked too. A cost the car never had is added right here: it goes
-// on the car as paid from the bank that day, with its books entry; Undo takes it back off.
+// on the car as paid from the bank that day. Saving pays every ticked bill on the bank date
+// (books entry, bank, bill paid; staff pay and the car price are only linked). Undo takes it back.
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store';
 import { formatCents, useInvestorQuery } from '../lib/investorFinance';
@@ -126,7 +127,11 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
     finally { setBusy(false); }
   };
   const who = (x: OutLine) => x.who ?? x.text.slice(0, 40);
-  const deps = () => { const st = useStore.getState(); return { addMiscCost: st.addMiscCost, deleteMiscCost: st.deleteMiscCost, addJournalEntry: st.addJournalEntry, voidJournalEntry: st.voidJournalEntry, restoreJournalEntry: st.restoreJournalEntry }; };
+  const deps = () => { const st = useStore.getState(); return { addMiscCost: st.addMiscCost, deleteMiscCost: st.deleteMiscCost }; };
+  // The server pays the ticked bills on the bank date (books, bank, bill paid); show it at once.
+  type Paid = { payments?: Record<string, unknown>[]; journals?: Record<string, unknown>[]; cars?: { id: string; misc_costs: unknown }[] };
+  const showPaid = (r: Paid) => { if (me) useStore.getState().applyTallyPay(me.id, r); };
+  const paidCount = (r: Paid) => (r.journals ?? []).filter((j) => !j.voided).length;
   const save = (x: OutLine, p: Proposal) => run(async () => {
     // Costs the car never had go on the car first (paid from the bank that day), then are linked.
     const made: { car: (typeof cars)[number]; misc: MiscCost }[] = [];
@@ -135,24 +140,25 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
       if (p.kind === 'car') for (const a of p.adds) {
         const car = useStore.getState().cars.find((c) => c.id === a.carId);
         if (!car || !me) throw new Error('Car not found. Reload and try again.');
-        const misc = await addTallyCost({ car, cents: a.cents, name: a.name ?? a.what, type: a.what, shop: a.shop, date: x.date, lineId: x.id, actorId: me.id, id: generateId(), entryId: generateId() }, deps());
+        const misc = await addTallyCost({ car, cents: a.cents, name: a.name ?? a.what, type: a.what, shop: a.shop, date: x.date, lineId: x.id, actorId: me.id, id: generateId() }, deps());
         made.push({ car, misc });
         bills = [...bills, { id: 'cost:' + misc.id, cents: a.cents }];
       }
       const body = p.kind === 'car'
         ? { lineId: x.id, kind: 'car', bills, ...(p.overCents > 0 ? { overCents: p.overCents, overKind: p.overKind ?? 'back' } : {}) }
         : { lineId: x.id, kind: 'general', group: p.group, ...(p.note?.trim() ? { note: p.note.trim().slice(0, 300) } : {}) };
-      const r = await claimRequest<{ answer: OutAnswer }>('out_mark', body);
-      say(p.kind === 'car' ? `✓ ${who(x)} · ${made.length ? `added to ${made.map((m) => m.car.carPlate).join(', ')}` : 'car'}` : `✓ ${who(x)} · ${p.group}`, r.answer.id);
+      const r = await claimRequest<{ answer: OutAnswer } & Paid>('out_mark', body);
+      showPaid(r);
+      say(p.kind === 'car' ? `✓ ${who(x)} · ${made.length ? `added to ${made.map((m) => m.car.carPlate).join(', ')} · paid` : paidCount(r) ? 'paid' : 'linked'}` : `✓ ${who(x)} · ${p.group}`, r.answer.id);
     } catch (e) {
       // Nothing left half done: costs added a moment ago come back off.
-      for (const m of made) { try { await removeTallyCost(m.car, m.misc, useStore.getState().journalEntries, me!.id, deps()); } catch { /* shown below */ } }
+      for (const m of made) { try { await removeTallyCost(m.car, m.misc, deps()); } catch { /* shown below */ } }
       throw e;
     }
   });
   const wait = (x: OutLine) => run(async () => { const r = await claimRequest<{ answer: OutAnswer }>('out_mark', { lineId: x.id, kind: 'wait', why }); say(`${who(x)} · waiting`, r.answer.id); });
-  // Undo: costs this answer added to cars come off (books entry cancelled) first; if the answer
-  // can't be undone, they are put back.
+  // Undo: costs this answer added to cars come off first; then the server takes the payments
+  // back (books entries cancelled, bills not paid again). If that fails, the costs are put back.
   const undo = (id: string) => run(async () => {
     const a = answers.find((y) => y.id === id), st = useStore.getState();
     const mine = (a?.bills ?? []).filter((b) => b.id.startsWith('cost:')).flatMap((b) => {
@@ -162,8 +168,8 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
     });
     const putBack: (() => Promise<void>)[] = [];
     try {
-      for (const m of mine) putBack.push(await removeTallyCost(m.car, m.misc, useStore.getState().journalEntries, me!.id, deps()));
-      await claimRequest('out_undo', { id });
+      for (const m of mine) putBack.push(await removeTallyCost(m.car, m.misc, deps()));
+      showPaid(await claimRequest<Paid>('out_undo', { id }));
     } catch (e) { for (const f of putBack) { try { await f(); } catch { /* */ } } throw e; }
     setToast(null);
   });

@@ -23,7 +23,7 @@ useStore.setState({
  restoreJournalEntry:async(id:string)=>{W.calls.push(['restoreJournalEntry',id]);},
  addMerchant:async(m:any)=>{W.calls.push(['addMerchant',m]);useStore.setState((s:any)=>({merchants:[...s.merchants,m]}));return true;},
 } as any);
-const w=window as any;w.sides=[];w.general=0;
+const w=window as any;w.sides=[];w.general=0;w.store=useStore;
 const ge=new URLSearchParams(location.search).has('ge');
 createRoot(document.getElementById('root')!).render(<main className="min-h-screen bg-obsidian-950 p-3 sm:p-6">
  {ge?<GeneralExpenses onTally={()=>{w.general++;}}/>:<TallyOut onClose={()=>{}} onSide={(s)=>w.sides.push(s)} onGeneral={()=>{w.general++;}}/>}

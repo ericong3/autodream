@@ -52,6 +52,13 @@ const ERRORS={
  TIE_TOO_SMALL:[409,'This money in is more than what is still open there. Pick another one.'],
  HAS_MONEY_IN:[409,'Money in is tied to this. Undo that money in first (Money in › Other).'],
  DOES_NOT_ADD_UP:[409,'The ticked bills must add up to the bank line exactly.'],
+ TALLY_INVESTOR_CAR:[409,'That car has investor money. Pay its bill on the investor car page first, then tally.'],
+ TALLY_BANK_UNCLEAR:[409,'There is more than one company bank. Ask Claude to pick the bank for Tally.'],
+ PAYMENT_WORKFLOW_REQUIRED:[409,'That bill is paid on its own page (consignment). Pay it there first, then tally.'],
+ CONSIGNMENT_COST_CORRECTION_REQUIRED:[409,'Fix the consignment costs of that car first.'],
+ CLAIM_NOT_APPROVED:[409,'That staff claim is not checked yet. Check it first.'],
+ PAYMENT_EXCEEDS_BALANCE:[409,'That bill is already paid. Reload the page.'],
+ BANK_PAYMENT_IMMUTABLE:[409,'That bill was also paid another way, so this cannot be undone here.'],
 };
 export function claimError(error){
  const message=String(error?.message??'');
