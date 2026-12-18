@@ -171,6 +171,6 @@ select.tl-field option{background:#141210;color:#F0EDE8}
 .tl-money{margin-top:12px}.tl-money .tl-row{margin-top:8px}
 .tl-pill{display:inline-block;font-size:12.5px;padding:3px 10px;border-radius:99px}.tl-pill.g{background:rgba(52,211,153,.13);color:#8ff0c5}.tl-pill.o{background:rgba(255,159,10,.14);color:#FFC46B}
 .tl-two .tl-wide{grid-column:1/-1}
-.tl-mchips{display:flex;gap:6px;overflow-x:auto;margin:12px 0 4px;padding-bottom:4px;scrollbar-width:none}.tl-mchips::-webkit-scrollbar{display:none}
+.tl-mchips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 4px}.tl-mchips::-webkit-scrollbar{display:none}
 .tl-mchips button{flex:none;padding:8px 14px;border-radius:99px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:var(--ink);font:inherit;font-size:13.5px}
 .tl-mchips button.on{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.4);font-weight:500}

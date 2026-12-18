@@ -34,7 +34,7 @@ try{
    row('O8','2026-08-02',100,'AUG LINE',9),
    row('O9','2026-08-05',318,'TSFR FUND DR QAB1234 TRAILER',12,{who:'KM TRANSPORT',toAdd:[{plate:'QAB1234',what:'Trailer Fee',cents:31800}]}),
    row('O10','2026-08-06',95.71,'DUITNOW TRSF DR PETROL',13,{who:'SAMPLE STAFF PETROL',toAdd:[{plate:'QAB1234',what:'Petrol',cents:9571}]}),
-   row('O11','2026-09-05',2300,'DUITNOW TRSF DR VOON SALARY JUL',14,{who:'SAMPLE VOON'})];
+   row('O11','2026-09-05',2300,'DUITNOW TRSF DR VOON SALARY JUL',14,{who:'SAMPLE VOON',answer:{kind:'salary',at:'x',by:'dir'}})];
   const answers=[];const sent=[],paidBy=new Map();let n=0;
   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
   await page.route('**/api/**',route=>{

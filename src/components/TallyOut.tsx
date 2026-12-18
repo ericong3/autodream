@@ -131,12 +131,17 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const inMonth = lines.filter((l) => l.date.startsWith(month));
   const at = left.length ? ((pos % left.length) + left.length) % left.length : 0;
   const l = left[at] ?? null;
+  // The payslip this line clearly pays (name, month and amount on the line), if any.
+  const slipBest = useMemo(() => {
+    if (!l) return null;
+    const same = slips.filter((x) => x.leftCents === l.cents);
+    return same.length === 1 ? same[0] : rankSlips(slips, l).best;
+  }, [l, slips]);
+  const slipProp = slipBest ? { kind: 'car' as const, bills: slipBest.items.map((i) => ({ ...i })), adds: [], overCents: 0, from: 'match' as const } : null;
+  const draftProp = l ? fromDraft(l, drafts.get(l.id), payById, used, carIdOfPlate) : null;
+  // An old Bank check answer "Salary" / "Director" gives way to the payslip itself.
   const proposal: Proposal | null = !l ? null : pick?.lineId === l.id ? pick.p
-    : fromDraft(l, drafts.get(l.id), payById, used, carIdOfPlate) ?? matchOne(l, payables, used) ?? (() => {
-      const same = slips.filter((x) => x.leftCents === l.cents);
-      const pick1 = same.length === 1 ? same[0] : rankSlips(slips, l).best;
-      return pick1 ? { kind: 'car' as const, bills: pick1.items.map((i) => ({ ...i })), adds: [], overCents: 0, from: 'match' as const } : null;
-    })();
+    : (draftProp?.kind === 'general' && ['Salary', 'Director'].includes(draftProp.group) && slipProp) || draftProp || matchOne(l, payables, used) || slipProp;
   const oldDraft = l ? drafts.get(l.id) : undefined;
   const hadDraft = !!oldDraft && !!(oldDraft.billIds?.length || oldDraft.toAdd?.length || oldDraft.answer);
   const countOf = (k: 'car' | 'general' | 'wait') => inMonth.filter((x) => byLine.get(x.id)?.kind === k).length;
