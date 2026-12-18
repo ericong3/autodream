@@ -237,6 +237,7 @@ try{
   await sheet.getByRole('button',{name:'Petrol'}).click();
   await sheet.getByLabel('Name').fill('Petrol for Alza');
   assert.equal(await sheet.getByLabel('Shop',{exact:true}).inputValue(),'','shop empty');
+  { const opts = await sheet.getByLabel('Shop',{exact:true}).locator('option').allTextContents(); assert.ok(opts.includes('Ah Seng Workshop'), 'workshops from Data are in the Shop list'); assert.equal(opts.filter((o) => o.toLowerCase() === 'petronas test').length, 1, 'same name once'); }
   await sheet.getByRole('button',{name:'＋ New shop'}).click();
   await sheet.getByLabel('Shop name').fill('Shell Kuching');
   await sheet.getByLabel('Bank',{exact:true}).fill('Maybank');

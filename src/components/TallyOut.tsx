@@ -39,6 +39,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const me = useStore((s) => s.currentUser);
   const cars = useStore((s) => s.cars), payments = useStore((s) => s.payments), repairs = useStore((s) => s.repairs);
   const merchants = useStore((s) => s.merchants);
+  const workshops = useStore((s) => s.workshops);
   const payrollMonths = useStore((s) => s.payrollMonths), directorFees = useStore((s) => s.directorFees), users = useStore((s) => s.users), payslipsAll = useStore((s) => s.payslips), customers = useStore((s) => s.customers);
   const [slipTick, setSlipTick] = useState<string[] | null>(null);
   const [slipSel, setSlipSel] = useState<string | null>(null), [slipMonth, setSlipMonth] = useState('');
@@ -473,7 +474,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
 
         {sheet === 'addnow' && l && proposal?.kind === 'car' && (() => {
           const total = newCosts.reduce((t, a) => t + a.cents, 0);
-          const shops = [...merchants].sort((a, b) => a.name.localeCompare(b.name));
+          const shops = [...new Map([...merchants, ...workshops].filter((m) => m.name?.trim()).map((m) => [m.name.trim().toLowerCase(), { id: m.id, name: m.name.trim() }])).values()].sort((a, b) => a.name.localeCompare(b.name));
           return <>
             <h2>Add to the car</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · paid {day(l.date)}</p>
             {newCosts.map((a, i) => {

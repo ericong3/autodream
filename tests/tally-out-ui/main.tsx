@@ -15,7 +15,7 @@ useStore.setState({currentUser:boss as any,users:[boss] as any,
  // QEF 9012's buyer paid 500 too much (the loan covered all): Refund to customer.
  // Voon's July payslip (Payroll confirmed): salary 2,000 + allowance 300.
  payrollMonths:[{id:'2026-07',month:'2026-07',mode:'confirmed',total:2300,people:[{userId:'v1',name:'Sample Voon',role:'salesperson',fullTime:true,basic:2000,allowance:300,bonus:0,commission:0,total:2300,lines:[],paymentIds:['sal7','alw7']}],paymentIds:['sal7','alw7'],lockedBy:'dir',lockedAt:'x'}],directorFees:[],payslips:[],
- customers:[{id:'cu5',name:'Sample Buyer',phone:'',interestedCarId:'c5',delivered:true,cashWorkOrder:{sellingPrice:20000,discount:0,bookingFee:0,insurance:0,bankProduct:0,additionalItems:[],hasTradeIn:false,tradeInPrice:0}}],repairs:[],merchants:[{id:'sh1',name:'Petronas Test'}],journalEntries:[],financeLoaded:true,phase2Loaded:true} as any);
+ customers:[{id:'cu5',name:'Sample Buyer',phone:'',interestedCarId:'c5',delivered:true,cashWorkOrder:{sellingPrice:20000,discount:0,bookingFee:0,insurance:0,bankProduct:0,additionalItems:[],hasTradeIn:false,tradeInPrice:0}}],repairs:[],merchants:[{id:'sh1',name:'Petronas Test'}],workshops:[{id:'ws1',name:'Ah Seng Workshop'},{id:'ws2',name:'petronas test'}],journalEntries:[],financeLoaded:true,phase2Loaded:true} as any);
 // Store writes stay in this page: recorded on window, nothing is sent.
 const W=window as any;W.calls=[];
 const setCar=(carId:string,fn:(l:any[])=>any[])=>useStore.setState((s:any)=>({cars:s.cars.map((c:any)=>c.id===carId?{...c,miscCosts:fn(c.miscCosts??[])}:c)}));
