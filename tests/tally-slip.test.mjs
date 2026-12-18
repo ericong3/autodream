@@ -45,3 +45,10 @@ test('which payslip a bank line pays: the name and the month on the line win', a
   // Name not on the line: no suggestion.
   assert.equal(rankSlips(all, { text: 'IBG TRSF', date: '2026-01-30', cents: 200000 }).best, null);
 });
+
+test('a part transfer goes on the line with its exact amount (1,500 = the commission, not the fee)', () => {
+  const [s] = slipsToPay(people, pays, new Map());
+  assert.deepEqual(slipTicks(s, 150000), { bills: [{ id: 'com', cents: 150000 }], overCents: 0 });
+  assert.deepEqual(slipTicks(s, 200000), { bills: [{ id: 'sal', cents: 200000 }], overCents: 0 });
+  assert.deepEqual(slipTicks(s, 100000, ['com']), { bills: [{ id: 'com', cents: 100000 }], overCents: 0 }, 'you tick: only that line');
+});

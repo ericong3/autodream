@@ -12,7 +12,7 @@ import { formatCents, useInvestorQuery } from '../lib/investorFinance';
 import { claimRequest } from '../lib/paymentClaims';
 import { loadLines } from '../lib/bankCheckLines';
 import {
-  ADD_WHAT, GROUP_SECTIONS, slipsToPay, slipTicks, rankSlips, type Slip, topUpSources, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
+  ADD_WHAT, GROUP_SECTIONS, slipsToPay, slipTicks, slipGuess, rankSlips, type Slip, topUpSources, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
   type OldDraft, type OutAdd, type OutAnswer, type OutItem, type OutLine, type Payable, type Proposal,
   staleAnswers, type Stale, noBillCosts,
 } from '../lib/tallyOut';
@@ -40,6 +40,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const cars = useStore((s) => s.cars), payments = useStore((s) => s.payments), repairs = useStore((s) => s.repairs);
   const merchants = useStore((s) => s.merchants);
   const payrollMonths = useStore((s) => s.payrollMonths), directorFees = useStore((s) => s.directorFees), users = useStore((s) => s.users), payslipsAll = useStore((s) => s.payslips), customers = useStore((s) => s.customers);
+  const [slipTick, setSlipTick] = useState<string[] | null>(null);
   const [slipSel, setSlipSel] = useState<string | null>(null), [slipMonth, setSlipMonth] = useState('');
   const allLoaded = useStore((s) => s.phase2Loaded && s.financeLoaded);
   const director = me?.role === 'director';
@@ -378,28 +379,30 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
               <h2>Whose pay?</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>
               <div className="tl-mchips" role="group" aria-label="Payslip month">{slipMonths.map((m) => <button type="button" key={m} aria-pressed={!q.trim() && m === slipMonth} className={!q.trim() && m === slipMonth ? 'on' : ''} onClick={() => { setSlipMonth(m); setQ(''); }}>{new Date(m + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'short', year: '2-digit' })}</button>)}</div>
               <input className="tl-field" placeholder="Search name (all months)" value={q} onChange={(e) => setQ(e.target.value)} />
-              {list.map((x) => <button type="button" key={x.key} className="tl-row" onClick={() => setSlipSel(x.key)}>
+              {list.map((x) => <button type="button" key={x.key} className="tl-row" onClick={() => { setSlipSel(x.key); setSlipTick(slipGuess(x, l.cents)); }}>
                 <span><b>{x.name}</b><small>{payrollMonthLabel(x.month)}{x.leftCents === l.cents ? ' · same amount' : ''}</small></span><span className="tl-rowr"><span className="tl-a">{rm(x.leftCents)}</span>›</span></button>)}
               {!list.length && <p className="tl-m">{slips.length ? 'No one found' : 'No payslip to pay. Confirm the month in Payroll first.'}</p>}
             </>;
           }
-          const tk = slipTicks(sel, l.cents);
-          const short = sel.leftCents - l.cents;
+          const ticked = slipTick ?? slipGuess(sel, l.cents);
+          const tk = slipTicks(sel, l.cents, ticked);
+          const tickedCents = sel.items.filter((i) => ticked.includes(i.id)).reduce((x, i) => x + i.cents, 0);
+          const short = tickedCents - l.cents;
           return <>
             <button type="button" className="tl-backs" onClick={() => setSlipSel(null)}>‹ Back</button>
-            <h2>{sel.name}</h2><p className="tl-m">Payslip · {payrollMonthLabel(sel.month)}</p>
-            <div className="tl-parts">
-              {sel.items.map((i) => { const p = payById.get(i.id); return <div key={i.id}><span><b>{p?.what ?? 'Pay'}</b><small>{p?.plate ?? ''}</small></span><span className="tl-a">{rm(i.cents)}</span></div>; })}
-            </div>
+            <h2>{sel.name}</h2><p className="tl-m">Payslip · {payrollMonthLabel(sel.month)} · tick what this transfer paid</p>
+            {sel.items.map((i) => { const p = payById.get(i.id); const on = ticked.includes(i.id);
+              return <button type="button" key={i.id} className={`tl-row tl-tick${on ? ' on' : ''}`} aria-pressed={on} onClick={() => setSlipTick(on ? ticked.filter((x) => x !== i.id) : [...ticked, i.id])}>
+                <i className="tl-box">{on ? '✓' : ''}</i><span><b>{p?.what ?? 'Pay'}</b><small>{p?.plate ?? ''}</small></span><span className="tl-a">{rm(i.cents)}</span></button>; })}
             <div className="tl-rest">
-              <div><span>Payslip</span><span>{rm(sel.leftCents)}</span></div>
+              <div><span>Ticked</span><span>{rm(tickedCents)}</span></div>
               <div className="t"><span>Bank · {day(l.date)}</span><span className={short === 0 ? 'tl-ok' : ''}>{rm(l.cents)}{short === 0 ? ' ✓' : ''}</span></div>
             </div>
             {short > 0 && <p className="tl-m"><i className="tl-dot o" /> {rm(short)} left · paid on another transfer</p>}
             {short < 0 && <p className="tl-m"><i className="tl-dot o" /> {rm(-short)} too much · to get back</p>}
             {sel.bonusCents > 0 && <p className="tl-m"><i className="tl-dot o" /> Bonus {rm(sel.bonusCents)} · pay it in Payroll</p>}
             {error && <p className="tl-err" role="alert">{error}</p>}
-            <div className="tl-foot"><button type="button" className="tl-go" disabled={busy} onClick={() => void save(l, { kind: 'car', bills: tk.bills, adds: [], overCents: tk.overCents, ...(tk.overCents ? { overKind: 'back' as const } : {}), from: 'you' })}>{busy ? 'Saving…' : short > 0 ? `Pay part · ${rm(l.cents)}` : 'Link · paid'}</button></div>
+            <div className="tl-foot"><button type="button" className="tl-go" disabled={busy || !ticked.length} onClick={() => void save(l, { kind: 'car', bills: tk.bills, adds: [], overCents: tk.overCents, ...(tk.overCents ? { overKind: 'back' as const } : {}), from: 'you' })}>{busy ? 'Saving…' : short > 0 ? `Pay part · ${rm(l.cents)}` : 'Link · paid'}</button></div>
           </>;
         })()}
 

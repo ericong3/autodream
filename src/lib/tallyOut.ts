@@ -272,12 +272,29 @@ export function slipsToPay(people: { month: string; userId: string; name: string
   }
   return out.sort((a, b) => b.month.localeCompare(a.month) || a.name.localeCompare(b.name));
 }
-/** What one bank line pays of a payslip: all of it (extra = to get back), or a part in order (rest on another transfer). */
-export function slipTicks(s: Slip, lineCents: number): { bills: { id: string; cents: number }[]; overCents: number } {
-  if (lineCents >= s.leftCents) return { bills: s.items.map((i) => ({ ...i })), overCents: lineCents - s.leftCents };
+/** Which pay lines of a payslip a bank line most likely pays: the lines that make exactly its amount
+ * (one line first, e.g. 1,500 = the commission), else all of them. */
+export function slipGuess(s: Slip, lineCents: number): string[] {
+  if (lineCents >= s.leftCents) return s.items.map((i) => i.id);
+  const one = s.items.find((i) => i.cents === lineCents);
+  if (one) return [one.id];
+  const n = Math.min(s.items.length, 12);
+  for (let mask = 1; mask < 1 << n; mask++) {
+    let sum = 0; const ids: string[] = [];
+    for (let k = 0; k < n; k++) if (mask & (1 << k)) { sum += s.items[k].cents; ids.push(s.items[k].id); }
+    if (sum === lineCents) return ids;
+  }
+  return s.items.map((i) => i.id);
+}
+/** What one bank line pays: the ticked pay lines in order up to its amount (rest on another transfer);
+ * more than the ticked lines = to get back. */
+export function slipTicks(s: Slip, lineCents: number, ticked: string[] = slipGuess(s, lineCents)): { bills: { id: string; cents: number }[]; overCents: number } {
+  const items = s.items.filter((i) => ticked.includes(i.id));
+  const total = items.reduce((x, i) => x + i.cents, 0);
+  if (lineCents >= total) return { bills: items.map((i) => ({ ...i })), overCents: lineCents - total };
   const bills: { id: string; cents: number }[] = [];
   let left = lineCents;
-  for (const i of s.items) { if (left <= 0) break; const c = Math.min(i.cents, left); bills.push({ id: i.id, cents: c }); left -= c; }
+  for (const i of items) { if (left <= 0) break; const c = Math.min(i.cents, left); bills.push({ id: i.id, cents: c }); left -= c; }
   return { bills, overCents: 0 };
 }
 
