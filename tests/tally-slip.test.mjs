@@ -52,3 +52,8 @@ test('a part transfer goes on the line with its exact amount (1,500 = the commis
   assert.deepEqual(slipTicks(s, 200000), { bills: [{ id: 'sal', cents: 200000 }], overCents: 0 });
   assert.deepEqual(slipTicks(s, 100000, ['com']), { bills: [{ id: 'com', cents: 100000 }], overCents: 0 }, 'you tick: only that line');
 });
+
+test('a card payment line is guessed as Credit card', async () => {
+  const { guessGroup } = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
+  assert.equal(guessGroup('4484358200602836 AUTODREAM SDN BHD CR CARD PYMT-ATM/EFT 203452'), 'Credit card');
+});

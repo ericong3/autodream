@@ -14,7 +14,7 @@ export type Payable = { id: string; carId?: string; plate: string; car: string; 
 export type Proposal = { kind: 'car'; bills: OutItem[]; adds: OutAdd[]; overCents: number; overKind?: 'back' | 'customer'; from: 'draft' | 'match' | 'you'; known?: string[] }
   | { kind: 'general'; group: string; note?: string; from: 'draft' | 'you' };
 
-export const GROUPS = ['Rent', 'Bank charges', 'Utilities', 'Phone & internet', 'Office', 'Accountant & lawyer', 'Advertising', 'Licence & permits', 'Insurance (company)', 'Entertainment', 'Fixed assets', 'Deposit', 'Salary', 'Director', 'Garage', 'Customer refund', 'Loan payoff', 'Investor / dealer', 'Other'];
+export const GROUPS = ['Rent', 'Bank charges', 'Utilities', 'Phone & internet', 'Office', 'Accountant & lawyer', 'Advertising', 'Licence & permits', 'Insurance (company)', 'Entertainment', 'Fixed assets', 'Deposit', 'Credit card', 'Salary', 'Director', 'Garage', 'Customer refund', 'Loan payoff', 'Investor / dealer', 'Other'];
 export const WAIT_WHY = ['Ask salesman', 'Bill not in yet', 'Ask accountant', 'Not sure'];
 export const ADD_WHAT = ['Repair', 'Parts', 'Tyres', 'Polish', 'Puspakom', 'Road tax', 'Insurance', 'Transport', 'Petrol', 'Commission', 'Other'];
 /** Payment types that are not bills of a car or a supplier (pay, money coming in). */
@@ -181,12 +181,13 @@ export const GROUP_SECTIONS: [string, [string, string?][]][] = [
   ['Shop running costs', [['Rent'], ['Utilities', 'water, electric'], ['Phone & internet'], ['Office', 'supplies, small items'], ['Entertainment', 'meals, refreshments']]],
   ['Fees', [['Bank charges'], ['Accountant & lawyer'], ['Licence & permits'], ['Insurance (company)'], ['Advertising']]],
   ['People', [['Salary'], ['Director']]],
-  ['Money moved', [['Garage', 'to the garage account'], ['Customer refund'], ['Loan payoff', 'a car’s old loan'], ['Investor / dealer'], ['Deposit', 'money we get back later'], ['Fixed assets', 'cabin, aircon, equipment']]],
+  ['Money moved', [['Garage', 'to the garage account'], ['Customer refund'], ['Loan payoff', 'a car’s old loan'], ['Investor / dealer'], ['Deposit', 'money we get back later'], ['Credit card', 'paid to the company card · its spending later'], ['Fixed assets', 'cabin, aircon, equipment']]],
   ['', [['Other', 'say what it was']]],
 ];
 
 // Words on a bank line that point to one group. First match wins (Advertising before "ADV" = lawyer).
 const GUESS: [RegExp, string][] = [
+  [/\b(CR CARD|CREDIT CARD|CC PYMT|CARD PYMT)\b/, 'Credit card'],
   [/\b(ADS|ADVERT\w*|MUDAH|CARLIST|FACEBOOK|BANNER|PRINTING)\b/, 'Advertising'],
   [/\b(SEWA|RENT|RENTAL)\b/, 'Rent'],
   [/\b(SESCO|SEB|KWB|SYABAS|WATER|ELECTRIC\w*)\b/, 'Utilities'],
