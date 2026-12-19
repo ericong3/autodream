@@ -11,11 +11,6 @@ export function dealCustomerOf(car: Car, customers: Customer[]): Customer | unde
   return customers.find((c) => c.interestedCarId === car.id && (c.cashWorkOrder || c.loanWorkOrder));
 }
 
-/** Bought a car (has a Final deal or is delivered): never goes in the bin. */
-export function boughtCar(c: Pick<Customer, 'delivered' | 'cashWorkOrder' | 'loanWorkOrder'>): boolean {
-  return !!(c.delivered || c.cashWorkOrder || c.loanWorkOrder);
-}
-
 /** A customer who paid a booking fee on this car and has no Final deal yet. */
 export function bookingCustomerOf(car: Car, customers: Customer[]): Customer | undefined {
   return customers.find((c) => c.interestedCarId === car.id && (c.bookingFee ?? 0) > 0 && !c.isDead && !c.isTrashed && !c.cashWorkOrder && !c.loanWorkOrder);

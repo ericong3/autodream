@@ -2461,7 +2461,6 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
   },
   updateCustomer: async (id, customer) => {
     const prev = get().customers.find(c => c.id === id);
-    if (prev && customer.isTrashed === true && (prev.delivered || prev.cashWorkOrder || prev.loanWorkOrder)) throw new Error('This customer bought a car, so they cannot go in the bin.');
     if (prev?.delivered && ((customer.delivered === false) || ('cashWorkOrder' in customer && !customer.cashWorkOrder && prev.cashWorkOrder) || ('loanWorkOrder' in customer && !customer.loanWorkOrder && prev.loanWorkOrder) || ('interestedCarId' in customer && customer.interestedCarId !== prev.interestedCarId))) throw new Error('This deal has been delivered and cannot be reverted.');
     if (prev) {
       const customersAfter = get().customers.map(c => (c.id === id ? { ...c, ...customer } : c));
