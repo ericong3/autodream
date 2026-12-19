@@ -1,4 +1,5 @@
 import { salesCommission } from '../utils/salesCommission';
+import { boughtCar } from '../lib/customerMoney';
 import { bookDelivery } from '../lib/bookDelivery';
 import { tradeInFigures } from '../utils/tradeIn';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
@@ -609,6 +610,7 @@ export default function Customers() {
 
   // ── Dead Lead ─────────────────────────────────────────────
   const handleMarkDead = async (c: Customer) => {
+    if (boughtCar(c)) return;
     const now = new Date().toISOString();
     updateCustomer(c.id, { isDead: true, deadAt: now, isTrashed: true, trashedAt: now });
     setDetailLead(null);
@@ -1577,9 +1579,9 @@ export default function Customers() {
                       <button onClick={() => { openEdit(c); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-300 bg-obsidian-700/60 border border-obsidian-500/30 rounded-lg transition-colors touch-manipulation">
                         <Edit2 size={12} />Edit
                       </button>
-                      <button onClick={() => { updateCustomer(c.id, { isTrashed: true, trashedAt: new Date().toISOString() }); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg transition-colors touch-manipulation">
+                      {!boughtCar(c) && (<button onClick={() => { updateCustomer(c.id, { isTrashed: true, trashedAt: new Date().toISOString() }); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg transition-colors touch-manipulation">
                         <Trash2 size={12} />Bin
-                      </button>
+                      </button>)}
                     </div>
                   )}
                   {latestUnread && (
@@ -1702,7 +1704,7 @@ export default function Customers() {
                         <div className="flex gap-1.5 mt-1.5" onClick={e => e.stopPropagation()}>
                           <button onClick={() => { updateCustomer(c.id, { dealType: undefined }); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-orange-400 bg-orange-500/10 border border-orange-500/20 rounded-lg touch-manipulation"><RotateCcw size={12} />Remove Cash Tag</button>
                           <button onClick={() => { openEdit(c); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-300 bg-obsidian-700/60 border border-obsidian-500/30 rounded-lg touch-manipulation"><Edit2 size={12} />Edit</button>
-                          <button onClick={() => { updateCustomer(c.id, { isTrashed: true, trashedAt: new Date().toISOString() }); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg touch-manipulation"><Trash2 size={12} />Bin</button>
+                          {!boughtCar(c) && (<button onClick={() => { updateCustomer(c.id, { isTrashed: true, trashedAt: new Date().toISOString() }); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg touch-manipulation"><Trash2 size={12} />Bin</button>)}
                         </div>
                       )}
                       {latestUnread && (
@@ -1871,9 +1873,9 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                           <button onClick={() => { openEdit(c); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-300 bg-obsidian-700/60 hover:bg-obsidian-600/60 border border-obsidian-400/40 rounded-lg transition-colors font-medium touch-manipulation">
                             <Edit2 size={12} />Edit
                           </button>
-                          <button onClick={() => { updateCustomer(c.id, { isTrashed: true, trashedAt: new Date().toISOString() }); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 rounded-lg transition-colors font-medium touch-manipulation">
+                          {!boughtCar(c) && (<button onClick={() => { updateCustomer(c.id, { isTrashed: true, trashedAt: new Date().toISOString() }); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 rounded-lg transition-colors font-medium touch-manipulation">
                             <Trash2 size={12} />Bin
-                          </button>
+                          </button>)}
                         </div>
                       )}
                     </div>
@@ -1901,7 +1903,7 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                         <span className="text-red-400 text-xs font-medium">All banks rejected</span>
                       </div>
                       <div className="flex gap-2">
-                        {!isShareHolder && (
+                        {!isShareHolder && !boughtCar(c) && (
                           <button
                             onClick={() => updateCustomer(c.id, { isTrashed: true, trashedAt: new Date().toISOString() })}
                             className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl border border-red-500/20 text-xs text-red-400 hover:bg-red-500/10 transition-colors touch-manipulation"
@@ -2127,7 +2129,7 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                               ? <span className="text-xs font-medium px-2.5 py-1 rounded-full border bg-green-500/10 border-green-500/30 text-green-400 flex items-center gap-1"><Truck size={10} />Delivered</span>
                               : <span className="text-xs font-medium px-2.5 py-1 rounded-full border bg-violet-500/10 border-violet-500/30 text-violet-400">Confirmed</span>
                             }
-                            {!isShareHolder && (
+                            {!isShareHolder && !boughtCar(c) && (
                               <button
                                 onClick={() => updateCustomer(c.id, { isTrashed: true, trashedAt: new Date().toISOString() })}
                                 className="p-1.5 text-gray-600 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
@@ -2290,14 +2292,14 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                                     </button>
                                   )}
                                   <div className="border-t border-obsidian-400/30 my-1" />
-                                  {!detailLead.isDead && !detailLead.cashWorkOrder && !detailLead.loanWorkOrder && isStale(detailLead) && (
+                                  {!detailLead.isDead && !detailLead.cashWorkOrder && !detailLead.loanWorkOrder && isStale(detailLead) && !boughtCar(detailLead) && (
                                     <button onClick={() => { handleMarkDead(detailLead); setShowDetailMenu(false); }} className="w-full flex items-center gap-3 px-4 py-3 text-sm text-red-400/70 hover:bg-red-500/10 hover:text-red-400 transition-colors touch-manipulation text-left">
                                       <Skull size={14} />Mark as Dead Lead
                                     </button>
                                   )}
-                                  <button onClick={() => { updateCustomer(detailLead.id, { isTrashed: true, trashedAt: new Date().toISOString() }); setDetailLead(null); setShowDetailMenu(false); }} className="w-full flex items-center gap-3 px-4 py-3 text-sm text-red-400/60 hover:bg-red-500/10 hover:text-red-400 transition-colors touch-manipulation text-left">
+                                  {!boughtCar(detailLead) && (<button onClick={() => { updateCustomer(detailLead.id, { isTrashed: true, trashedAt: new Date().toISOString() }); setDetailLead(null); setShowDetailMenu(false); }} className="w-full flex items-center gap-3 px-4 py-3 text-sm text-red-400/60 hover:bg-red-500/10 hover:text-red-400 transition-colors touch-manipulation text-left">
                                     <Trash2 size={14} />Move to Bin
-                                  </button>
+                                  </button>)}
                                 </div>
                               </>
                             )}
