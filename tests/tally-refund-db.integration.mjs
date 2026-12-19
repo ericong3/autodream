@@ -10,7 +10,7 @@ const dir=new URL('../supabase/migrations/',import.meta.url);
 const SKIP=new Set(['20261202030000_bonus_skip_investor_cars.sql']); // needs the bonus preview, not part of this
 try{
  for(const n of readdirSync(dir).filter(n=>/^2026(111[6-9]|112|12)\d*.*\.sql$/.test(n)&&!SKIP.has(n)&&n<'20261218').sort())await db.exec(readFileSync(new URL(n,dir),'utf8'));
- for(const n of ['20261218000000_tally_pays.sql','20261218010000_tally_in_money.sql','20261218020000_tally_refund.sql'])await db.exec(readFileSync(new URL(n,dir),'utf8').split('-- Check:')[0]);
+ for(const n of ['20261218000000_tally_pays.sql','20261218010000_tally_in_money.sql','20261218020000_tally_refund.sql','20261219000000_tally_refund_bin.sql'])await db.exec(readFileSync(new URL(n,dir),'utf8').split('-- Check:')[0]);
  const pw=bcrypt.hashSync('Disposable-test-only',4);
  await db.query("insert into users(id,name,username,password,role,business_access) values('d','Eric','d',$1,'director','both'),('s','Voon','s',$1,'salesperson','both')",[pw]);
  await db.query("insert into garage_building_staff(id,name,username,password,role,business_access,registration_status,enabled) values('d','Eric','d',$1,'director','both','active',true),('s','Voon','s',$1,'salesperson','both','active',true)",[pw]);
@@ -64,5 +64,9 @@ try{
  await assert.rejects(()=>out('out_mark',{lineId:'R1',kind:'car',bills:[{id:'refund:cinv',cents:50000}]}),/TALLY_INVESTOR_CAR/);
  await assert.rejects(()=>out('out_mark',{lineId:'R1',kind:'car',bills:[{id:'refund:c1',cents:50000}]}),/REFUND_NO_BUYER/);
  assert.equal(Number((await one("select count(*) n from payments where car_id='cinv' and type='customer_refund'")).n),0,'nothing left half done');
+ // A buyer a salesman put in the bin is still the buyer (the bin is only their follow-up list); a binned old lead loses to them.
+ await db.exec("insert into customers(id,name,interested_car_id,delivered,is_trashed,created_at) values('cu8','Binned lead','c1',false,true,now()),('cu9','Symon','c1',true,true,now()-interval '1 day')");
+ await out('out_mark',{lineId:'R1',kind:'car',bills:[{id:'refund:c1',cents:50000}]});
+ assert.equal((await one("select recipient_id r from payments where car_id='c1' and type='customer_refund'")).r,'cu9','refund goes to the binned buyer');
  console.log('PASS tally refund: Refund to customer is made for the buyer and paid on the bank date (books customer refunds / bank), one per car, Undo leaves it to pay, then it is a normal bill; Director only; investor cars refused with nothing left behind');
 }catch(e){console.error("FAIL",e.message,e.where??"",(e.stack.match(/tally-pay-db[^)]*/)||[])[0]);process.exitCode=1;}finally{await db.close();}
