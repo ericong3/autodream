@@ -1,4 +1,5 @@
 import { companyBankPaymentsEnabled, paymentBalanceCents } from '../lib/companyBankPayments';
+import { shopList } from '../lib/shops';
 import { bookDelivery, saleMissing } from '../lib/bookDelivery';
 import OutgoingCollectionApproval from '../components/OutgoingCollectionApproval';
 import { readPending, useInvestorQuery, useInvestorAction, investorRequest } from '../lib/investorFinance';
@@ -3278,8 +3279,8 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
         {shopPick && car && <div className="space-y-3">
           <select aria-label="Shop" className="input w-full rounded-lg px-3 py-2 text-sm" value={shopPick.shop} onChange={(e) => setShopPick({ ...shopPick, shop: e.target.value })}>
             <option value="">Empty</option>
-            {shopPick.shop && !merchants.some((x) => x.name === shopPick.shop) && <option value={shopPick.shop}>{shopPick.shop}</option>}
-            {[...merchants].sort((a, b) => a.name.localeCompare(b.name)).map((x) => <option key={x.id} value={x.name}>{x.name}</option>)}
+            {shopPick.shop && !shopList(merchants, workshops).some((x) => x.name === shopPick.shop) && <option value={shopPick.shop}>{shopPick.shop}</option>}
+            {shopList(merchants, workshops).map((x) => <option key={x.id} value={x.name}>{x.name}</option>)}
           </select>
           {shopPick.error && <p role="alert" className="text-xs text-red-400">{shopPick.error}</p>}
           <button type="button" className="w-full px-4 py-2.5 rounded-lg text-sm font-semibold bg-[#EAB820] text-black disabled:opacity-50" disabled={shopPick.busy} onClick={async () => {

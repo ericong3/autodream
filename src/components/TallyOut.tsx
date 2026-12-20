@@ -6,6 +6,7 @@
 // Car costs with no bill can be linked too. A cost the car never had is added right here: it goes
 // on the car as paid from the bank that day. Saving pays every ticked bill on the bank date
 // (books entry, bank, bill paid; staff pay and the car price are only linked). Undo takes it back.
+import { shopList } from '../lib/shops';
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store';
 import { formatCents, useInvestorQuery } from '../lib/investorFinance';
@@ -474,7 +475,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
 
         {sheet === 'addnow' && l && proposal?.kind === 'car' && (() => {
           const total = newCosts.reduce((t, a) => t + a.cents, 0);
-          const shops = [...new Map([...merchants, ...workshops].filter((m) => m.name?.trim()).map((m) => [m.name.trim().toLowerCase(), { id: m.id, name: m.name.trim() }])).values()].sort((a, b) => a.name.localeCompare(b.name));
+          const shops = shopList(merchants, workshops);
           return <>
             <h2>Add to the car</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · paid {day(l.date)}</p>
             {newCosts.map((a, i) => {
