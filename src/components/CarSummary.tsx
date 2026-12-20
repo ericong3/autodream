@@ -109,7 +109,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const [recording, setRecording] = useState<{ amountCents?: number; note?: string; loan?: LoanContext } | null>(null);
   const [paying, setPaying] = useState<Payment | null>(null);
   const [docs, setDocs] = useState<string | null>(null);
-  const [moneyTab, setMoneyTab] = useState<'profit' | 'deal' | 'money'>('profit');
+  const [moneyTab, setMoneyTab] = useState<'profit' | 'deal'>('profit');
   const [billOpen, setBillOpen] = useState<Record<string, boolean>>({ paid: false });
 
   const [openCost, setOpenCost] = useState<string | null>(null);
@@ -145,7 +145,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const [bookDate, setBookDate] = useState<string | null>(null);
   const [booking, setBooking] = useState(false);
   const [bookError, setBookError] = useState('');
-  const [billFilter, setBillFilter] = useState<'pay' | 'paid' | 'all' | null>(null);
+  const [billFilter, setBillFilter] = useState<'pay' | 'paid' | 'all' | 'money' | null>(null);
   const [settleError, setSettleError] = useState('');
   const [panelError, setPanelError] = useState('');
   const moneyCard = useRef<HTMLElement>(null);
@@ -194,7 +194,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const photoCount = car.photos?.length || (car.photo ? 1 : 0);
   const soldFor = profit === null ? null : profit + costs.reduce((s, r) => s + r.amount, 0);
   const showProfit = profit !== null && soldFor !== null;
-  const tabs = [...(showProfit ? ['profit' as const] : []), ...(deal ? ['deal' as const] : []), ...(director && showProfit ? ['money' as const] : [])];
+  const tabs = [...(showProfit ? ['profit' as const] : []), ...(deal ? ['deal' as const] : [])];
   const tab = tabs.includes(moneyTab) ? moneyTab : tabs[0];
 
   // Money in: money recorded under "Money received" covers the expected payments in order.
@@ -581,10 +581,11 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
               return <div className="space-y-3">
                 {!financeLoaded && <p role="status" className="text-sm text-[#F3C969]">Loading payments…</p>}
                 <div role="tablist" aria-label="Which bills" className="cs-tabs flex-wrap w-fit max-w-full">
-                  {([['pay', `To pay · ${toPayItems.length}${toPayItems.length ? ' · ' + formatCents(sum(toPayItems)) : ''}`], ['paid', `Paid · ${paidItems.length}`], ['all', `All · ${toPayItems.length + paidItems.length + oldItems.length}`]] as const).map(([k, label]) =>
+                  {([['pay', `To pay · ${toPayItems.length}${toPayItems.length ? ' · ' + formatCents(sum(toPayItems)) : ''}`], ['paid', `Paid · ${paidItems.length}`], ['all', `All · ${toPayItems.length + paidItems.length + oldItems.length}`], ...(director ? [['money', 'Money in & out']] as const : [])] as const).map(([k, label]) =>
                     <button key={k} type="button" role="tab" aria-selected={filter === k} onClick={() => setBillFilter(k)}
                       className="cs-tab">{label}</button>)}
                 </div>
+                {filter === 'money' ? <CarMoneyTab car={car} actorId={actorId} /> : <>
                 {list.length === 0 && <p className="text-sm text-gray-400">{filter === 'pay' ? 'Nothing to pay.' : 'Nothing here yet.'}</p>}
                 {CATS.map((cat) => {
                   const xs = list.filter((i) => i.cat === cat); if (!xs.length) return null;
@@ -598,6 +599,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                   </div>;
                 })}
                 {filter === 'all' && oldItems.length > 0 && <p className="text-xs text-gray-500">Not in Payments · old costs, usually paid outside the app.</p>}
+                </>}
               </div>;
             })()}
 
@@ -675,7 +677,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
           {tabs.length > 0 && <section ref={moneyCard} className={`${card} p-5 space-y-3 scroll-mt-24 lg:flex-1 lg:min-h-0 lg:flex lg:flex-col lg:space-y-0 lg:gap-3`}>
             {tabs.length > 1 && <div role="tablist" aria-label="Profit and deal" className="lg:shrink-0 cs-tabs cs-tabs-fill">
               {tabs.map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setMoneyTab(t)}
-                className="cs-tab">{t === 'profit' ? 'Profit' : t === 'deal' ? 'Final deal' : 'Money'}</button>)}
+                className="cs-tab">{t === 'profit' ? 'Profit' : 'Final deal'}</button>)}
             </div>}
             <div className="space-y-3 lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
             {tab === 'profit' && showProfit && <div className="space-y-2.5">
@@ -688,7 +690,6 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
               </div>}
               <div className="flex justify-between pt-2.5 border-t border-white/[0.08]"><span className="font-semibold text-white">Profit</span><span className={`font-bold ${profit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{formatCents(cents(profit))}</span></div>
             </div>}
-            {tab === 'money' && <CarMoneyTab car={car} actorId={actorId} />}
             {tab === 'deal' && deal && <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <h2 className="text-white font-semibold">The customer's deal</h2>
