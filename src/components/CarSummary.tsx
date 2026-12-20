@@ -10,6 +10,7 @@ import { financeFrom } from '../lib/privateFinance';
 import { moneyRequest, type MoneyEntry } from '../lib/moneyReceived';
 import { claimRequest } from '../lib/paymentClaims';
 import CarMoneyTab from './CarMoneyTab';
+import CarPaperwork from './CarPaperwork';
 import { pieceTrail } from '../lib/tallyIn';
 import type { InAnswer } from '../lib/tallyIn';
 import { loadCarCases, todoRequest, type CarCase, type DocTodoList } from '../lib/docTodo';
@@ -626,8 +627,8 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                 <Download size={15} />{consignDocs.busy === k ? 'Making the PDF…' : k === 'settlement' ? 'Settlement receipt' : 'Take-in summary'}</button>)}
             </div>}
 
-            {shown === 'paper' && (todoLink
-              ? <Link to={todoLink} className={`${row} flex items-center justify-between gap-3 hover:border-gold-500/30`}><span className="flex items-center gap-3 text-sm text-white"><FileText size={17} className="text-gray-400" />{paperwork ? `${paperwork} item${paperwork > 1 ? 's' : ''} open · in the to-do list` : 'Nothing open'}</span><span className="text-sm text-gold-400 flex items-center">Open to-do<ChevronRight size={16} /></span></Link>
+            {shown === 'paper' && ((director || admin)
+              ? <CarPaperwork car={car} data={todo.data ?? undefined} loading={!todo.data} onChanged={() => { void todo.reload(); void cases.reload(); }} openCard={() => onOpenMedia('card')} todoLink={todoLink} more={!!todo.data && todo.data.total > todo.data.items.length} />
               : <p className={`${row} text-sm text-gray-300`}>{paperwork ? `${paperwork} paperwork item${paperwork > 1 ? 's' : ''} open` : 'Nothing open'}</p>)}
 
             {shown === 'closed' && <p className={`${row} text-sm text-gray-300`}>{c.state === 'closed' ? 'All done.' : 'Closes by itself when every step is done.'}</p>}
