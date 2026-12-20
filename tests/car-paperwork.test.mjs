@@ -13,12 +13,14 @@ test('Paperwork on the car: only this car, each with its upload; sent back waits
   const data = { total: 3, items: [
       { paymentId: 'p1', type: 'repair', status: 'pending', carId: 'c1', car: 'QS1', recipientName: 'Premium Eleven', amountCents: 39000, date: '2026-04-28', needInvoice: true, needReceipt: true },
       { paymentId: 'p2', type: 'repair', status: 'pending', carId: 'c2', car: 'QS2', recipientName: 'X', amountCents: 100, date: null, needInvoice: true, needReceipt: false },
+      { paymentId: 'p4', type: 'loan_disbursement', status: 'transferred', carId: 'c1', car: 'QS1', recipientName: 'HLB', amountCents: 2800000, date: '2026-05-15', needInvoice: true, needReceipt: false },
       { paymentId: 'p3', type: 'misc_cost', status: 'transferred', carId: 'c1', car: 'QS1', recipientName: null, amountCents: 5000, date: null, needInvoice: false, needReceipt: true }],
     agreements: [], moneyWithoutSlip: [{ id: 'm1', carId: 'c1', car: 'QS1', amountCents: 50000, receivedOn: '2026-04-06', bankName: 'Public Bank', note: 'Tally · bank line 06 Apr 2026' }],
     open: [{ id: 'r1', paymentId: 'p3', moneyId: null, carId: 'c1', car: 'QS1', label: 'misc cost', reason: 'duplicate', raisedBy: null, raisedAt: '' }], answered: [] };
   const rows = carPaperRows({ id: 'c1', greenCard: '' }, data, () => {});
   assert.deepEqual(rows.map((r) => [r.group, r.title, r.needs.map((n) => n.label)]), [
     ['Bills', 'repair · Premium Eleven', ['Invoice', 'Slip']],
+    ['Loan', 'loan disbursement · HLB', ['Disbursement summary']],
     ['Money received', 'Money received', ['Slip']],
     ['Car papers', 'Green card', ['Photo']],
     ['Sent back', 'misc cost', []]]);

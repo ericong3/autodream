@@ -11,7 +11,7 @@ import type { DocTodoList } from '../lib/docTodo';
 import './carMoney.css';
 
 type Need = { label: string; upload?: (f: File) => Promise<unknown>; open?: () => void };
-type Row = { key: string; group: 'Bills' | 'Money received' | 'Car papers' | 'Sent back'; title: string; sub: string; red?: boolean; needs: Need[] };
+type Row = { key: string; group: 'Loan' | 'Bills' | 'Money received' | 'Car papers' | 'Sent back'; title: string; sub: string; red?: boolean; needs: Need[] };
 const day = (iso: string | null) => iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
 const word = (t: string) => t.split('_').join(' ');
 
@@ -19,9 +19,9 @@ export function carPaperRows(car: Car, data: DocTodoList | undefined, openCard: 
   const rows: Row[] = [];
   if (!data) return rows;
   const waiting = new Set(data.open.map((r) => r.paymentId || r.moneyId || ('car:' + r.carId)));
-  for (const d of data.items) if (d.carId === car.id && !waiting.has(d.paymentId)) rows.push({ key: 'p:' + d.paymentId, group: 'Bills',
+  for (const d of data.items) if (d.carId === car.id && !waiting.has(d.paymentId)) rows.push({ key: 'p:' + d.paymentId, group: d.type === 'loan_disbursement' ? 'Loan' : 'Bills',
     title: d.recipientName ? `${word(d.type)} · ${d.recipientName}` : word(d.type), sub: [d.amountCents !== null ? formatCents(d.amountCents) : '', day(d.date), d.status === 'transferred' ? 'paid' : 'not paid yet'].filter(Boolean).join(' · '),
-    needs: [...(d.needInvoice ? [{ label: 'Invoice', upload: (f: File) => uploadCompanyEvidence(d.paymentId, 'invoice', f) }] : []), ...(d.needReceipt ? [{ label: 'Slip', upload: (f: File) => uploadCompanyEvidence(d.paymentId, 'payment', f) }] : [])] });
+    needs: [...(d.needInvoice ? [{ label: d.type === 'loan_disbursement' ? 'Disbursement summary' : 'Invoice', upload: (f: File) => uploadCompanyEvidence(d.paymentId, 'invoice', f) }] : []), ...(d.needReceipt ? [{ label: 'Slip', upload: (f: File) => uploadCompanyEvidence(d.paymentId, 'payment', f) }] : [])] });
   for (const m of data.moneyWithoutSlip) if (m.carId === car.id && !waiting.has(m.id)) rows.push({ key: 'm:' + m.id, group: 'Money received',
     title: /^tally\b/i.test(m.note?.trim() ?? '') || !m.note?.trim() ? 'Money received' : m.note.trim(), sub: [formatCents(m.amountCents), day(m.receivedOn), m.bankName].filter(Boolean).join(' · '),
     needs: [{ label: 'Slip', upload: (f: File) => uploadMoneySlip(m.id, f) }] });
@@ -46,10 +46,10 @@ export default function CarPaperwork({ car, data, loading, onChanged, openCard, 
   const first = rows.find((r) => r.needs.length);
   return <div className="cm space-y-1">
     {rows.length === 0 && <p className="cm-allok"><i className="cm-dot g" /> All papers in</p>}
-    {(['Bills', 'Money received', 'Car papers', 'Sent back'] as const).map((g) => {
+    {(['Loan', 'Bills', 'Money received', 'Car papers', 'Sent back'] as const).map((g) => {
       const xs = rows.filter((r) => r.group === g); if (!xs.length) return null;
       return <div key={g}>
-        <p className="cm-pgrp">{g === 'Bills' ? 'Bills · invoice or slip' : g === 'Money received' ? 'Money received · slip' : g}</p>
+        <p className="cm-pgrp">{g === 'Loan' ? 'Bank loan · disbursement summary' : g === 'Bills' ? 'Bills · invoice or slip' : g === 'Money received' ? 'Money received · slip' : g}</p>
         {xs.map((r) => <div key={r.key} className="cm-prow">
           <i className={`cm-dot ${r.red ? 'r' : 'o'}`} />
           <span className="cm-pt">{r.title}<small>{r.sub}</small></span>

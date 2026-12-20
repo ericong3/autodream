@@ -101,7 +101,7 @@ function AdminView({ data, onChanged, setError }: { data: DocTodoList; onChanged
   for (const d of data.items) {
     if (waiting.has(d.paymentId)) continue;
     rows.push({ key: 'p:' + d.paymentId, car: d.car || 'No car', carId: d.carId, title: `${d.recipientName || 'Payment'} · ${typeLabel(d.type)}`, sub: `${d.amountCents !== null ? formatCents(d.amountCents) : ''} · ${d.status === 'transferred' ? 'Paid' : 'Not paid yet'}`,
-      needs: [...(d.needInvoice ? [{ label: 'Invoice / bill', upload: (f: File) => uploadCompanyEvidence(d.paymentId, 'invoice', f) }] : []), ...(d.needReceipt ? [{ label: 'Payment slip', upload: (f: File) => uploadCompanyEvidence(d.paymentId, 'payment', f) }] : [])], target: { paymentId: d.paymentId } });
+      needs: [...(d.needInvoice ? [{ label: d.type === 'loan_disbursement' ? 'Disbursement summary' : 'Invoice / bill', upload: (f: File) => uploadCompanyEvidence(d.paymentId, 'invoice', f) }] : []), ...(d.needReceipt ? [{ label: 'Payment slip', upload: (f: File) => uploadCompanyEvidence(d.paymentId, 'payment', f) }] : [])], target: { paymentId: d.paymentId } });
   }
   for (const m of data.moneyWithoutSlip) {
     if (waiting.has(m.id)) continue;
