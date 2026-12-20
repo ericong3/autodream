@@ -43,10 +43,11 @@ export default function CarPaperwork({ car, data, loading, onChanged, openCard, 
     setBusy(key + n.label); setError('');
     try { await n.upload(f); onChanged(); } catch (e) { setError(e instanceof Error ? e.message : 'Upload failed. Try again.'); } finally { setBusy(''); }
   };
-  const first = rows.find((r) => r.needs.length);
+  const ORDER = ['Loan', 'Bills', 'Money received', 'Car papers', 'Sent back'] as const;
+  const first = ORDER.flatMap((g) => rows.filter((r) => r.group === g)).find((r) => r.needs.length);
   return <div className="cm space-y-1">
     {rows.length === 0 && <p className="cm-allok"><i className="cm-dot g" /> All papers in</p>}
-    {(['Loan', 'Bills', 'Money received', 'Car papers', 'Sent back'] as const).map((g) => {
+    {ORDER.map((g) => {
       const xs = rows.filter((r) => r.group === g); if (!xs.length) return null;
       return <div key={g}>
         <p className="cm-pgrp">{g === 'Loan' ? 'Bank loan · disbursement summary' : g === 'Bills' ? 'Bills · invoice or slip' : g === 'Money received' ? 'Money received · slip' : g}</p>
