@@ -349,7 +349,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
     const name = x ? `${x.name.split(' · ')[0]}${p.recipientName && !x.fromLoan && !needsPanel ? ' · ' + p.recipientName : ''}` : settle ? `Trade-in settlement · ${p.recipientName}` : (p.recipientName || words(p.type));
     const sub = fromLoan ? 'Paid from the bank loan' : paid && p.status === 'transferred' ? `Paid${p.transferredAt ? ' ' + day(p.transferredAt) : ''}` : (x?.sub ?? (settle ? 'Pays off the old loan on the trade-in' : p.type === 'misc_cost' ? 'No matching cost on the car' : words(p.type)));
     const status = needsPanel && !paid ? chip('gold', 'Choose the panel') : fromLoan ? chip('green', 'Paid from loan ✓') : !known ? chip(paid ? 'green' : 'gold', paid ? 'Paid' : 'To pay')
-      : !paid ? chip('gold', invoiceOk ? 'Ready to pay' : `Needs ${invoiceWord}`) : proofOk ? chip('green', 'Done ✓') : chip('gold', 'Paid · needs proof');
+      : !paid ? chip('gold', invoiceOk ? 'Ready to pay' : `Needs ${invoiceWord}`) : invoiceOk && proofOk ? chip('green', 'Done ✓') : chip('gold', `Paid · needs ${[invoiceOk ? '' : invoiceWord, proofOk ? '' : 'slip'].filter(Boolean).join(' & ')}`);
     const docWord = !invoiceOk ? `Upload ${invoiceWord}` : paid && !proofOk ? 'Upload proof' : 'Documents';
     const adminMain = admin && !director && (!invoiceOk || (paid && !proofOk));
     // Staff pay is paid with the month's payslip on Payroll, not from the car.
