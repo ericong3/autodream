@@ -1,0 +1,38 @@
+/* Car page › Bills › Money in & out — liquid glass summary */
+.cm-sum{border-radius:22px;background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.02));border:1px solid rgba(255,255,255,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);overflow:hidden}
+.cm-line{width:100%;display:flex;align-items:center;gap:12px;padding:15px 16px;border-top:1px solid rgba(255,255,255,.06);text-align:left;color:#f4f4f5}
+.cm-line:first-child{border-top:0}
+.cm-line:hover{background:rgba(255,255,255,.03)}
+.cm-chev{width:22px;height:22px;border-radius:8px;display:grid;place-items:center;background:rgba(255,255,255,.07);color:#d4d4d8;font-style:normal;font-size:13px;flex:none;transition:transform .2s}
+.cm-chev.on{transform:rotate(90deg)}
+.cm-chev.sm{width:18px;height:18px;font-size:11px;border-radius:6px}
+.cm-lab{flex:1;font-size:15px}
+.cm-lab small{display:block;font-size:12px;color:#a1a1aa;margin-top:1px}
+.cm-amt{font-size:20px;font-weight:300;white-space:nowrap}
+.cm-kids{background:rgba(0,0,0,.22);padding:4px 10px 10px}
+.cm-grp{width:100%;display:flex;align-items:center;gap:10px;padding:11px 8px;border-radius:12px;font-size:14px;color:#f4f4f5;text-align:left}
+.cm-grp:hover{background:rgba(255,255,255,.03)}
+.cm-grp b{font-weight:400;flex:1}
+.cm-grp span{color:#e4e4e7;white-space:nowrap}
+.cm-dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none;font-style:normal}
+.cm-dot.g{background:#22c55e;box-shadow:0 0 8px rgba(34,197,94,.6)}
+.cm-dot.o{background:#f59e0b;box-shadow:0 0 8px rgba(245,158,11,.6)}
+.cm-item{display:flex;align-items:center;gap:10px;margin:5px 0 5px 26px;padding:9px 12px;border-radius:12px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06)}
+.cm-item>span{flex:1;min-width:0;font-size:13px;color:#f4f4f5}
+.cm-item em{font-style:normal;color:#a1a1aa}
+.cm-item small{display:block;font-size:11.5px;margin-top:1px}
+.cm-item>b{font-size:13px;font-weight:400;white-space:nowrap;color:#f4f4f5}
+.cm-ok{color:#86efac}.cm-wait{color:#fbbf24}
+.cm-none{font-size:12px;color:#a1a1aa;padding:8px}
+.cm-left{display:flex;align-items:flex-end;justify-content:space-between;padding:18px 16px 16px;border-top:1px solid rgba(255,255,255,.1);background:linear-gradient(180deg,rgba(34,197,94,.07),transparent)}
+.cm-left p{font-size:13px;color:#a1a1aa}
+.cm-left strong{display:block;font-size:44px;font-weight:200;color:#4ade80;line-height:1.05}
+.cm-left.neg{background:linear-gradient(180deg,rgba(239,68,68,.08),transparent)}
+.cm-left.neg strong{color:#f87171}
+.cm-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
+.cm-foot p{font-size:12px;color:#a1a1aa;display:flex;align-items:center;gap:6px}
+.cm-foot p .cm-dot.o{margin-left:10px}
+.cm-go{border-radius:14px;padding:9px 14px;background:#EAB820;color:#111;font-size:13px;font-weight:500;box-shadow:0 8px 24px rgba(234,184,32,.28)}
+.cm-todo{margin-top:10px;border-radius:18px;padding:6px 10px 8px}
+.cm-todo .cm-item{margin-left:0}
+@media (max-width:480px){.cm-left strong{font-size:38px}.cm-amt{font-size:18px}.cm-item{margin-left:8px}}

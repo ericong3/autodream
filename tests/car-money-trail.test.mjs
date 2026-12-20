@@ -21,6 +21,8 @@ test('car Money tab: each money in and out with its bank lines; left counts bank
   assert.deepEqual(t.ins.map((r) => [r.title, r.state, r.banks.length]), [['Bank loan · CIMB', 'part', 2], ['Deposit', 'bank', 1]]);
   assert.deepEqual(t.outs.map((r) => [r.title, r.state]), [['Buy car', 'bank'], ['Commission', 'no_line'], ['Detailing repair', 'to_pay'], ['Petrol', 'bank']]);
   assert.equal(t.inBank, 5521459); assert.equal(t.outBank, 4498626 + 5000);
-  assert.equal(t.left, 5521459 - 4503626);
+  assert.equal(t.inCents, 5800000); assert.equal(t.outCents, 4498626 + 150000 + 9400 + 5000);
+  assert.equal(t.left, t.inCents - t.outCents, 'left = all money in − all money out');
+  assert.deepEqual(t.outs.map((r) => r.group), ['Buy car', 'Commission', 'Repairs', 'Costs']);
   assert.equal(t.withLine, 3); assert.equal(t.noLine, 3);
 });
