@@ -15,10 +15,14 @@ test('car payments: ticked loan with no record can take the line; linked ones ca
   const rows = m.carPayRows({ carId: 'c1', kind: 'loan_payout', entries: [{ id: 'e1', amountCents: 50000, receivedOn: '2026-04-02', bankName: null, note: 'Deposit', state: 'to_match' }],
     answers: [ans('a1', 'customer_car', 50000, 'L1', { moneyId: 'e1' })], lineDate: (id) => (id === 'L1' ? '2026-04-02' : undefined),
     loan: { bank: 'Chailease', cents: 3000000 }, loanTicked: true });
-  assert.deepEqual(rows.map((r) => [r.v, r.title, r.cents, r.linkedOn]), [['flag', 'Bank loan · Chailease', 3000000, undefined], ['e1', 'Deposit', 50000, '2026-04-02']]);
+  assert.deepEqual(rows.map((r) => [r.v, r.title, r.cents, r.full, r.links]), [['flag', 'Bank loan · Chailease', 3000000, false, []], ['e1', 'Deposit', 50000, true, [{ on: '2026-04-02', cents: 50000 }]]]);
   // Once the loan has its bank line, it shows linked (can't link twice).
   const after = m.carPayRows({ carId: 'c1', kind: 'loan_payout', entries: [], answers: [ans('a2', 'loan_payout', 3000000, 'L2')], lineDate: () => '2026-05-04', loan: { bank: 'Chailease', cents: 3000000 }, loanTicked: true });
-  assert.equal(after[0].linkedOn, '2026-05-04');
+  assert.equal(after[0].full, true); assert.equal(after[0].links[0].on, '2026-05-04');
+  // A loan paid in parts: 30,000 linked of 57,500 → still open for the next line.
+  const part = m.carPayRows({ carId: 'c1', kind: 'loan_payout', entries: [{ id: 'e3', amountCents: 5750000, receivedOn: '', bankName: 'CIMB', note: 'Bank loan · CIMB', state: 'to_match', loanPaymentId: 'p1' }],
+    answers: [ans('a3', 'loan_payout', 3000000, 'L3', { moneyId: 'e3' })], lineDate: () => '2026-05-04', loan: { bank: 'CIMB', cents: 5750000 }, loanTicked: true });
+  assert.equal(part[0].full, false); assert.equal(part[0].links[0].cents, 3000000);
   // A loan already recorded as money on the car is not offered again as "ticked".
   const rec = m.carPayRows({ carId: 'c1', kind: 'loan_payout', entries: [{ id: 'e2', amountCents: 3000000, receivedOn: '', bankName: 'CIMB', note: '', state: 'to_match', loanPaymentId: 'p1' }], answers: [], lineDate: () => undefined, loan: { bank: 'CIMB', cents: 3000000 }, loanTicked: true });
   assert.deepEqual(rec.map((r) => r.v), ['e2']);

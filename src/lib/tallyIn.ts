@@ -72,29 +72,30 @@ export function plateInText(text: string, cars: { id: string; plate: string }[])
   return best?.id;
 }
 
-/** One payment on the car this bank line can link to. linkedOn = it already has a bank line (that date). */
-export type PayRow = { v: string; title: string; sub: string; cents: number | null; linkedOn?: string };
+/** One payment on the car this bank line can link to. links = bank lines already on it; full = no room left (greyed). */
+export type PayRow = { v: string; title: string; sub: string; cents: number | null; links: { on: string; cents: number }[]; full: boolean };
 type Entry = { id: string; amountCents: number; receivedOn: string; bankName: string | null; note: string; state: string; loanPaymentId?: string | null };
 /**
  * The car's payments for the Tally card: a loan ticked received with no money record (v 'flag'),
- * every money record on the car, and "add new". Linked ones carry the bank line date.
+ * every money record on the car. A payment takes bank lines until they add up to it (a loan paid in parts).
  */
 export function carPayRows(o: {
   carId: string; kind: InKind | ''; entries: Entry[]; answers: InAnswer[]; lineDate: (lineId: string) => string | undefined;
   loan: { bank: string; cents: number } | null; loanTicked: boolean;
 }): PayRow[] {
-  const tieOf = new Map(o.answers.filter((a) => a.moneyId).map((a) => [a.moneyId as string, a]));
+  const linksOf = (xs: InAnswer[]) => xs.map((a) => ({ on: o.lineDate(a.lineId) ?? '', cents: a.cents })).sort((a, b) => a.on.localeCompare(b.on));
+  const isLoan = (k: string) => k === 'loan_payout' || k === 'dealer_paid';
   const rows: PayRow[] = [];
-  const loanKind = o.kind === 'loan_payout' || o.kind === 'dealer_paid';
-  const loanHasRecord = o.entries.some((m) => m.loanPaymentId || (o.loan && m.amountCents === o.loan.cents) || (tieOf.get(m.id) && ['loan_payout', 'dealer_paid'].includes(tieOf.get(m.id)!.kind)));
-  if (loanKind && o.loan && o.loanTicked && !loanHasRecord) {
-    const done = o.answers.find((a) => a.carId === o.carId && (a.kind === 'loan_payout' || a.kind === 'dealer_paid') && !a.moneyId);
-    rows.push({ v: 'flag', title: `Bank loan · ${o.loan.bank || 'loan'}`, sub: 'ticked received · no bank line yet', cents: o.loan.cents, ...(done ? { linkedOn: o.lineDate(done.lineId) ?? '' } : {}) });
+  const loanHasRecord = o.entries.some((m) => m.loanPaymentId || (o.loan && m.amountCents === o.loan.cents) || o.answers.some((a) => a.moneyId === m.id && isLoan(a.kind)));
+  if (isLoan(o.kind) && o.loan && o.loanTicked && !loanHasRecord) {
+    const links = linksOf(o.answers.filter((a) => a.carId === o.carId && isLoan(a.kind) && !a.moneyId));
+    rows.push({ v: 'flag', title: `Bank loan · ${o.loan.bank || 'loan'}`, sub: 'ticked received · no bank line yet', cents: o.loan.cents, links, full: links.reduce((s, x) => s + x.cents, 0) >= o.loan.cents });
   }
   for (const m of o.entries) {
-    const a = tieOf.get(m.id);
+    const mine = o.answers.filter((a) => a.moneyId === m.id);
+    const links = linksOf(mine);
     rows.push({ v: m.id, title: m.note?.trim() || 'Money received', sub: [m.bankName, m.state === 'matched' ? 'matched in Bank check' : 'no bank line yet'].filter(Boolean).join(' · '),
-      cents: m.amountCents, ...(a ? { linkedOn: o.lineDate(a.lineId) ?? '' } : {}) });
+      cents: m.amountCents, links, full: mine.some((a) => a.moneyMade) || (links.length > 0 && links.reduce((s, x) => s + x.cents, 0) >= m.amountCents) });
   }
   return rows;
 }

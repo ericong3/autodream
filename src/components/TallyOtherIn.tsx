@@ -102,9 +102,9 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
   const mKind = sheet === 'pick' ? kind : proposal?.kind ?? '';
   const payRows = l && mCar && carMoneyQ.data ? carPayRows({ carId: mCar.id, kind: mKind, entries: carMoneyQ.data.entries, answers, lineDate: (id) => all.get(id)?.date,
     loan: mDeal?.deal.loan ?? null, loanTicked: mCar.disbursementStatus === 'disbursed' || !!mCar.moneyReceived }) : [];
-  const openPays = payRows.filter((p) => p.linkedOn === undefined);
+  const openPays = payRows.filter((p) => !p.full);
   const mKey = l ? `${l.id}:${moneyCar}:${mKind}` : '';
-  const auto = !l ? 'add' : openPays.find((p) => p.cents === l.cents)?.v ?? openPays.find((p) => p.v === 'flag')?.v ?? openPays[0]?.v ?? 'add';
+  const auto = !l ? 'add' : openPays.find((p) => p.cents !== null && p.cents - p.links.reduce((s, x) => s + x.cents, 0) === l.cents)?.v ?? openPays.find((p) => p.v === 'flag')?.v ?? openPays[0]?.v ?? 'add';
   const choice = chose?.key === mKey && (chose.v === 'add' || openPays.some((p) => p.v === chose.v)) ? chose.v : auto;
   const chosen = openPays.find((p) => p.v === choice);
   const onCar = chosen && chosen.v !== 'flag' ? { id: chosen.v } : null;
@@ -298,20 +298,25 @@ function TieBox({ text, open, cents }: { text: string; open: number; cents: numb
   </div>;
 }
 
-/** The car's payments for this bank line: link to one, or add new. Ones with a bank line already are greyed. */
+/** The car's payments for this bank line: link to one, or add new. Full ones (bank lines add up) are greyed. */
 function MoneyBox({ wait, rows, choice, onPick, cents, date }: { wait: boolean; rows: PayRow[]; choice: string; onPick: (v: string) => void; cents: number; date: string }) {
   if (wait) return <p className="tl-m">Checking the car…</p>;
   const one = (p: PayRow) => {
-    const done = p.linkedOn !== undefined, on = !done && choice === p.v;
-    const gap = !done && p.cents !== null && p.cents !== cents ? (p.cents > cents ? ` · bank paid ${rm(p.cents - cents)} less` : ` · ${rm(cents - p.cents)} more`) : '';
-    return <button type="button" key={p.v} disabled={done} className={'tl-row tl-tick' + (on ? ' on' : '') + (done ? ' tl-off' : '')} aria-pressed={on} onClick={() => onPick(p.v)}>
-      <i className="tl-box">{on ? '✓' : ''}</i><span><b>{p.title}</b><small>{done ? <span className="tl-okt">✓ bank {p.linkedOn ? day(p.linkedOn) : ''} · already linked</span> : <><i className="tl-dot o" /> {p.sub}{gap}</>}</small></span>
+    const on = !p.full && choice === p.v;
+    const linked = p.links.reduce((s, x) => s + x.cents, 0);
+    const left = p.cents !== null ? p.cents - linked : null;
+    const gap = !p.full && left !== null && left !== cents ? (left > cents ? ` · ${rm(left - cents)} more to come` : ` · ${rm(cents - left)} more than left`) : '';
+    const trail = p.links.map((x) => `✓ bank ${x.on ? day(x.on) : ''} ${rm(x.cents)}`).join(' · ');
+    return <button type="button" key={p.v} disabled={p.full} className={'tl-row tl-tick' + (on ? ' on' : '') + (p.full ? ' tl-off' : '')} aria-pressed={on} onClick={() => onPick(p.v)}>
+      <i className="tl-box">{on ? '✓' : ''}</i><span><b>{p.title}</b>
+        {p.links.length > 0 && <small className="tl-okt">{trail}{p.full ? ' · full' : left !== null ? ` · ${rm(left)} left` : ''}</small>}
+        {!p.full && <small><i className="tl-dot o" /> {p.links.length ? 'can take this line too' : p.sub}{gap}</small>}</span>
       <span className="tl-a">{p.cents !== null ? rm(p.cents) : ''}</span></button>;
   };
   return <div className="tl-money">
     <p className="tl-lab">Which payment is this?</p>
     {rows.map(one)}
-    {one({ v: 'add', title: 'None of these · add new', sub: `${day(date)} · from the bank line`, cents })}
+    {one({ v: 'add', title: 'None of these · add new', sub: `${day(date)} · from the bank line`, cents, links: [], full: false })}
   </div>;
 }
 

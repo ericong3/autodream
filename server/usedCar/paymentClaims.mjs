@@ -55,7 +55,7 @@ const ERRORS={
  REFUND_EXISTS:[409,'This car already has a refund. Tick that one. Reload the page.'],
  REFUND_NO_BUYER:[409,'This car has no buyer, so there is no one to refund.'],
  MONEY_NOT_ON_CAR:[409,'That money is not on this car any more, or the amount is different. Reload the page.'],
- MONEY_ALREADY_LINKED:[409,'That money is already linked to another bank line. Reload the page.'],
+ MONEY_ALREADY_LINKED:[409,'That payment already has its bank lines (it is full). Pick another payment.'],
  MONEY_FROM_CLAIM:[409,'This money came from a salesman receipt. Undo it in Receipts.'],
  HAS_MONEY_IN:[409,'Money in is tied to this. Undo that money in first (Money in › Other).'],
  DOES_NOT_ADD_UP:[409,'The ticked bills must add up to the bank line exactly.'],

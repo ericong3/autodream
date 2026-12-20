@@ -41,8 +41,9 @@ try{
  await db.exec(readFileSync(new URL('20261218010000_tally_in_money.sql',dir),'utf8').split('-- Check:')[0]);
  await db.exec(readFileSync(new URL('20261220000000_tally_in_capital.sql',dir),'utf8'));
  await db.exec(readFileSync(new URL('20261220010000_tally_in_link_any.sql',dir),'utf8'));
+ await db.exec(readFileSync(new URL('20261220020000_tally_in_link_parts.sql',dir),'utf8'));
  await db.exec('set session_replication_role=replica');
- for(const [id,d,amt] of [['I1','2026-02-16',22000],['I2','2026-11-10',500],['I3','2026-11-11',300],['I4','2026-11-12',300],['I5','2026-11-13',100000]])
+ for(const [id,d,amt] of [['I1','2026-02-16',22000],['I2','2026-11-10',500],['I3','2026-11-11',300],['I4','2026-11-12',300],['I5','2026-11-13',100000],['I6','2026-11-14',200],['I7','2026-11-15',300],['I8','2026-11-16',100]])
   await db.query("insert into bank_transactions(id,upload_id,txn_date,description,amount,direction,status) values($1,'u1',$2,'x',$3,'credit','unmatched')",[id,d,amt]);
  await db.exec('set session_replication_role=origin');
  const inn=(action,data)=>call('uc_tally_in_action','d',action,data);
@@ -82,5 +83,14 @@ try{
  r=await inn('oin_mark',{lineId:'I5',kind:'capital',note:'Eric shares'});
  assert.equal(r.answer.kind,'capital');
  await assert.rejects(()=>inn('oin_mark',{lineId:'I5',kind:'capital'}),/ALREADY_ANSWERED/);
+ // A loan paid in parts: one payment takes several bank lines until they add up to it.
+ const loanM=(await call('uc_money_received_action','d','record',{carId:'c2',amountCents:50000,receivedOn:'2026-11-14',bankAccountId:bank.id,bankReference:'loan parts',requestId:req()})).entry;
+ const b0=await balance();
+ await inn('oin_mark',{lineId:'I6',kind:'loan_payout',carId:'c2',money:{link:loanM.id}});
+ r=await inn('oin_mark',{lineId:'I7',kind:'loan_payout',carId:'c2',money:{link:loanM.id}});assert.equal(r.answer.moneyId,loanM.id);
+ await assert.rejects(()=>inn('oin_mark',{lineId:'I8',kind:'loan_payout',carId:'c2',money:{link:loanM.id}}),/MONEY_ALREADY_LINKED/,'full: no more lines');
+ assert.equal(await balance(),b0,'linking never adds money');
+ await inn('oin_undo',{id:r.answer.id});
+ await inn('oin_mark',{lineId:'I8',kind:'loan_payout',carId:'c2',money:{link:loanM.id}});
  console.log('PASS tally money in: Add puts money received on the car on the bank date (bank and books from the start date), Link ties money already on the car (wrong amount or used twice refused, nothing saved), Undo takes added money off and only unties linked money');
 }catch(e){console.error("FAIL",e.message,e.where??"",(e.stack.match(/tally-pay-db[^)]*/)||[])[0]);process.exitCode=1;}finally{await db.close();}
