@@ -104,7 +104,7 @@ function validateOut(d){
  if(d.overKind!==undefined&&(d.overCents===undefined||!['back','customer'].includes(d.overKind)))throw invalid('Reload the page.');
 }
 /** Other money in: what a bank line coming in was (no salesman receipt). */
-const IN_KINDS=['customer_car','passed_on','loan_payout','dealer_paid','refund','garage','deposit_back','director_in','investor','other','wait'];
+const IN_KINDS=['customer_car','passed_on','loan_payout','dealer_paid','refund','garage','deposit_back','director_in','capital','investor','other','wait'];
 function validateIn(d){
  const lineOk=(x)=>typeof x==='string'&&/^[A-Za-z0-9_.:-]{1,200}$/.test(x);
  const text=(v)=>typeof v==='string'&&v.trim().length>0&&v.length<=300;
