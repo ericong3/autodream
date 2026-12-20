@@ -10,11 +10,12 @@ import { useStore } from '../store';
 import { formatCents, useInvestorQuery } from '../lib/investorFinance';
 import { claimRequest } from '../lib/paymentClaims';
 import { moneyRequest, type MoneyEntry } from '../lib/moneyReceived';
+import { dealFor } from '../lib/moneyGaps';
 import { loadLines } from '../lib/bankCheckLines';
 import { findCars, outMonths, type OutAnswer } from '../lib/tallyOut';
 import {
-  IN_LABEL, IN_SECTIONS, carMoney, IN_WAIT_WHY, inFromDraft, inQueue, mayHaveCar, needsCar, openTies, tieKind, tieMatch,
-  type InAnswer, type InKind, type InLine, type InProposal, type Tie,
+  IN_LABEL, IN_SECTIONS, carMoney, carPayRows, plateInText, IN_WAIT_WHY, inFromDraft, inQueue, mayHaveCar, needsCar, openTies, tieKind, tieMatch,
+  type InAnswer, type InKind, type InLine, type InProposal, type PayRow, type Tie,
 } from '../lib/tallyIn';
 import { TallySwitch } from './TallySwitch';
 import { PickList } from './TallyOut';
@@ -24,7 +25,7 @@ const rm = (c: number) => formatCents(Math.abs(c)).replace('RM ', '');
 const day = (d: string) => new Date(d.slice(0, 10) + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const monthName = (m: string) => new Date(m + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
 const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Could not save. Try again.');
-type Sheet = null | 'pick' | 'wait' | 'l-done' | 'l-wait';
+type Sheet = null | 'pick' | 'car' | 'wait' | 'l-done' | 'l-wait';
 type Pick = { lineId: string; p: InProposal };
 
 export function InSwitch({ part, onPart }: { part: 'receipts' | 'other'; onPart: (p: 'receipts' | 'other') => void }) {
@@ -36,7 +37,7 @@ export function InSwitch({ part, onPart }: { part: 'receipts' | 'other'; onPart:
 
 export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () => void; onSide: (s: 'in' | 'out') => void; onPart: (p: 'receipts' | 'other') => void }) {
   const me = useStore((s) => s.currentUser);
-  const cars = useStore((s) => s.cars), payments = useStore((s) => s.payments);
+  const cars = useStore((s) => s.cars), payments = useStore((s) => s.payments), customers = useStore((s) => s.customers);
   const director = me?.role === 'director';
   const inQ = useInvestorQuery(me ? `tally-in-other:${me.id}` : null, () => claimRequest<{ answers: InAnswer[]; receiptLines: string[] }>('oin_list'));
   const outQ = useInvestorQuery(me ? `tally-out:${me.id}` : null, () => claimRequest<{ answers: OutAnswer[] }>('out_list'));
@@ -57,6 +58,7 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
   const carRows = useMemo(() => cars.map((c) => ({ id: c.id, plate: (c.carPlate ?? '').toUpperCase(), name: [c.make, c.model, c.year].filter(Boolean).join(' ') })), [cars]);
   const carById = useMemo(() => new Map(carRows.map((c) => [c.id, c])), [carRows]);
   const carIdOfPlate = useMemo(() => { const m = new Map(carRows.filter((c) => c.plate).map((c) => [c.plate.replace(/[^A-Z0-9]/g, ''), c.id])); return (p: string) => m.get(p.toUpperCase().replace(/[^A-Z0-9]/g, '')); }, [carRows]);
+  const buyerOf = (id: string) => { const c = cars.find((x) => x.id === id); return c ? dealFor(c, customers)?.buyer ?? '' : ''; };
   const payCar = useMemo(() => new Map(payments.map((p) => [p.id, p.carId])), [payments]);
 
   const { lines, all, drafts } = useMemo(() => {
@@ -86,21 +88,27 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
   const inMonth = others.filter((l) => l.date.startsWith(month));
   const at = left.length ? ((pos % left.length) + left.length) % left.length : 0;
   const l = left[at] ?? null;
-  const proposal: InProposal | null = !l ? null : pick?.lineId === l.id ? pick.p : tieMatch(l, ties) ?? inFromDraft(drafts.get(l.id), carIdOfPlate);
-  // The car's money received: what this bank line can link to (same amount, not tied to another line).
+  const base: InProposal | null = !l ? null : pick?.lineId === l.id ? pick.p : tieMatch(l, ties) ?? inFromDraft(drafts.get(l.id), carIdOfPlate);
+  // The car: what you picked, else the plate written on the bank line, else the old Bank check answer.
+  const plateCar = l ? plateInText(l.text, carRows) : undefined;
+  const oldCar = l ? inFromDraft(drafts.get(l.id), carIdOfPlate)?.carId : undefined;
+  const proposal: InProposal | null = base && mayHaveCar(base.kind) && pick?.lineId !== l?.id && plateCar && base.carId !== plateCar ? { ...base, carId: plateCar } : base;
+  const carWhy = !l || !proposal?.carId ? '' : pick?.lineId === l.id ? 'you picked' : proposal.carId === plateCar ? 'plate is on the bank line' : proposal.from === 'draft' ? 'old Bank check answer' : '';
+  // The car's payments: what this bank line can link to.
   const moneyCar = sheet === 'pick' ? (carMoney(kind) && carId ? carId : '') : proposal && carMoney(proposal.kind) && proposal.carId ? proposal.carId : '';
   const carMoneyQ = useInvestorQuery(moneyCar ? `tally-car-money:${moneyCar}` : null, () => moneyRequest<{ entries: MoneyEntry[] }>('list', { carId: moneyCar }));
-  const tiedMoney = useMemo(() => new Set(answers.map((a) => a.moneyId).filter(Boolean)), [answers]);
-  // Every payment already on the car can take this bank line (any amount: a gap shows in Short and over).
-  const cands = l && moneyCar && carMoneyQ.data ? carMoneyQ.data.entries.filter((m) => !tiedMoney.has(m.id)).sort((a, b) => Math.abs(a.amountCents - l.cents) - Math.abs(b.amountCents - l.cents)) : [];
   const mCar = moneyCar ? cars.find((c) => c.id === moneyCar) : undefined;
+  const mDeal = useMemo(() => (mCar ? dealFor(mCar, customers) : null), [mCar, customers]);
   const mKind = sheet === 'pick' ? kind : proposal?.kind ?? '';
-  // Loan ticked received on the car with no money record: the bank line is its proof.
-  const flagLoan = !!mCar && (mKind === 'loan_payout' || mKind === 'dealer_paid') && (mCar.disbursementStatus === 'disbursed' || !!mCar.moneyReceived) && !cands.some((m) => m.loanPaymentId);
+  const payRows = l && mCar && carMoneyQ.data ? carPayRows({ carId: mCar.id, kind: mKind, entries: carMoneyQ.data.entries, answers, lineDate: (id) => all.get(id)?.date,
+    loan: mDeal?.deal.loan ?? null, loanTicked: mCar.disbursementStatus === 'disbursed' || !!mCar.moneyReceived }) : [];
+  const openPays = payRows.filter((p) => p.linkedOn === undefined);
   const mKey = l ? `${l.id}:${moneyCar}:${mKind}` : '';
-  const auto = !l ? 'add' : cands.find((m) => m.amountCents === l.cents)?.id ?? (flagLoan ? 'flag' : cands[0]?.id ?? 'add');
-  const choice = chose?.key === mKey ? chose.v : auto;
-  const onCar = cands.find((m) => m.id === choice) ?? null;
+  const auto = !l ? 'add' : openPays.find((p) => p.cents === l.cents)?.v ?? openPays.find((p) => p.v === 'flag')?.v ?? openPays[0]?.v ?? 'add';
+  const choice = chose?.key === mKey && (chose.v === 'add' || openPays.some((p) => p.v === chose.v)) ? chose.v : auto;
+  const chosen = openPays.find((p) => p.v === choice);
+  const onCar = chosen && chosen.v !== 'flag' ? { id: chosen.v } : null;
+  const linkText = !l ? '' : choice === 'add' ? `Add ${rm(l.cents)} to ${mCar?.carPlate ?? 'the car'}` : `Link to ${mCar?.carPlate ?? 'the car'} · ${chosen?.title ?? ''}`;
   const moneyWait = !!moneyCar && !carMoneyQ.data;
 
   const who = (x: InLine) => x.who ?? x.text.slice(0, 40);
@@ -187,15 +195,17 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
         {proposal ? <>
           <div className="tl-h g">{proposal.from === 'tie' ? 'Ties to money out' : 'You said before'}</div>
           <div className="tl-amt tl-grp">{IN_LABEL[proposal.kind]}</div>
-          {(proposal.carId || proposal.note) && <div className="tl-sub">{[proposal.carId ? carById.get(proposal.carId)?.plate : '', proposal.note ? `“${proposal.note}”` : ''].filter(Boolean).join(' · ')}</div>}
-          {moneyCar && <MoneyBox wait={moneyWait} cands={cands} flag={flagLoan ? (mCar?.carPlate ?? '') : ''} choice={choice} onPick={(v) => setChose({ key: mKey, v })} cents={l.cents} date={l.date} />}
+          {proposal.note && <div className="tl-sub">“{proposal.note}”</div>}
+          {mayHaveCar(proposal.kind) && <CarBox car={proposal.carId ? carById.get(proposal.carId) : undefined} buyer={proposal.carId ? buyerOf(proposal.carId) : ''} why={carWhy}
+            old={oldCar && oldCar !== proposal.carId ? carById.get(oldCar)?.plate ?? '' : ''} onChange={director ? () => { setQ(''); setSheet('car'); } : undefined} />}
+          {moneyCar && <MoneyBox wait={moneyWait} rows={payRows} choice={choice} onPick={(v) => setChose({ key: mKey, v })} cents={l.cents} date={l.date} />}
           {proposal.tieId && <TieBox text={tieText(tieOf(proposal.tieId))} open={ties.find((t) => t.id === proposal.tieId)?.openCents ?? 0} cents={l.cents} />}
           <div className="tl-tags">{proposal.from === 'draft' ? <span className="w">From Bank check</span> : proposal.from === 'tie' ? <span>Same amount</span> : null}</div>
         </> : <div className="tl-h g">What was it?</div>}
 
         {director ? (proposal ? <div className="tl-acts">
           <button type="button" className="tl-no" disabled={busy} onClick={() => open('pick')}>No</button>
-          <button type="button" className="tl-yes" disabled={busy || moneyWait} onClick={() => void save(l, proposal)}>{busy ? 'Saving…' : moneyCar ? (choice !== 'add' ? 'Link' : `Add ${rm(l.cents)}`) : '✓ Same'}</button>
+          <button type="button" className="tl-yes" disabled={busy || moneyWait} onClick={() => void save(l, proposal)}>{busy ? 'Saving…' : moneyCar ? linkText : '✓ Same'}</button>
         </div> : <button type="button" className="tl-go" disabled={busy} onClick={() => open('pick')}>Choose</button>) : <p className="tl-mut">Only the Director answers.</p>}
         {director && <button type="button" className="tl-later" onClick={() => open('wait')}>Not sure yet</button>}
         {left.length > 1 && <div className="tl-step">
@@ -229,7 +239,7 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
             </>}
           </>}
 
-          {moneyCar && <MoneyBox wait={moneyWait} cands={cands} flag={flagLoan ? (mCar?.carPlate ?? '') : ''} choice={choice} onPick={(v) => setChose({ key: mKey, v })} cents={l.cents} date={l.date} />}
+          {moneyCar && <MoneyBox wait={moneyWait} rows={payRows} choice={choice} onPick={(v) => setChose({ key: mKey, v })} cents={l.cents} date={l.date} />}
 
           {kind && tieKind(kind) && <>
             <p className="tl-lab">{kind === 'passed_on' ? 'Top up paid in' : 'Closes (if any)'}</p>
@@ -239,7 +249,15 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
 
           <input className="tl-field tl-gap" placeholder={kind === 'other' ? 'What was it?' : 'Note (optional)'} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
           {error && <p className="tl-err" role="alert">{error}</p>}
-          <div className="tl-foot"><button type="button" className="tl-go" disabled={!canSave || busy || moneyWait} onClick={() => { if (kind && kind !== 'wait') void save(l, { kind, ...(carId ? { carId } : {}), ...(tieId ? { tieId } : {}), ...(note.trim() ? { note } : {}), from: 'draft' }); }}>{busy ? 'Saving…' : moneyCar ? (choice !== 'add' ? `Link · ${IN_LABEL[kind as InKind]}` : `Add ${rm(l.cents)} · ${IN_LABEL[kind as InKind]}`) : kind ? `Save · ${IN_LABEL[kind]}` : 'Save'}</button></div>
+          <div className="tl-foot"><button type="button" className="tl-go" disabled={!canSave || busy || moneyWait} onClick={() => { if (kind && kind !== 'wait') void save(l, { kind, ...(carId ? { carId } : {}), ...(tieId ? { tieId } : {}), ...(note.trim() ? { note } : {}), from: 'draft' }); }}>{busy ? 'Saving…' : moneyCar ? linkText : kind ? `Save · ${IN_LABEL[kind]}` : 'Save'}</button></div>
+        </>}
+
+        {sheet === 'car' && l && <>
+          <h2>Change car</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>
+          <input className="tl-field" placeholder="Search plate or car" aria-label="Search plate or car" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+          {q.trim() && findCars(carRows.filter((c) => c.plate), q).slice(0, 8).map((c) => <button type="button" key={c.id} className={'tl-row' + (c.id === proposal?.carId ? ' tl-tick on' : '')} onClick={() => {
+            if (proposal) setPick({ lineId: l.id, p: { ...proposal, carId: c.id } }); setQ(''); setSheet(null); }}><span><b>{c.plate}</b><small>{[c.name, buyerOf(c.id)].filter(Boolean).join(' · ')}</small></span>›</button>)}
+          {oldCar && <p className="tl-m">Old Bank check answer: {carById.get(oldCar)?.plate}</p>}
         </>}
 
         {sheet === 'wait' && l && <>
@@ -280,15 +298,28 @@ function TieBox({ text, open, cents }: { text: string; open: number; cents: numb
   </div>;
 }
 
-/** The car's money for this bank line: link it to a payment already on the car, or add it. */
-function MoneyBox({ wait, cands, flag, choice, onPick, cents, date }: { wait: boolean; cands: MoneyEntry[]; flag: string; choice: string; onPick: (v: string) => void; cents: number; date: string }) {
+/** The car's payments for this bank line: link to one, or add new. Ones with a bank line already are greyed. */
+function MoneyBox({ wait, rows, choice, onPick, cents, date }: { wait: boolean; rows: PayRow[]; choice: string; onPick: (v: string) => void; cents: number; date: string }) {
   if (wait) return <p className="tl-m">Checking the car…</p>;
-  const row = (v: string, title: string, sub: string, amt: string) => <button type="button" key={v} className={'tl-row tl-tick' + (choice === v ? ' on' : '')} aria-pressed={choice === v} onClick={() => onPick(v)}>
-    <i className="tl-box">{choice === v ? '✓' : ''}</i><span><b>{title}</b><small>{sub}</small></span><span className="tl-a">{amt}</span></button>;
+  const one = (p: PayRow) => {
+    const done = p.linkedOn !== undefined, on = !done && choice === p.v;
+    const gap = !done && p.cents !== null && p.cents !== cents ? (p.cents > cents ? ` · bank paid ${rm(p.cents - cents)} less` : ` · ${rm(cents - p.cents)} more`) : '';
+    return <button type="button" key={p.v} disabled={done} className={'tl-row tl-tick' + (on ? ' on' : '') + (done ? ' tl-off' : '')} aria-pressed={on} onClick={() => onPick(p.v)}>
+      <i className="tl-box">{on ? '✓' : ''}</i><span><b>{p.title}</b><small>{done ? <span className="tl-okt">✓ bank {p.linkedOn ? day(p.linkedOn) : ''} · already linked</span> : <><i className="tl-dot o" /> {p.sub}{gap}</>}</small></span>
+      <span className="tl-a">{p.cents !== null ? rm(p.cents) : ''}</span></button>;
+  };
   return <div className="tl-money">
-    <span className={choice !== 'add' ? 'tl-pill g' : 'tl-pill o'}>{choice !== 'add' ? 'Link to the car’s payment' : 'Not on the car yet'}</span>
-    {flag && row('flag', 'Loan received', 'ticked received · no bank line yet', '')}
-    {cands.map((m) => row(m.id, m.note || 'Money received', [day(m.receivedOn), m.bankName, m.amountCents !== cents ? `${m.amountCents > cents ? 'bank paid ' + rm(m.amountCents - cents) + ' less' : rm(cents - m.amountCents) + ' more'}` : ''].filter(Boolean).join(' · '), rm(m.amountCents)))}
-    {row('add', 'None of these · add new', `${day(date)} · from the bank line`, rm(cents))}
+    <p className="tl-lab">Which payment is this?</p>
+    {rows.map(one)}
+    {one({ v: 'add', title: 'None of these · add new', sub: `${day(date)} · from the bank line`, cents })}
+  </div>;
+}
+
+/** The car this bank line goes to: big, with its buyer, why it was picked, and Change car. */
+function CarBox({ car, buyer, why, old, onChange }: { car?: { plate: string; name: string }; buyer: string; why: string; old: string; onChange?: () => void }) {
+  return <div className="tl-carbox">
+    <div><b>{car?.plate ?? 'No car yet'}</b><small>{car ? [car.name, buyer && `buyer ${buyer}`].filter(Boolean).join(' · ') : 'Pick the car'}</small>
+      {why && <small className={why === 'old Bank check answer' ? 'tl-warnt' : 'tl-okt'}>{why === 'old Bank check answer' ? '' : '✓ '}{why}</small>}{old && <small className="tl-warnt">Old Bank check answer: {old}</small>}</div>
+    {onChange && <button type="button" className="tl-small" onClick={onChange}>{car ? 'Change car' : 'Pick car'}</button>}
   </div>;
 }

@@ -69,9 +69,11 @@ try{
   await page.getByText('You said before').waitFor();
   await page.getByText('Loan payout',{exact:true}).waitFor();
   // The loan money is already on the car: Link it (nothing new is made).
-  await page.getByText('Link to the car’s payment').waitFor();
+  await page.getByText('Which payment is this?').waitFor();
+  await page.getByText('plate is on the bank line').or(page.getByText('old Bank check answer')).first().waitFor();
+  await page.getByRole('button',{name:'Change car'}).waitFor();
   await shot('1b-link');
-  await page.getByRole('button',{name:'Link',exact:true}).click();
+  await page.getByRole('button',{name:/^Link to QCD 5678 · /}).click();
   await page.getByText('left · 2 of 3 checked').waitFor();
   assert.deepEqual(last(),{scope:'payment_claims',action:'oin_mark',lineId:'I2',kind:'loan_payout',carId:'c2',money:{link:uid(90)}});
   await page.locator('.tl-toast').getByText('linked to QCD 5678').waitFor();
@@ -88,14 +90,13 @@ try{
   // A car with no money for this line: Add it (money received on the bank date).
   await sheet.getByPlaceholder('Search plate or car').fill('hilux');
   await sheet.getByRole('button',{name:/QS 5092 N/}).click();
-  await sheet.getByText('Not on the car yet').waitFor();
-  await sheet.getByRole('button',{name:'Add 5,000.00 · Customer · car'}).waitFor();
+    await sheet.getByRole('button',{name:'Add 5,000.00 to QS 5092 N'}).waitFor();
   await shot('2a-add');
   // Loan ticked received on the car with no money record: Link the bank line to that loan (no new money).
   await sheet.getByRole('radio',{name:/Loan payout/}).click();
-  await sheet.getByText('Loan received',{exact:true}).waitFor();
-  assert.equal(await sheet.getByRole('button',{name:/Loan received/}).getAttribute('aria-pressed'),'true','the ticked loan is picked');
-  await sheet.getByRole('button',{name:'Link · Loan payout'}).waitFor();
+  await sheet.getByText('Bank loan · Chailease',{exact:true}).waitFor();
+  assert.equal(await sheet.getByRole('button',{name:/^\S* ?Bank loan · Chailease/}).getAttribute('aria-pressed'),'true','the ticked loan is picked');
+  await sheet.getByRole('button',{name:'Link to QS 5092 N · Bank loan · Chailease'}).waitFor();
   await shot('2b-flag');
   await sheet.getByRole('radio',{name:/Director put in/}).click();
   await sheet.getByPlaceholder('Note (optional)').fill('Top up');

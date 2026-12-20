@@ -8,6 +8,9 @@ import { formatCents, parseRinggit, useInvestorQuery } from '../lib/investorFina
 import { paymentBalanceCents } from '../lib/companyBankPayments';
 import { financeFrom } from '../lib/privateFinance';
 import { moneyRequest, type MoneyEntry } from '../lib/moneyReceived';
+import { claimRequest } from '../lib/paymentClaims';
+import { pieceTrail } from '../lib/tallyIn';
+import type { InAnswer } from '../lib/tallyIn';
 import { loadCarCases, todoRequest, type CarCase, type DocTodoList } from '../lib/docTodo';
 import { RecordMoney, type LoanContext } from './MoneyReceivedPanel';
 import { CarClaims } from './ClaimReview';
@@ -209,6 +212,16 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   // Money in checklist: the deal piece by piece, filled by the money recorded on this car.
   const check = moneyDeal ? moneyInCheck(moneyDeal, owedIn.map(({ p, left }) => ({ id: p.id, type: p.type, amountCents: cents(p.amount), leftCents: left })), entries, !!moneyPlan?.received || !!car.moneyReceived) : null;
   const checkMoney = check ? check.pieces.filter((p) => p.state === 'in' || p.state === 'part' || p.state === 'waiting') : [];
+  // Money trail: the bank line Tally linked to each payment (Director and admin only).
+  const tallyIn = useInvestorQuery<{ answers: InAnswer[] }>(director || role === 'admin' ? `tally-in-other:${actorId}` : null, () => claimRequest('oin_list'));
+  const carTally = (tallyIn.data?.answers ?? []).filter((x) => x.carId === car.id);
+  const trailIds = carTally.map((x) => x.lineId).sort().join(',');
+  const trailDates = useInvestorQuery<Record<string, string>>(trailIds ? `tally-line-dates:${trailIds}` : null, async () => {
+    const { data, error } = await financeFrom('bank_transactions').select('id,txn_date').in('id', trailIds.split(','));
+    if (error) throw new Error(error.message);
+    return Object.fromEntries(((data ?? []) as { id: string; txn_date: string }[]).map((x) => [x.id, String(x.txn_date).slice(0, 10)]));
+  });
+  const trail = tallyIn.data && check && (!trailIds || trailDates.data) ? pieceTrail(check.pieces, carTally, trailDates.data ?? {}) : null;
   const needsSync = !!moneyPlan && !moneyPlan.received && !money.loading && entries.length > 0 && (moneyPlan.kind === 'loan' ? !!loanItem?.covered : c?.toCollectCents === 0);
   // The Delivered tab gets the bank date of the loan money, not today.
   const toMatch = entries.filter((e) => e.state === 'to_match');
@@ -500,6 +513,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                   {pieceMark(piece)}
                   <div className="flex-1 min-w-[150px]"><p className="text-sm text-white truncate">{piece.label}</p>
                     <p className={`text-xs ${piece.state === 'in' || piece.state === 'paid_back' ? 'text-emerald-300/90' : piece.state === 'not_money' ? 'text-gray-400' : 'text-[#F3C969]'}`}>{piece.id === 'loan' && dealerLoan ? `Taken by ${car.consignment?.dealer || 'the dealer'} · ${day(dealerLoan.takenOn)}` : piece.how}</p>
+                    {trail && piece.state === 'in' && !(piece.id === 'loan' && dealerLoan) && <p className={`text-xs ${trail.get(piece.id) ? 'text-emerald-300/90' : 'text-[#F3C969]'}`}>{trail.get(piece.id) ? `✓ bank ${day(trail.get(piece.id)!)}` : 'no bank line yet'}</p>}
                     {piece.id === 'loan' && dealerLoan && <p className="text-xs text-gray-400">{car.consignment?.dealer || 'Dealer'} got {formatCents(dealerLoan.dealerCents)}{dealerLoan.chargeCents > 0 ? ` · bank took ${formatCents(dealerLoan.chargeCents)}` : ''}</p>}</div>
                   <p className={`cs-num text-sm font-semibold whitespace-nowrap ${piece.state === 'not_money' ? 'text-gray-400' : 'text-white'}`}>{piece.state === 'pay_back' || piece.state === 'paid_back' ? '− ' : ''}{formatCents(piece.cents)}</p>
                   {director && pieceAction(piece)}

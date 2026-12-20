@@ -60,3 +60,59 @@ export function inFromDraft(answer: { kind?: string; car?: string; type?: string
   if (k === 'other' && !note) return null;
   return { kind: k, ...(carId && mayHaveCar(k) ? { carId } : {}), ...(note ? { note } : {}), from: 'draft' };
 }
+
+/** The car whose plate is written on the bank line (longest plate wins; plates of 5+ letters only). */
+export function plateInText(text: string, cars: { id: string; plate: string }[]): string | undefined {
+  const t = text.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  let best: { id: string; n: number } | undefined;
+  for (const c of cars) {
+    const p = c.plate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (p.length >= 5 && t.includes(p) && (!best || p.length > best.n)) best = { id: c.id, n: p.length };
+  }
+  return best?.id;
+}
+
+/** One payment on the car this bank line can link to. linkedOn = it already has a bank line (that date). */
+export type PayRow = { v: string; title: string; sub: string; cents: number | null; linkedOn?: string };
+type Entry = { id: string; amountCents: number; receivedOn: string; bankName: string | null; note: string; state: string; loanPaymentId?: string | null };
+/**
+ * The car's payments for the Tally card: a loan ticked received with no money record (v 'flag'),
+ * every money record on the car, and "add new". Linked ones carry the bank line date.
+ */
+export function carPayRows(o: {
+  carId: string; kind: InKind | ''; entries: Entry[]; answers: InAnswer[]; lineDate: (lineId: string) => string | undefined;
+  loan: { bank: string; cents: number } | null; loanTicked: boolean;
+}): PayRow[] {
+  const tieOf = new Map(o.answers.filter((a) => a.moneyId).map((a) => [a.moneyId as string, a]));
+  const rows: PayRow[] = [];
+  const loanKind = o.kind === 'loan_payout' || o.kind === 'dealer_paid';
+  const loanHasRecord = o.entries.some((m) => m.loanPaymentId || (o.loan && m.amountCents === o.loan.cents) || (tieOf.get(m.id) && ['loan_payout', 'dealer_paid'].includes(tieOf.get(m.id)!.kind)));
+  if (loanKind && o.loan && o.loanTicked && !loanHasRecord) {
+    const done = o.answers.find((a) => a.carId === o.carId && (a.kind === 'loan_payout' || a.kind === 'dealer_paid') && !a.moneyId);
+    rows.push({ v: 'flag', title: `Bank loan · ${o.loan.bank || 'loan'}`, sub: 'ticked received · no bank line yet', cents: o.loan.cents, ...(done ? { linkedOn: o.lineDate(done.lineId) ?? '' } : {}) });
+  }
+  for (const m of o.entries) {
+    const a = tieOf.get(m.id);
+    rows.push({ v: m.id, title: m.note?.trim() || 'Money received', sub: [m.bankName, m.state === 'matched' ? 'matched in Bank check' : 'no bank line yet'].filter(Boolean).join(' · '),
+      cents: m.amountCents, ...(a ? { linkedOn: o.lineDate(a.lineId) ?? '' } : {}) });
+  }
+  return rows;
+}
+
+/**
+ * Car page money trail: which bank line date Tally linked to each received piece.
+ * Loan: a Loan payout / Dealer paid answer on the car. Customer pieces: a Customer · car answer
+ * with the same amount (each answer used once). No date = no bank line yet.
+ */
+export function pieceTrail(pieces: { id: string; cents: number; state: string }[], answers: InAnswer[], dates: Record<string, string>): Map<string, string> {
+  const out = new Map<string, string>(), used = new Set<string>();
+  const loan = answers.find((a) => a.kind === 'loan_payout' || a.kind === 'dealer_paid');
+  for (const p of pieces) {
+    if (p.state !== 'in') continue;
+    const a = p.id === 'loan' ? loan : answers.find((x) => x.kind === 'customer_car' && !used.has(x.id) && x.cents === p.cents);
+    if (!a) continue;
+    used.add(a.id);
+    out.set(p.id, dates[a.lineId] ?? '');
+  }
+  return out;
+}
