@@ -69,7 +69,7 @@ try{
   await page.getByText('You said before').waitFor();
   await page.getByText('Loan payout',{exact:true}).waitFor();
   // The loan money is already on the car: Link it (nothing new is made).
-  await page.getByText('Already on the car').waitFor();
+  await page.getByText('Link to the car’s payment').waitFor();
   await shot('1b-link');
   await page.getByRole('button',{name:'Link',exact:true}).click();
   await page.getByText('left · 2 of 3 checked').waitFor();
@@ -91,6 +91,12 @@ try{
   await sheet.getByText('Not on the car yet').waitFor();
   await sheet.getByRole('button',{name:'Add 5,000.00 · Customer · car'}).waitFor();
   await shot('2a-add');
+  // Loan ticked received on the car with no money record: Link the bank line to that loan (no new money).
+  await sheet.getByRole('radio',{name:/Loan payout/}).click();
+  await sheet.getByText('Loan received',{exact:true}).waitFor();
+  assert.equal(await sheet.getByRole('button',{name:/Loan received/}).getAttribute('aria-pressed'),'true','the ticked loan is picked');
+  await sheet.getByRole('button',{name:'Link · Loan payout'}).waitFor();
+  await shot('2b-flag');
   await sheet.getByRole('radio',{name:/Director put in/}).click();
   await sheet.getByPlaceholder('Note (optional)').fill('Top up');
   await shot('2-choose');

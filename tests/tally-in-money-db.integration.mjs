@@ -40,6 +40,7 @@ try{
 
  await db.exec(readFileSync(new URL('20261218010000_tally_in_money.sql',dir),'utf8').split('-- Check:')[0]);
  await db.exec(readFileSync(new URL('20261220000000_tally_in_capital.sql',dir),'utf8'));
+ await db.exec(readFileSync(new URL('20261220010000_tally_in_link_any.sql',dir),'utf8'));
  await db.exec('set session_replication_role=replica');
  for(const [id,d,amt] of [['I1','2026-02-16',22000],['I2','2026-11-10',500],['I3','2026-11-11',300],['I4','2026-11-12',300],['I5','2026-11-13',100000]])
   await db.query("insert into bank_transactions(id,upload_id,txn_date,description,amount,direction,status) values($1,'u1',$2,'x',$3,'credit','unmatched')",[id,d,amt]);
@@ -65,7 +66,10 @@ try{
  // 3. Link: money already on the car (Mark received on the car page). Nothing new; Undo only unties.
  const onCar=(await call('uc_money_received_action','d','record',{carId:'c2',amountCents:30000,receivedOn:'2026-11-11',bankAccountId:bank.id,bankReference:'car page 1',requestId:req()})).entry;
  const before=await balance();
- await assert.rejects(()=>inn('oin_mark',{lineId:'I2',kind:'customer_car',carId:'c2',money:{link:onCar.id}}),/MONEY_NOT_ON_CAR/);
+ // Another car's money never links; a different amount does (the gap shows in Short and over).
+ await assert.rejects(()=>inn('oin_mark',{lineId:'I2',kind:'customer_car',carId:'c1',money:{link:onCar.id}}),/MONEY_NOT_ON_CAR/);
+ r=await inn('oin_mark',{lineId:'I2',kind:'customer_car',carId:'c2',money:{link:onCar.id}});assert.equal(r.answer.moneyId,onCar.id);assert.equal(await balance(),before);
+ await inn('oin_undo',{id:r.answer.id});
  r=await inn('oin_mark',{lineId:'I3',kind:'customer_car',carId:'c2',money:{link:onCar.id}});
  assert.equal(r.answer.moneyId,onCar.id);assert.equal(r.answer.moneyMade,false);assert.equal(await balance(),before);
  await assert.rejects(()=>inn('oin_mark',{lineId:'I4',kind:'customer_car',carId:'c2',money:{link:onCar.id}}),/MONEY_ALREADY_LINKED/);
