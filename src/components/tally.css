@@ -181,3 +181,4 @@ select.tl-field option{background:#141210;color:#F0EDE8}
 .tl-okt{color:#86efac !important}
 .tl-warnt{color:#fbbf24 !important}
 .tl-row.tl-off{opacity:.45;cursor:default}
+.tl-depst .tl-dot{width:6px;height:6px;margin-right:4px;vertical-align:middle}

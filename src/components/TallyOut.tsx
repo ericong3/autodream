@@ -12,6 +12,7 @@ import { useStore } from '../store';
 import { formatCents, useInvestorQuery } from '../lib/investorFinance';
 import { claimRequest } from '../lib/paymentClaims';
 import { loadLines } from '../lib/bankCheckLines';
+import type { InAnswer } from '../lib/tallyIn';
 import {
   ADD_WHAT, GROUP_SECTIONS, slipsToPay, slipTicks, slipGuess, rankSlips, type Slip, topUpSources, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
   type OldDraft, type OutAdd, type OutAnswer, type OutItem, type OutLine, type Payable, type Proposal,
@@ -47,6 +48,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const allLoaded = useStore((s) => s.phase2Loaded && s.financeLoaded);
   const director = me?.role === 'director';
   const ansQ = useInvestorQuery(me ? `tally-out:${me.id}` : null, () => claimRequest<{ answers: OutAnswer[] }>('out_list'));
+  const inQ = useInvestorQuery(me ? `tally-in-other:${me.id}` : null, () => claimRequest<{ answers: InAnswer[]; receiptLines: string[] }>('oin_list'));
   const linesQ = useInvestorQuery(me ? `tally-lines:${me.id}` : null, async () => { const r = await loadLines(); return [...r.history, ...r.lines]; });
   const [month, setMonth] = useState(''), [pos, setPos] = useState(0);
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -549,8 +551,11 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
               const said = a.kind === 'car' ? '= ' + [...a.bills.map(label), ...a.adds.map((d) => `${carById.get(d.carId)?.plate ?? ''} · ${d.what} (to add)`), ...(a.overCents ? [a.overKind === 'customer' ? `${rm(a.overCents)} top up` : `${rm(a.overCents)} to get back`] : [])].join(' + ')
                 : a.kind === 'general' ? [a.group, a.note].filter(Boolean).join(' · ') : a.why;
               const bad = stale.get(a.id);
+              const backs = a.kind === 'general' && a.group === 'Deposit' ? (inQ.data?.answers ?? []).filter((i) => i.tieId === a.id && i.kind === 'deposit_back') : null;
+              const backC = backs ? backs.reduce((s, i) => s + i.cents, 0) : 0;
+              const backDay = backs?.length ? (linesQ.data ?? []).filter((y) => backs.some((i) => i.lineId === y.id)).map((y) => y.date).sort().pop() : undefined;
               return <div key={x.id} className={`tl-row${bad ? ' tl-bad' : ''}`}>
-                <span><b>{bad && <i className="tl-dot r" />}{who(x)} · {day(x.date)}</b><small>{said}</small>{bad && <small className="tl-badtxt">{bad.map(staleText).join(' · ')} · Undo and answer again</small>}</span>
+                <span><b>{bad && <i className="tl-dot r" />}{who(x)} · {day(x.date)}</b><small>{said}</small>{backs && <small className="tl-depst">{backC >= x.cents ? <><i className="tl-dot g" /> back ✓{backDay ? ' ' + day(backDay) : ''} · owes 0</> : backC > 0 ? <><i className="tl-dot o" /> {rm(x.cents - backC)} still to come back</> : <><i className="tl-dot o" /> waiting to come back</>}</small>}{bad && <small className="tl-badtxt">{bad.map(staleText).join(' · ')} · Undo and answer again</small>}</span>
                 <span className="tl-rowr"><span className="tl-a">{rm(x.cents)}</span>{director && <button type="button" className="tl-small" disabled={busy} onClick={() => void undo(a.id)}>Undo</button>}</span>
               </div>;
             })}

@@ -53,7 +53,6 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
   const answers = useMemo(() => inQ.data?.answers ?? [], [inQ.data]);
   const byLine = useMemo(() => new Map(answers.map((a) => [a.lineId, a])), [answers]);
   const receipt = useMemo(() => new Set(inQ.data?.receiptLines ?? []), [inQ.data]);
-  const ties = useMemo(() => openTies(outQ.data?.answers ?? [], answers), [outQ.data, answers]);
 
   const carRows = useMemo(() => cars.map((c) => ({ id: c.id, plate: (c.carPlate ?? '').toUpperCase(), name: [c.make, c.model, c.year].filter(Boolean).join(' ') })), [cars]);
   const carById = useMemo(() => new Map(carRows.map((c) => [c.id, c])), [carRows]);
@@ -74,6 +73,7 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
     lines.sort((a, b) => a.date.localeCompare(b.date) || (seq.get(a.id) ?? 0) - (seq.get(b.id) ?? 0));
     return { lines, all, drafts };
   }, [linesQ.data]);
+  const ties = useMemo(() => openTies(outQ.data?.answers ?? [], answers, (id) => all.get(id)?.cents), [outQ.data, answers, all]);
   const others = useMemo(() => lines.filter((l) => !receipt.has(l.id)), [lines, receipt]);
 
   const months = useMemo(() => outMonths(new Date().toISOString().slice(0, 10)), []);
@@ -117,6 +117,7 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
     if (!t) return '';
     const o = 'bills' in t ? t : tieOf(t.id);
     const ol = o ? all.get(o.lineId) : undefined;
+    if (o?.kind === 'general') return ['Deposit', ol ? rm(ol.cents) : '', ol ? day(ol.date) : '', ol ? who(ol) : '', o.note ?? ''].filter(Boolean).join(' · ');
     const b = o?.bills[0]?.id ?? '';
     const cid = b.startsWith('buy:') ? b.slice(4) : payCar.get(b);
     const plate = (cid && carById.get(cid)?.plate) || o?.adds[0] && carById.get(o.adds[0].carId)?.plate || '';
@@ -228,7 +229,7 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
           <h2>What was it?</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>
           {IN_SECTIONS.map(([name, rows]) => <div key={name || 'last'}>
             <p className="tl-sec">{name || ' '}</p>
-            <PickList rows={rows} value={kind} onPick={(v) => { setKind(v as InKind); setTieId(''); }} label={(v) => IN_LABEL[v as InKind]} />
+            <PickList rows={rows} value={kind} onPick={(v) => { setKind(v as InKind); const same = v === 'deposit_back' && l ? ties.filter((x) => x.kind === 'deposit' && x.openCents === l.cents) : []; setTieId(same.length === 1 ? same[0].id : ''); }} label={(v) => IN_LABEL[v as InKind]} />
           </div>)}
 
           {kind && mayHaveCar(kind) && <>
@@ -242,9 +243,9 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
           {moneyCar && <MoneyBox wait={moneyWait} rows={payRows} choice={choice} onPick={(v) => setChose({ key: mKey, v })} cents={l.cents} date={l.date} />}
 
           {kind && tieKind(kind) && <>
-            <p className="tl-lab">{kind === 'passed_on' ? 'Top up paid in' : 'Closes (if any)'}</p>
-            {myTies.length ? <PickList rows={myTies.map((t) => [t.id, `${rm(t.openCents)} open`])} value={tieId} onPick={(v) => setTieId(v === tieId && kind === 'refund' ? '' : v)} label={(v) => tieText(ties.find((t) => t.id === v))} />
-              : <p className="tl-m">{kind === 'passed_on' ? 'None open. In Money out, tick the car’s bills and pick Top up for the extra first.' : 'No “to get back” open. Save without one.'}</p>}
+            <p className="tl-lab">{kind === 'passed_on' ? 'Top up paid in' : kind === 'deposit_back' ? 'Which deposit came back?' : 'Closes (if any)'}</p>
+            {myTies.length ? <PickList rows={myTies.map((t) => [t.id, `${rm(t.openCents)} open`])} value={tieId} onPick={(v) => setTieId(v === tieId && kind !== 'passed_on' ? '' : v)} label={(v) => tieText(ties.find((t) => t.id === v))} />
+              : <p className="tl-m">{kind === 'passed_on' ? 'None open. In Money out, tick the car’s bills and pick Top up for the extra first.' : kind === 'deposit_back' ? 'No deposit waiting to come back. Save without one.' : 'No “to get back” open. Save without one.'}</p>}
           </>}
 
           <input className="tl-field tl-gap" placeholder={kind === 'other' ? 'What was it?' : 'Note (optional)'} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />

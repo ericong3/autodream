@@ -114,7 +114,7 @@ function validateIn(d){
  if(d.kind==='other'&&d.note===undefined)throw invalid('Say what it was.');
  if(d.carId!==undefined&&(!['customer_car','loan_payout','dealer_paid'].includes(d.kind)||typeof d.carId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(d.carId)))throw invalid('Pick the car again.');
  if(['customer_car','loan_payout'].includes(d.kind)&&d.carId===undefined)throw invalid('Pick the car.');
- if(d.tieId!==undefined&&(!['passed_on','refund'].includes(d.kind)||!uuid(d.tieId)))throw invalid('Reload the page.');
+ if(d.tieId!==undefined&&(!['passed_on','refund','deposit_back'].includes(d.kind)||!uuid(d.tieId)))throw invalid('Reload the page.');
  if(d.kind==='passed_on'&&d.tieId===undefined)throw invalid('Pick the money out it ties to.');
  // The car's money: link money already on the car, or add it as money received on the bank date.
  if(d.money!==undefined){

@@ -8,7 +8,7 @@ export type InAnswer = { id: string; lineId: string; kind: InKind; carId: string
 export type InLine = { id: string; date: string; cents: number; text: string; who?: string };
 export type InProposal = { kind: InKind; carId?: string; tieId?: string; note?: string; from: 'draft' | 'tie' };
 /** An open extra on a money-out answer: a top up (their money paid on with ours), or paid too much (to get back). */
-export type Tie = { id: string; kind: 'customer' | 'back'; openCents: number; outLineId: string };
+export type Tie = { id: string; kind: 'customer' | 'back' | 'deposit'; openCents: number; outLineId: string };
 
 export const IN_LABEL: Record<InKind, string> = {
   customer_car: 'Customer · car', passed_on: 'Top up', loan_payout: 'Loan payout', dealer_paid: 'Dealer paid us',
@@ -26,16 +26,22 @@ export const needsCar = (k: InKind) => k === 'customer_car' || k === 'loan_payou
 /** Kinds whose money goes on the car (Link money already there, or Add it). */
 export const carMoney = (k: InKind | '') => k === 'customer_car' || k === 'loan_payout' || k === 'dealer_paid';
 export const mayHaveCar = (k: InKind) => needsCar(k) || k === 'dealer_paid';
-export const tieKind = (k: InKind): 'customer' | 'back' | null => (k === 'passed_on' ? 'customer' : k === 'refund' ? 'back' : null);
+export const tieKind = (k: InKind): Tie['kind'] | null => (k === 'passed_on' ? 'customer' : k === 'refund' ? 'back' : k === 'deposit_back' ? 'deposit' : null);
 
 /** Money-out extras still open after the money in already tied to them. */
-export function openTies(outs: OutAnswer[], ins: InAnswer[]): Tie[] {
+export function openTies(outs: OutAnswer[], ins: InAnswer[], lineCents?: (lineId: string) => number | undefined): Tie[] {
   const took = new Map<string, number>();
   for (const a of ins) if (a.tieId) took.set(a.tieId, (took.get(a.tieId) ?? 0) + a.cents);
-  return outs.filter((o) => o.kind === 'car' && o.overCents > 0)
-    .map((o) => ({ id: o.id, kind: o.overKind ?? 'back', openCents: o.overCents - (took.get(o.id) ?? 0), outLineId: o.lineId } as Tie))
-    .filter((t) => t.openCents > 0);
+  const over = outs.filter((o) => o.kind === 'car' && o.overCents > 0)
+    .map((o) => ({ id: o.id, kind: o.overKind ?? 'back', openCents: o.overCents - (took.get(o.id) ?? 0), outLineId: o.lineId } as Tie));
+  // A money-out Deposit (General) waits for its Deposit back.
+  const deps = lineCents ? outs.filter((o) => o.kind === 'general' && o.group === 'Deposit')
+    .map((o) => ({ id: o.id, kind: 'deposit', openCents: (lineCents(o.lineId) ?? 0) - (took.get(o.id) ?? 0), outLineId: o.lineId } as Tie)) : [];
+  return [...over, ...deps].filter((t) => t.openCents > 0);
 }
+
+/** Money back on a money-out Deposit: cents back so far (Deposit back tied to it). */
+export const depositBack = (outId: string, ins: InAnswer[]) => ins.filter((a) => a.tieId === outId && a.kind === 'deposit_back').reduce((s, a) => s + a.cents, 0);
 
 /** Bank lines of this month still to answer: money in, not a salesman receipt, not answered here. */
 export function inQueue(lines: InLine[], skip: Set<string>, month: string): InLine[] {

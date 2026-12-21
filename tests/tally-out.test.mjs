@@ -216,3 +216,17 @@ test('a saved "to add" answer whose cost is already on the car gets the red warn
   const b = ans('b1', 'L2', 'car', [{ id: 'cost:m1', cents: 31800 }]);
   assert.equal(T.staleAnswers([a, b], new Map([[km.id, km]])).has('a1'), false);
 });
+
+test('Deposit back: a money-out Deposit waits until the money comes back, then owes 0', () => {
+  const dep = { ...ans('d1', 'O9', 'general', []), group: 'Deposit' }, rent = { ...ans('r1', 'O8', 'general', []), group: 'Rent' };
+  const cents = (id) => ({ O9: 500000, O8: 100000 })[id];
+  let ties = I.openTies([dep, rent], [], cents);
+  assert.deepEqual(ties.map((t) => [t.id, t.kind, t.openCents]), [['d1', 'deposit', 500000]], 'only the Deposit waits');
+  assert.equal(I.tieKind('deposit_back'), 'deposit');
+  const back = [{ id: 'i1', lineId: 'I9', kind: 'deposit_back', carId: null, tieId: 'd1', cents: 200000 }];
+  ties = I.openTies([dep], back, cents);
+  assert.equal(ties[0].openCents, 300000, 'part back');
+  assert.equal(I.depositBack('d1', back), 200000);
+  ties = I.openTies([dep], [...back, { ...back[0], id: 'i2', cents: 300000 }], cents);
+  assert.equal(ties.length, 0, 'all back: owes 0');
+});
