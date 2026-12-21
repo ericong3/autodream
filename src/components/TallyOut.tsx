@@ -525,7 +525,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
             <p className="tl-sec">{name || '\u00a0'}</p>
             <PickList rows={rows} value={why} onPick={setWhy} />
           </div>)}
-          <input className="tl-field tl-gap" placeholder={why === 'Other' ? 'What was it?' : why === 'Consignment costs' ? 'Which car? (plate)' : 'Note (optional)'} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+          <input className="tl-field tl-gap" placeholder={why === 'Other' ? 'What was it?' : why === 'Consignment costs' ? 'Which car? (plate)' : why === 'Car deposit' ? 'Which car? Seller?' : 'Note (optional)'} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
           {!proposal && <button type="button" className="tl-opt" onClick={() => open('no')}><span className="tl-ic">⋯</span><span><b>Other ways</b><small>Car · not sure yet</small></span></button>}
           {error && <p className="tl-err" role="alert">{error}</p>}
           <div className="tl-foot"><button type="button" className="tl-go" disabled={!why || (why === 'Other' && !note.trim()) || busy} onClick={() => void save(l, { kind: 'general', group: why, note, from: 'you' })}>{busy ? 'Saving…' : `Save${why ? ' · ' + why : ''}`}</button></div>
@@ -551,7 +551,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
               const said = a.kind === 'car' ? '= ' + [...a.bills.map(label), ...a.adds.map((d) => `${carById.get(d.carId)?.plate ?? ''} · ${d.what} (to add)`), ...(a.overCents ? [a.overKind === 'customer' ? `${rm(a.overCents)} top up` : `${rm(a.overCents)} to get back`] : [])].join(' + ')
                 : a.kind === 'general' ? [a.group, a.note].filter(Boolean).join(' · ') : a.why;
               const bad = stale.get(a.id);
-              const backs = a.kind === 'general' && a.group === 'Deposit' ? (inQ.data?.answers ?? []).filter((i) => i.tieId === a.id && i.kind === 'deposit_back') : null;
+              const backs = a.kind === 'general' && (a.group === 'Deposit' || a.group === 'Car deposit') ? (inQ.data?.answers ?? []).filter((i) => i.tieId === a.id && i.kind === 'deposit_back') : null;
               const backC = backs ? backs.reduce((s, i) => s + i.cents, 0) : 0;
               const backDay = backs?.length ? (linesQ.data ?? []).filter((y) => backs.some((i) => i.lineId === y.id)).map((y) => y.date).sort().pop() : undefined;
               return <div key={x.id} className={`tl-row${bad ? ' tl-bad' : ''}`}>

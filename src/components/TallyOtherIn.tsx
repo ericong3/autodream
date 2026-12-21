@@ -117,7 +117,7 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
     if (!t) return '';
     const o = 'bills' in t ? t : tieOf(t.id);
     const ol = o ? all.get(o.lineId) : undefined;
-    if (o?.kind === 'general') return ['Deposit', ol ? rm(ol.cents) : '', ol ? day(ol.date) : '', ol ? who(ol) : '', o.note ?? ''].filter(Boolean).join(' · ');
+    if (o?.kind === 'general') return [o.group ?? 'Deposit', ol ? rm(ol.cents) : '', ol ? day(ol.date) : '', ol ? who(ol) : '', o.note ?? ''].filter(Boolean).join(' · ');
     const b = o?.bills[0]?.id ?? '';
     const cid = b.startsWith('buy:') ? b.slice(4) : payCar.get(b);
     const plate = (cid && carById.get(cid)?.plate) || o?.adds[0] && carById.get(o.adds[0].carId)?.plate || '';

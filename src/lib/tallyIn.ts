@@ -34,8 +34,8 @@ export function openTies(outs: OutAnswer[], ins: InAnswer[], lineCents?: (lineId
   for (const a of ins) if (a.tieId) took.set(a.tieId, (took.get(a.tieId) ?? 0) + a.cents);
   const over = outs.filter((o) => o.kind === 'car' && o.overCents > 0)
     .map((o) => ({ id: o.id, kind: o.overKind ?? 'back', openCents: o.overCents - (took.get(o.id) ?? 0), outLineId: o.lineId } as Tie));
-  // A money-out Deposit (General) waits for its Deposit back.
-  const deps = lineCents ? outs.filter((o) => o.kind === 'general' && o.group === 'Deposit')
+  // A money-out Deposit or Car deposit (General) waits for its Deposit back.
+  const deps = lineCents ? outs.filter((o) => o.kind === 'general' && (o.group === 'Deposit' || o.group === 'Car deposit'))
     .map((o) => ({ id: o.id, kind: 'deposit', openCents: (lineCents(o.lineId) ?? 0) - (took.get(o.id) ?? 0), outLineId: o.lineId } as Tie)) : [];
   return [...over, ...deps].filter((t) => t.openCents > 0);
 }

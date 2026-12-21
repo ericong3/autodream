@@ -229,4 +229,6 @@ test('Deposit back: a money-out Deposit waits until the money comes back, then o
   assert.equal(I.depositBack('d1', back), 200000);
   ties = I.openTies([dep], [...back, { ...back[0], id: 'i2', cents: 300000 }], cents);
   assert.equal(ties.length, 0, 'all back: owes 0');
+  const car = { ...ans('cd1', 'O7', 'general', []), group: 'Car deposit' };
+  assert.deepEqual(I.openTies([car], [], () => 400000).map((t) => [t.id, t.kind]), [['cd1', 'deposit']], 'car deposit waits too');
 });
