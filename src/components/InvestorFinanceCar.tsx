@@ -358,6 +358,44 @@ export default function InvestorFinanceCar({ carId, actorId, mode, banks = [], o
 }
 
 // ── Forms ────────────────────────────────────────────────────────────────────
+// Investor car bills on the car page (Director / admin): the same bills and buttons as the investor account.
+export function InvestorCarBills({ carId, actorId, mode, onChanged }: { carId: string; actorId: string; mode: 'director' | 'admin'; onChanged?: () => void }) {
+  const query = useInvestorQuery<CarDetail>(`${actorId}:${carId}`, () => investorRequest<CarDetail>('car_snapshot', { carId }));
+  const list = useInvestorQuery<{ banks: Bank[] }>(mode === 'director' ? actorId : null, () => investorRequest<{ banks: Bank[] }>('list_profiles', {}));
+  const act = useInvestorAction(actorId);
+  const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
+  const car = query.data, banks = list.data?.banks ?? [];
+  const after = async (result: unknown) => { if (!result) return false; await query.reload(); onChanged?.(); return true; };
+  const mutate = async (slot: string, action: string, data: Record<string, unknown>, label: string) => after(await act.run(slot, action, data, label));
+  const retry = async (slot: string) => after(await act.retry(slot));
+  const errorBox = (slot: string) => <ActionErrorBox error={act.error} slot={slot} onRetry={() => void retry(slot)} onDismiss={act.clearError} />;
+  return <div className="space-y-2">
+    <LoadState loading={query.loading} error={query.error} onRetry={() => void query.reload()}>
+      {car && <>
+        {car.bills.length === 0 && <p className="text-sm text-gray-400">No investor bills yet.</p>}
+        {car.bills.map((bill) => (
+          <BillRow key={bill.id} bill={bill} actorId={actorId} carId={carId} mode={mode} banks={banks} busy={act.busy} seesProof
+            onApprove={() => void mutate(`approve:${carId}:${bill.id}`, 'approve_car_bill', { carId, billId: bill.id }, `Approve bill · ${bill.purpose}`)}
+            onVoid={(note) => void mutate(`void:${carId}:${bill.id}`, 'void_car_bill', { carId, billId: bill.id, note }, `Void bill · ${bill.purpose}`)}
+            onPay={(amountCents, pay) => setConfirm({
+              title: 'Record bill payment?', label: 'Record payment',
+              message: `Record ${formatCents(amountCents)} paid to ${bill.payee} on ${formatDay(pay.paidOn)}. ${CASH_NOTE}`,
+              go: () => void mutate(`pay:${carId}:${bill.id}`, 'pay_car_bill', { carId, billId: bill.id, amountCents, ...pay, bankReference: pay.bankReference.trim() }, `Bill payment · ${bill.purpose}`),
+            })}
+            onUploaded={() => void query.reload()}
+            errorBox={errorBox} />
+        ))}
+        {car.state !== 'settled' && <>
+          <AddBill busy={act.busy === `bill:${carId}`} onSubmit={(bill) => mutate(`bill:${carId}`, 'add_car_bill', { carId, ...bill }, `New bill · ${bill.purpose}`)} />
+          {errorBox(`bill:${carId}`)}
+        </>}
+        <PendingSaves pending={act.pending.filter((p) => p.slot.includes(`:${carId}`))} busy={act.busy} onRetry={(s) => void retry(s)} onDiscard={act.discard} />
+      </>}
+    </LoadState>
+    <CashConfirm confirm={confirm} onClose={() => setConfirm(null)} />
+  </div>;
+}
+
 const beforeOpening = (banks: Bank[], pay: BankPayment) => { const b = banks.find((x) => x.id === pay.bankAccountId); return !!b && /^\d{4}-\d{2}-\d{2}$/.test(pay.paidOn) && pay.paidOn < b.openingDate; };
 
 function ChangeShare({ current, busy, onSubmit }: { current: number; busy: boolean; onSubmit: (bp: number, note: string) => void }) {

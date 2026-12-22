@@ -1,4 +1,4 @@
-import { Fragment, cloneElement, isValidElement, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { Fragment, Suspense, cloneElement, isValidElement, lazy, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Camera, Car as CarIcon, Check, ChevronRight, Download, FileText } from 'lucide-react';
 import type { Car, Payment } from '../types';
@@ -11,6 +11,7 @@ import { moneyRequest, type MoneyEntry } from '../lib/moneyReceived';
 import { claimRequest } from '../lib/paymentClaims';
 import CarMoneyTab from './CarMoneyTab';
 import CarPaperwork from './CarPaperwork';
+const InvestorCarBills = lazy(() => import('./InvestorFinanceCar').then((m) => ({ default: m.InvestorCarBills })));
 import { pieceTrail } from '../lib/tallyIn';
 import type { InAnswer } from '../lib/tallyIn';
 import { loadCarCases, todoRequest, type CarCase, type DocTodoList } from '../lib/docTodo';
@@ -587,7 +588,11 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                       className="cs-tab">{label}</button>)}
                 </div>
                 {filter === 'money' ? <CarMoneyTab car={car} actorId={actorId} /> : <>
-                {list.length === 0 && <p className="text-sm text-gray-400">{filter === 'pay' ? 'Nothing to pay.' : 'Nothing here yet.'}</p>}
+                {car.investorFunded && (director || role === 'admin') && <div className="cs-row space-y-2">
+                  <p className="text-sm font-semibold text-gray-200">Investor car · bills</p>
+                  <Suspense fallback={<p className="text-sm text-gray-400">Loading…</p>}><InvestorCarBills carId={car.id} actorId={actorId} mode={director ? 'director' : 'admin'} /></Suspense>
+                </div>}
+                {list.length === 0 && !car.investorFunded && <p className="text-sm text-gray-400">{filter === 'pay' ? 'Nothing to pay.' : 'Nothing here yet.'}</p>}
                 {CATS.map((cat) => {
                   const xs = list.filter((i) => i.cat === cat); if (!xs.length) return null;
                   const open = billOpen[cat] ?? true;
