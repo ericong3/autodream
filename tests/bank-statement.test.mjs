@@ -60,3 +60,12 @@ test('a top up shows the money-out line it is tied to', () => {
   assert.equal(r.linked, 'VNT5639');
   assert.match(r.trail.at(-1).text, /2026-01-14 · −RM 5,000\.00 · Buy car · VNT5639/);
 });
+
+test('a bill paid less than its total says how much is left', () => {
+  const ls = [{ id: 'o1', date: '2026-02-04', cents: -212000, text: 'MIN SHIN' }];
+  const pays = [{ id: 'r1', type: 'repair', status: 'pending', amount: 2200, carId: 'c1', recipientName: 'Min Shin' }];
+  const outs2 = [{ id: 'oa', lineId: 'o1', kind: 'car', bills: [{ id: 'r1', cents: 212000 }], adds: [], overCents: 0, group: null, note: null, why: null }];
+  const [r] = B.statementRows({ lines: ls, outs: outs2, ins: [], marks: [], claims: [], payments: pays, cars });
+  assert.equal(r.state, 'open');
+  assert.match(r.why, /bill RM 2,200\.00 · RM 80\.00 left/);
+});

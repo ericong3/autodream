@@ -78,9 +78,10 @@ export function statementRows(o: {
           else {
             const over = (used.get(b.id) ?? 0) > Math.round(Math.abs(p.amount) * 100);
             const paid = p.status === 'transferred';
+            const left = Math.round(Math.abs(p.amount) * 100) - (used.get(b.id) ?? 0);
             const word = (p.id.startsWith('intro-') ? 'Introducer comm.' : WORD[p.type]) ?? p.type;
             const plate = plateOf(p.carId);
-            s = { k: 'Bill', text: `${word}${p.recipientName ? ' · ' + p.recipientName : ''}${plate ? ' · ' + plate : ''} · ${rm(b.cents)}${over ? ' · bill now ' + rm(Math.round(Math.abs(p.amount) * 100)) : paid ? ' · paid' : ' · not marked paid'}`,
+            s = { k: 'Bill', text: `${word}${p.recipientName ? ' · ' + p.recipientName : ''}${plate ? ' · ' + plate : ''} · ${rm(b.cents)}${over ? ' · bill now ' + rm(Math.round(Math.abs(p.amount) * 100)) : paid ? ' · paid' : left > 0 && (used.get(b.id) ?? 0) > 0 ? ' · bill ' + rm(Math.round(Math.abs(p.amount) * 100)) + ' · ' + rm(left) + ' left' : ' · not marked paid'}`,
               state: over ? 'problem' : paid ? 'ok' : 'open', carId: p.carId };
             words.push(word); links.push(plate || p.recipientName || '');
           }
