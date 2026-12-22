@@ -106,7 +106,8 @@ end $$;
 create or replace function public.director_pay_line_guard() returns trigger language plpgsql security definer set search_path=public,pg_temp as $$
 declare paid boolean := old.status = 'transferred';
 begin
- if not exists(select 1 from director_fees f where f.payment_id = old.id and f.confirmed_at is not null) then return old; end if;
+ -- Kept from 12 Dec (director allowance): the allowance line is guarded too.
+ if not exists(select 1 from director_fees f where (f.payment_id = old.id or f.allowance_payment_id = old.id) and f.confirmed_at is not null) then return old; end if;
  if not paid then paid := exists(select 1 from uc_company_bank_allocations a where a.payment_id = old.id)
    or exists(select 1 from uc_tally_out_pays x where x.payment_id = old.id and x.undone_at is null); end if;
  if paid then raise exception 'DIRECTOR_PAY_PAID'; end if;
@@ -118,4 +119,5 @@ notify pgrst, 'reload schema';
 commit;
 
 -- Check: should say true.
-select 'tally pay staff' as what, pg_get_functiondef('public.uc_tally_out_pay(uuid,text)'::regprocedure) like '%ONE_PERSON_PER_LINE%' as ok;
+select 'tally pay staff' as what, pg_get_functiondef('public.uc_tally_out_pay(uuid,text)'::regprocedure) like '%ONE_PERSON_PER_LINE%'
+ and pg_get_functiondef('public.director_pay_line_guard()'::regprocedure) like '%allowance_payment_id%' as ok;
