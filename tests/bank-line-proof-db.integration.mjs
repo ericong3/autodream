@@ -41,7 +41,9 @@ try{
  await db.exec("insert into uc_tally_in(line_id,kind,car_id,cents,marked_by) values('L2','loan_payout','c1',2800000,'d')");
  await db.exec("set session_replication_role=origin");
  l=await loan();assert.equal(l.needReceipt,false,'loan bank line = no slip');assert.equal(l.needInvoice,true,'summary still asked');
- const todo=(await db.query("select prosrc from pg_proc where proname='uc_doc_todo_before_cases'")).rows[0].prosrc;
- assert.match(todo,/m\.slip_at is null and not uc_bank_line_money\(m\.id\)/);
+  const r3=await db.exec(readFileSync(new URL('20261222010000_no_slip_asks.sql',dir),'utf8'));
+ assert.equal(r3.at(-1).rows[0].ok,true,'no slip asks check');
+ x=await item();assert.equal(x.needReceipt,false,'no slip asked at all');assert.equal(x.needInvoice,true,'invoice still asked');
+ l=await loan();assert.equal(l.needReceipt,false);assert.equal(l.needInvoice,true,'loan summary still asked');
  console.log('PASS bank line is proof: slip not asked when a bank line is linked; invoice still asked; Undo brings it back');
 }finally{await db.close();}
