@@ -49,7 +49,6 @@ const DIRECTOR_PRIMARY = [
 ];
 const DIRECTOR_MORE = [
   { to: '/finance',         icon: TrendingUp,    label: 'Accounting'   },
-  { to: '/bank-statement',  icon: Landmark,      label: 'Bank statement' },
   { to: '/bank-check',      icon: Landmark,      label: 'Bank check'   },
   { to: '/team',            icon: UsersRound,    label: 'Team' },
   ...(import.meta.env.VITE_INVESTOR_FINANCE==='1'?[{ to: '/investor-finance', icon: Briefcase, label: 'Investor accounts' },{ to: '/dealer-accounts', icon: Briefcase, label: 'Dealer accounts' }]:[]),

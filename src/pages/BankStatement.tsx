@@ -16,7 +16,7 @@ const day = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-MY',
 const monthName = (m: string) => new Date(m + '-01T00:00:00').toLocaleDateString('en-MY', { month: 'short', year: '2-digit' });
 type Filter = 'all' | 'open' | 'problem';
 
-export default function BankStatement() {
+export default function BankStatement({ embedded = false }: { embedded?: boolean }) {
   const me = useStore((s) => s.currentUser);
   const cars = useStore((s) => s.cars), payments = useStore((s) => s.payments), repairs = useStore((s) => s.repairs);
   const loaded = useStore((s) => s.phase2Loaded && s.financeLoaded);
@@ -54,7 +54,7 @@ export default function BankStatement() {
 
   return (
     <div className="bs">
-      <h1>Bank statement</h1>
+      {!embedded && <h1>Bank statement</h1>}
       {error ? <p className="bs-err">Could not load. Refresh the page.</p> : loading ? <p className="bs-empty">Loading…</p> : !rows.length ? <p className="bs-empty">No bank lines yet.</p> : (
         <div className="bs-glass">
           <div className="bs-bar">

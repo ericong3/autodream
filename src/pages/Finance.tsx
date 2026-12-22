@@ -1,7 +1,8 @@
 // Accounting (Director only): five screens in plain words. They read the books
 // and show them; only the folded repair tools and the existing pay, record and
 // void actions change anything.
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
+const BankStatement = lazy(() => import('./BankStatement'));
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { isMonth, useUrlState } from '../hooks/useUrlState';
@@ -26,10 +27,10 @@ import TallyOut from '../components/TallyOut';
 import TallyOtherIn from '../components/TallyOtherIn';
 import GeneralExpenses from '../components/GeneralExpenses';
 
-type Tab = 'check' | 'overview' | 'payments' | 'general' | 'banks' | 'balance_sheet' | 'ledger';
+type Tab = 'check' | 'statement' | 'overview' | 'payments' | 'general' | 'banks' | 'balance_sheet' | 'ledger';
 const TABS: { key: Tab; label: string }[] = [
   // To check: the salesmen's payments, one car at a time (Director, bank payments on).
-  ...(companyBankPaymentsEnabled ? [{ key: 'check' as const, label: 'To check' }] : []),
+  ...(companyBankPaymentsEnabled ? [{ key: 'check' as const, label: 'To check' }, { key: 'statement' as const, label: 'Bank statement' }] : []),
   { key: 'overview', label: 'This month' },
   { key: 'payments', label: 'Bills and money due' },
   // General expenses: money out that was not for a car, month by month (from Tally, Director).
@@ -57,7 +58,7 @@ export default function Finance() {
   const asked = params.get('tab') as Tab | null;
   // Opens on To check for the Director; others (and when it is off) on This month.
   const home: Tab = isDirector && TABS.some((t) => t.key === 'check') ? 'check' : 'overview';
-  const tab: Tab = asked && TABS.some((t) => t.key === asked) && (asked !== 'check' || home === 'check') ? asked : home;
+  const tab: Tab = asked && TABS.some((t) => t.key === asked) && ((asked !== 'check' && asked !== 'statement') || home === 'check') ? asked : home;
   const [paymentsStart, setPaymentsStart] = useState<'documents' | 'deletes' | undefined>();
   const [problem, setProblem] = useState<EntryProblem>('');
   const go = (next: Tab, opts: { start?: 'documents' | 'deletes'; problem?: EntryProblem } = {}) => {
@@ -119,7 +120,7 @@ export default function Finance() {
       </header>
 
       <nav aria-label="Accounting sections" className="flex items-end gap-x-7 border-b border-[#2A2316] overflow-x-auto whitespace-nowrap">
-        {TABS.filter((t) => t.key !== 'check' || home === 'check').map((t) => {
+        {TABS.filter((t) => (t.key !== 'check' && t.key !== 'statement') || home === 'check').map((t) => {
           const on = t.key === tab;
           return (
             <button key={t.key} type="button" aria-current={on ? 'page' : undefined} onClick={() => go(t.key)}
@@ -150,6 +151,7 @@ export default function Finance() {
         />
       )}
 
+      {tab === 'statement' && <Suspense fallback={<p className="text-white/60 py-8">Loading…</p>}><BankStatement embedded /></Suspense>}
       {tab === 'general' && <GeneralExpenses onTally={() => setParams((previous) => { const p = new URLSearchParams(previous); p.set('tab', 'check'); p.set('see', 'tally-out'); return p; })} />}
       {tab === 'payments' && <Payments key={paymentsStart ?? 'bills'} embedded start={paymentsStart} />}
 

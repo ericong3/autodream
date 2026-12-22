@@ -43,7 +43,6 @@ const directorItems: NavItem[] = [
 
 const directorBottomItems: NavItem[] = [
   { to: '/finance',    icon: TrendingUp,    label: 'Accounting'    },
-  { to: '/bank-statement', icon: Landmark,  label: 'Bank statement' },
   { to: '/bank-check', icon: Landmark,      label: 'Bank check'    },
   { to: '/payroll',    icon: PiggyBank,     label: 'Payroll'       },
   { to: '/team',       icon: UsersRound,    label: 'Team'  },
