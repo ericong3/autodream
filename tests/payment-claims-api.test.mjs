@@ -8,7 +8,7 @@ const PNG=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]);
 function fixture(role){
  const user={id:'private-user',username:'staff',name:'Sample',password:bcrypt.hashSync('sample-password',4),role,business_access:role==='director'?'both':'used_car',enabled:true,registration_status:'active'};
  const sessions=new Map(),calls=[],uploads=[],limits=[];
- const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},car_money:{carId:'car-1',owed:[],money:[]},gaps:{cars:[]},bank_money:{money:[]},tally:{claims:[],marks:[]},tally_mark:{mark:{kind:'same'}},tally_undo:{undone:true},out_list:{answers:[]},out_mark:{answer:{kind:'car'}},out_undo:{undone:true},oin_list:{answers:[],receiptLines:[]},oin_mark:{answer:{kind:'director_in'}},oin_undo:{undone:true},tally_reject:{mark:{kind:'reject'}},gap_answer:{carId:'car-1',answer:{kind:'remind'}},gap_undo:{carId:'car-1',undone:true},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
+ const results={submit_check:{ok:true},submit:{claim:{id:claimId,state:'waiting'}},mine:{cars:[]},waiting:{claims:[]},list:{claims:[]},confirm:{claim:{id:claimId,state:'confirmed'}},send_back:{claim:{id:claimId,state:'sent_back'}},undo:{claim:{id:claimId,state:'waiting'}},car_money:{carId:'car-1',owed:[],money:[]},gaps:{cars:[]},bank_money:{money:[]},tally:{claims:[],marks:[]},tally_mark:{mark:{kind:'same'}},tally_undo:{undone:true},out_list:{answers:[]},out_mark:{answer:{kind:'car'}},out_undo:{undone:true},bill_amount:{change:{id:'x'}},bill_changes:{changes:[]},oin_list:{answers:[],receiptLines:[]},oin_mark:{answer:{kind:'director_in'}},oin_undo:{undone:true},tally_reject:{mark:{kind:'reject'}},gap_answer:{carId:'car-1',answer:{kind:'remind'}},gap_undo:{carId:'car-1',undone:true},slip_read:{path:'payment-claims/car-1/x.png',fileName:'slip.png'}};
  const refuse={};
  const repo={findUserByUsername:async()=>user,findUserById:async()=>user,createSession:async s=>sessions.set(s.tokenHash,s),findSession:async h=>sessions.get(h),touchSession:async()=>{},deleteSession:async h=>sessions.delete(h),deleteExpiredSessions:async()=>{},
   throttleHit:async(key,count,windowSeconds)=>{limits.push({key,count,windowSeconds});return {allowed:true};},throttleClear:async()=>{},
@@ -288,4 +288,18 @@ test('Tally other money in: Director answers, admin reads, salesman blocked; pas
  assert.match(sql,/uc_tally_in_one on public\.uc_tally_in\(line_id\) where undone_at is null/,'one answer per bank line');
  assert.match(sql,/HAS_MONEY_IN/,'undo money out only after the money in tied to it');
  assert.doesNotMatch(sql,/update bank_transactions|insert into bank_transactions|journal/i,'answers only');
+});
+test('bill amount change: Director only, a reason, goes to the bill amount function; the log is a read',async()=>{
+ const a=fixture('admin'),ac=await a.login();
+ assert.equal((await a.call({scope,action:'bill_amount',paymentId:'rp1',amountCents:212000,reason:'Discount'},ac)).status,403);
+ assert.equal((await a.call({scope,action:'bill_changes',carId:'car-1'},ac)).status,403);
+ const d=fixture('director'),dc=await d.login();
+ for(const bad of [{amountCents:-1},{amountCents:1.5},{reason:'x'},{reason:'x'.repeat(301)},{paymentId:'bad id'}])
+  assert.equal((await d.call({scope,action:'bill_amount',paymentId:'rp1',amountCents:212000,reason:'Discount',...bad},dc)).status,400,JSON.stringify(bad));
+ assert.equal(d.calls.length,0);
+ assert.equal((await d.call({scope,action:'bill_amount',paymentId:'rp1',amountCents:212000,reason:'Discount RM 80'},dc)).status,200);
+ assert.equal(d.calls.at(-1).fn,'uc_bill_amount_action');assert.deepEqual(d.calls.at(-1).args.p_data,{paymentId:'rp1',amountCents:212000,reason:'Discount RM 80'});
+ d.limits.length=0;assert.equal((await d.call({scope,action:'bill_changes',carId:'car-1'},dc)).status,200);
+ assert.equal(d.limits.find(l=>l.key.startsWith('claims:')).count,600,'the log is a read');
+ assert.equal(claimError({message:'LESS_THAN_PAID'}).message,'The bank already paid more than that. Enter at least what was paid.');
 });

@@ -12,9 +12,10 @@ const BODY_MAX=4096,UPLOAD_BODY_MAX=2_100_000;
 export const FIELDS={submit:['carId','piece','amountCents','paidOn','method','note','requestId','fileName','mimeType','base64'],mine:[],waiting:[],list:['carId'],car_money:['carId'],
  gaps:[],bank_money:[],tally:[],tally_mark:['claimId','kind','lineId','lineIds','why'],tally_undo:['id'],tally_reject:['claimId','reason'],gap_answer:['carId','kind','note','leftCents'],gap_undo:['carId'],
  out_list:[],out_mark:['lineId','kind','bills','adds','overCents','overKind','group','note','why','tieInId'],out_undo:['id'],
+ bill_amount:['paymentId','amountCents','reason'],bill_changes:['carId'],
  oin_list:[],oin_mark:['lineId','kind','carId','tieId','note','why','money'],oin_undo:['id'],
  confirm:['id','bankAccountId','bankReference','receivedOn'],send_back:['id','reason'],undo:['id','reason'],open_slip:['id']};
-const READ_ONLY=new Set(['mine','waiting','list','open_slip','car_money','gaps','bank_money','tally','out_list','oin_list']);
+const READ_ONLY=new Set(['mine','waiting','list','open_slip','car_money','gaps','bank_money','tally','out_list','oin_list','bill_changes']);
 const OUT_BODY_MAX=16000;
 const GAP_SHORT=['remind','monthly','deal'],GAP_OVER=['slip','deal','refund','keep'];
 const PIECES=['deposit','down','balance','other'],METHODS=['transfer','card','cash'];
@@ -67,6 +68,11 @@ const ERRORS={
  CLAIM_NOT_APPROVED:[409,'That staff claim is not checked yet. Check it first.'],
  PAYMENT_EXCEEDS_BALANCE:[409,'That bill is already paid. Reload the page.'],
  BANK_PAYMENT_IMMUTABLE:[409,'That bill was also paid another way, so this cannot be undone here.'],
+ BILL_TYPE_NOT_ALLOWED:[409,'Only a repair or car cost bill can be changed here.'],
+ BILL_OWN_PAGE:[409,'This bill is changed on its own page (investor, dealer or corrected bill).'],
+ BILL_ALREADY_PAID:[409,'This bill is already paid. It cannot be changed.'],
+ LESS_THAN_PAID:[409,'The bank already paid more than that. Enter at least what was paid.'],
+ NO_CHANGE:[409,'That is the same amount.'],
 };
 export function claimError(error){
  const message=String(error?.message??'');
@@ -77,7 +83,7 @@ export function claimError(error){
 }
 async function call(ctx,actor,action,data){
  let out;
- try{out=await ctx.repo.rpc(action.startsWith('out_')?'uc_tally_out_action':action.startsWith('oin_')?'uc_tally_in_action':'uc_payment_claim_action',{p_actor:actor,p_action:action,p_data:data});}
+ try{out=await ctx.repo.rpc(action.startsWith('out_')?'uc_tally_out_action':action.startsWith('oin_')?'uc_tally_in_action':action.startsWith('bill_')?'uc_bill_amount_action':'uc_payment_claim_action',{p_actor:actor,p_action:action,p_data:data});}
  catch{throw new ApiError(503,'UNAVAILABLE','Could not confirm the save. Try again.');}
  if(out?.error)throw claimError(out.error);
  return out?.data;
@@ -131,7 +137,7 @@ export function validateClaim(user,action,data){
  if(['submit','mine'].includes(action)&&!salesman)throw new ApiError(403,'FORBIDDEN','Only the salesman keys customer payments.');
  if(['confirm','send_back','undo'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director confirms payments.');
  if(['tally_mark','tally_undo','tally_reject'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director answers this.');
- if(['gap_answer','gap_undo','out_mark','out_undo','oin_mark','oin_undo'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director answers this.');
+ if(['gap_answer','gap_undo','out_mark','out_undo','oin_mark','oin_undo','bill_amount','bill_changes'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director answers this.');
  if(['waiting','list','car_money','gaps','bank_money','tally','out_list','oin_list'].includes(action)&&!['director','admin'].includes(user.role))throw new ApiError(403,'FORBIDDEN','Only the Director or admin can see this.');
  if(action==='open_slip'&&!['director','admin','salesperson'].includes(user.role))throw new ApiError(403,'FORBIDDEN','You cannot open this slip.');
  if(action==='submit'){
@@ -145,7 +151,12 @@ export function validateClaim(user,action,data){
   if(!['image/png','image/jpeg','application/pdf'].includes(data.mimeType))throw invalid('Upload a PNG, JPG or PDF.');
   return {...data,fileName:cleanFileName(data.fileName)};
  }
- if(['list','car_money','gap_answer','gap_undo'].includes(action)&&(typeof data.carId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(data.carId)))throw invalid('Open the car again.');
+ if(action==='bill_amount'){
+  if(typeof data.paymentId!=='string'||!/^[A-Za-z0-9_:-]{1,180}$/.test(data.paymentId))throw invalid('Reload the page.');
+  if(!Number.isSafeInteger(data.amountCents)||data.amountCents<0||data.amountCents>99999999999)throw invalid('Enter the new amount.');
+  if(typeof data.reason!=='string'||data.reason.trim().length<3||data.reason.length>300)throw invalid('Say why (a few words).');
+ }
+ if(['list','car_money','gap_answer','gap_undo','bill_changes'].includes(action)&&(typeof data.carId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(data.carId)))throw invalid('Open the car again.');
  if(action==='gap_answer'){
   if(!Number.isSafeInteger(data.leftCents)||data.leftCents===0||Math.abs(data.leftCents)>99999999999)throw invalid('Reload the page.');
   if(!(data.leftCents>0?GAP_SHORT:GAP_OVER).includes(data.kind))throw invalid('Choose an answer.');

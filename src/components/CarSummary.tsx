@@ -26,6 +26,7 @@ import { getCommissionMonth, getSourcingMonth } from '../utils/generatePayments'
 import { onPayslip } from '../utils/payrollMonth';
 import CompanyBankPaymentDialog from './CompanyBankPaymentDialog';
 import CompanyPaymentDocuments from './CompanyPaymentDocuments';
+import { BillChangesLog, ChangeAmountDialog, canChangeAmount } from './BillAmountChange';
 import { coverMoneyOwed, moneyInCheck, phoneLink, type Buyer, type DealerSale, type MoneyDeal, type MoneyPiece, type RepairDetail } from '../lib/soldCarPage';
 import './carSummary.css';
 
@@ -112,6 +113,8 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const [recording, setRecording] = useState<{ amountCents?: number; note?: string; loan?: LoanContext } | null>(null);
   const [paying, setPaying] = useState<Payment | null>(null);
   const [docs, setDocs] = useState<string | null>(null);
+  const [changeBill, setChangeBill] = useState<Payment | null>(null);
+  const [changeTick, setChangeTick] = useState(0);
   const [moneyTab, setMoneyTab] = useState<'profit' | 'deal'>('profit');
   const [billOpen, setBillOpen] = useState<Record<string, boolean>>({ paid: false });
 
@@ -368,7 +371,8 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
       : !paid && director && !needsPanel ? <button type="button" className="cs-btn-gold !min-h-[36px] !px-4" onClick={() => setPaying(p)}>Pay</button>
       : adminMain ? <button type="button" className={`${ghostBtn} min-h-[36px]`} onClick={() => setDocs(p.id)}>{docWord}</button> : null;
     const dealerFix = director && !!car.consignmentFinanceOpen && !!dealerPanel && (p.type === 'repair' || p.type === 'misc_cost');
-    const items: MenuItem[] = [...((director || admin) && !adminMain ? [{ label: docWord, run: () => setDocs(p.id) }] : []), ...(dealerFix ? [{ label: 'Correct bill', run: () => { setFixBill({ id: p.id, n: Date.now() }); setView('dealer'); } }] : []), ...(x ? costMenu(x) : [])];
+    const ownCar = !car.investorFunded && !car.investorId && !car.consignment;
+    const items: MenuItem[] = [...((director || admin) && !adminMain ? [{ label: docWord, run: () => setDocs(p.id) }] : []), ...(director && !paid && canChangeAmount(p, !ownCar) ? [{ label: 'Change amount', run: () => setChangeBill(p) }] : []), ...(dealerFix ? [{ label: 'Correct bill', run: () => { setFixBill({ id: p.id, n: Date.now() }); setView('dealer'); } }] : []), ...(x ? costMenu(x) : [])];
     const extra = needsPanel && !paid ? <div className="flex flex-wrap items-center gap-2">
       {(director || admin) ? <select aria-label="Which panel" className="input rounded-lg px-2 py-2 text-sm min-w-0 flex-1 sm:max-w-md" value="" onChange={(e) => void choosePanel(p, e.target.value)}>
         <option value="">Choose the panel who opened the insurance…</option>
@@ -615,6 +619,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                   </div>;
                 })}
                 {filter === 'all' && oldItems.length > 0 && <p className="text-xs text-gray-500">Not in Payments · old costs, usually paid outside the app.</p>}
+                {director && <BillChangesLog carId={car.id} tick={changeTick} nameOf={(id) => { const p = payments.find((x) => x.id === id); return p ? (p.recipientName || words(p.type)) : 'Bill'; }} />}
                 </>}
               </div>;
             })()}
@@ -817,6 +822,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
       <div className="cs-orbs" aria-hidden="true"><span className="cs-orb cs-orb-gold" /><span className="cs-orb cs-orb-steel" /></div>
       {recording && <RecordMoney car={car} actorId={actorId} defaultAmountCents={recording.amountCents} defaultNote={recording.note} loan={recording.loan} onClose={() => setRecording(null)} onSaved={reload} />}
       {paying && <CompanyBankPaymentDialog key={actorId + ':' + paying.id} payments={[paying]} actorId={actorId} onClose={() => { setPaying(null); reload(); }} />}
+      {changeBill && <ChangeAmountDialog key={changeBill.id} bill={changeBill} actorId={actorId} paidCents={Math.max(0, cents(changeBill.amount) - paymentBalanceCents(changeBill))} onClose={(changed) => { setChangeBill(null); if (changed) { setChangeTick((n) => n + 1); reload(); } }} />}
       {docs && <CompanyPaymentDocuments paymentId={docs} onClose={() => { setDocs(null); reload(); }} />}
     </div>
   );
