@@ -2,7 +2,8 @@
 -- Bank lines answered in Tally BEFORE that SQL: the pay was only linked, still "to pay".
 -- Each one is now paid on its bank date, exactly like a new answer.
 -- Skipped (Eric, 22 Dec): Brandon Goh; a line with two different people (Fafa + Nurfaziera, 5 Jul);
--- a line that also has a car cost (to stop the cost being booked twice). Sammy Voon = VOON WU HAN.
+-- a line that also has a car cost (to stop the cost being booked twice). Sammy Voon = VOON WU HAN
+-- (the name is saved as 'Sammy Voon ' with a space on some pay). Safe to run again: only what is still to pay.
 begin;
 drop table if exists pg_temp.tally_catchup;
 create temp table tally_catchup(bank_date date, bank_amount numeric, people text, result text);
@@ -14,7 +15,7 @@ begin
    string_agg(distinct p.recipient_name, ' + ') as people,
    bool_or(p.recipient_name ilike '%brandon%') as brandon,
    bool_or((b->>'id') like '%:%') as has_cost,
-   count(distinct case when p.recipient_name in ('Sammy Voon','VOON WU HAN') then 'voon' else p.recipient_name end) as n_people
+   count(distinct case when upper(trim(p.recipient_name)) in ('SAMMY VOON','VOON WU HAN') then 'voon' else trim(p.recipient_name) end) as n_people
   from uc_tally_out t
   join bank_transactions l on l.id=t.line_id
   cross join lateral jsonb_array_elements(t.bills) b

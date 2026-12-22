@@ -21,7 +21,7 @@ try{
  await db.exec('set session_replication_role=replica');
  await db.exec(`insert into cars(id,make,model,year,status,car_plate,misc_costs) values('c1','Toyota','Vios',2020,'delivered','QS1','[{"id":"m1","description":"Polish","amount":50}]')`);
  await db.exec(`insert into payments(id,type,status,amount,car_id,recipient_type,recipient_id,recipient_name,created_at) values
-  ('a1','salary','pending',1700,null,'user','s','VOON WU HAN','2026-07-30'),('a2','salesman_commission','pending',1500,'c1','user','s','Sammy Voon','2026-07-30'),
+  ('a1','salary','pending',1700,null,'user','s','VOON WU HAN','2026-07-30'),('a2','salesman_commission','pending',1500,'c1','user','s','Sammy Voon ','2026-07-30'),
   ('b1','salesman_commission','pending',1000,'c1','user','b','Brandon Goh','2026-05-30'),
   ('f1','salesman_commission','pending',1000,'c1','user','f','Fafa Ho','2026-07-01'),('f2','salesman_commission','pending',1500,'c1','user','s','Nurfaziera','2026-07-01'),
   ('k1','salary','pending',500,null,'user','f','Fafa Ho','2026-06-30')`);
