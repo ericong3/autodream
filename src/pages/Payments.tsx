@@ -930,7 +930,7 @@ export default function Payments({ embedded, start }: PaymentsProps) {
     // The total still counts staff pay owed (paid on Payroll), so it is unchanged.
     { key: 'to_pay', title: 'Not paid', value: formatRM(sinceFromTotal + staffSinceFromCents / 100), note:`${unpaidSinceFrom.length.toLocaleString('en-MY')} bills since ${fromDay}, ${payeeCount} payees`, icon: 'notyet' },
     { key: 'transferred', title: `Paid in ${monthName(nowMonth)}`, value: formatRM(paidNow.reduce((s, g) => s + g.cents, 0) / 100), note: `${paidNow.length} payments, ${paidNow.reduce((s, g) => s + g.bills.length, 0)} bills`, icon: 'done' },
-    ...(canSeeDocs ? [{ key: 'documents' as const, title: 'Missing a document', value: missingQ.data ? `${missingQ.data.total.toLocaleString('en-MY')} bills` : missingQ.error ? 'Open list' : '…', note: 'No invoice or no slip yet', icon: 'missing' as const }] : []),
+    ...(canSeeDocs ? [{ key: 'documents' as const, title: 'Missing a document', value: missingQ.data ? `${missingQ.data.total.toLocaleString('en-MY')} bills` : missingQ.error ? 'Open list' : '…', note: 'No invoice yet', icon: 'missing' as const }] : []),
     { key: 'to_collect', title: 'Owed to us', value: formatRM(toCollectTotal), note: `${pendingInbound.length} amounts to collect`, icon: 'owed' },
   ];
   const pickTab = (key: StatusTab) => {

@@ -154,7 +154,7 @@ export default function AccountingEntries({ entries, accounts, payments, cars, d
           </label>
           <div role="group" aria-label="Problems" className="flex flex-wrap gap-2">
             {gapRows > 0 && <ProblemChip on={problem === 'gap'} onClick={() => pickProblem('gap')} tone="no" label={`Doesn't add up ${gapRows}`} />}
-            <ProblemChip on={problem === 'papers'} onClick={() => pickProblem('papers')} tone="no" label={`Missing invoice or slip ${count('papers')}`} />
+            <ProblemChip on={problem === 'papers'} onClick={() => pickProblem('papers')} tone="no" label={`Missing invoice ${count('papers')}`} />
             <ProblemChip on={problem === 'statement'} onClick={() => pickProblem('statement')} tone="wait" label={`Not on a statement yet ${count('statement')}`} />
             <ProblemChip on={problem === 'cancelled'} onClick={() => pickProblem('cancelled')} tone="wait" label={`Cancelled ${count('cancelled')}`} />
           </div>

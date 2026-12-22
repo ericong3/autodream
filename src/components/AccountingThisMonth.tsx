@@ -108,7 +108,7 @@ export default function AccountingThisMonth({ year, month, bank, gapCents, missi
             icon={<StatusIcon kind={gapCents === null ? 'notyet' : gapCents ? 'missing' : 'done'} size={48} />}
             value={gapCents === null ? 'Loading…' : gapCents ? `Off by ${rm(Math.abs(gapCents))}` : 'Adds up'}
             note={gapCents === null ? '' : gapCents ? 'Find the difference' : 'What we own = what we owe + ours'} warn={!!gapCents} />
-          <CheckTile onClick={onBills} title="Bills missing an invoice or slip"
+          <CheckTile onClick={onBills} title="Bills missing an invoice"
             icon={<StatusIcon kind={missing === null ? 'notyet' : missing ? 'missing' : 'done'} size={48} />}
             value={missing === null ? '…' : missing ? `${missing.toLocaleString('en-MY')} bills` : 'None'}
             note={missing ? 'Add them in Bills and money due' : missing === null ? 'Loading…' : 'Every bill has its papers'} warn={!!missing} />
