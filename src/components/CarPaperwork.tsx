@@ -8,15 +8,18 @@ import { uploadCompanyEvidence } from '../lib/companyEvidence';
 import { uploadMoneySlip } from '../lib/moneyReceived';
 import { consignmentRequest } from '../lib/consignmentFinance';
 import type { DocTodoList } from '../lib/docTodo';
+import { investorRequest, type CarBill } from '../lib/investorFinance';
 import './carMoney.css';
 
 type Need = { label: string; upload?: (f: File) => Promise<unknown>; open?: () => void };
-type Row = { key: string; group: 'Loan' | 'Bills' | 'Money received' | 'Car papers' | 'Sent back'; title: string; sub: string; red?: boolean; needs: Need[] };
+type Row = { key: string; group: 'Loan' | 'Investor bills' | 'Bills' | 'Money received' | 'Car papers' | 'Sent back'; title: string; sub: string; red?: boolean; needs: Need[] };
 const day = (iso: string | null) => iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
 const word = (t: string) => t.split('_').join(' ');
 
-export function carPaperRows(car: Car, data: DocTodoList | undefined, openCard: () => void): Row[] {
+export function carPaperRows(car: Car, data: DocTodoList | undefined, openCard: () => void, investorBills: CarBill[] = []): Row[] {
   const rows: Row[] = [];
+  for (const b of investorBills) rows.push({ key: 'ib:' + b.id, group: 'Investor bills', title: b.payee ? `${b.purpose} · ${b.payee}` : b.purpose, sub: [formatCents(b.amountCents), day(b.createdAt), b.state === 'pending' ? 'waiting for Director' : 'approved'].join(' · '),
+    needs: [{ label: 'Invoice', upload: async (f: File) => investorRequest('proof_upload', { billId: b.id, kind: 'bill', ...(await prepareProof(f)) }) }] });
   if (!data) return rows;
   const waiting = new Set(data.open.map((r) => r.paymentId || r.moneyId || ('car:' + r.carId)));
   for (const d of data.items) if (d.carId === car.id && !waiting.has(d.paymentId)) rows.push({ key: 'p:' + d.paymentId, group: d.type === 'loan_disbursement' ? 'Loan' : 'Bills',
@@ -32,25 +35,25 @@ export function carPaperRows(car: Car, data: DocTodoList | undefined, openCard: 
   return rows;
 }
 
-export default function CarPaperwork({ car, data, loading, onChanged, openCard, todoLink, more }: {
-  car: Car; data: DocTodoList | undefined; loading: boolean; onChanged: () => void; openCard: () => void; todoLink: string | null; more: boolean;
+export default function CarPaperwork({ car, data, loading, onChanged, openCard, todoLink, more, investorBills = [], onInvestorChanged }: {
+  car: Car; investorBills?: CarBill[]; onInvestorChanged?: () => void; data: DocTodoList | undefined; loading: boolean; onChanged: () => void; openCard: () => void; todoLink: string | null; more: boolean;
 }) {
   const [busy, setBusy] = useState(''), [error, setError] = useState('');
   if (loading && !data) return <p className="text-sm text-gray-400">Loading papers…</p>;
-  const rows = carPaperRows(car, data, openCard);
+  const rows = carPaperRows(car, data, openCard, investorBills);
   const upload = async (key: string, n: Need, f?: File) => {
     if (!f || !n.upload) return;
     setBusy(key + n.label); setError('');
-    try { await n.upload(f); onChanged(); } catch (e) { setError(e instanceof Error ? e.message : 'Upload failed. Try again.'); } finally { setBusy(''); }
+    try { await n.upload(f); onChanged(); if (key.startsWith('ib:')) onInvestorChanged?.(); } catch (e) { setError(e instanceof Error ? e.message : 'Upload failed. Try again.'); } finally { setBusy(''); }
   };
-  const ORDER = ['Loan', 'Bills', 'Money received', 'Car papers', 'Sent back'] as const;
+  const ORDER = ['Loan', 'Investor bills', 'Bills', 'Money received', 'Car papers', 'Sent back'] as const;
   const first = ORDER.flatMap((g) => rows.filter((r) => r.group === g)).find((r) => r.needs.length);
   return <div className="cm space-y-1">
     {rows.length === 0 && <p className="cm-allok"><i className="cm-dot g" /> All papers in</p>}
     {ORDER.map((g) => {
       const xs = rows.filter((r) => r.group === g); if (!xs.length) return null;
       return <div key={g}>
-        <p className="cm-pgrp">{g === 'Loan' ? 'Bank loan · disbursement summary' : g === 'Bills' ? 'Bills · invoice or slip' : g === 'Money received' ? 'Money received · slip' : g}</p>
+        <p className="cm-pgrp">{g === 'Loan' ? 'Bank loan · disbursement summary' : g === 'Investor bills' ? 'Investor bills · invoice' : g === 'Bills' ? 'Bills · invoice or slip' : g === 'Money received' ? 'Money received · slip' : g}</p>
         {xs.map((r) => <div key={r.key} className="cm-prow">
           <i className={`cm-dot ${r.red ? 'r' : 'o'}`} />
           <span className="cm-pt">{r.title}<small>{r.sub}</small></span>

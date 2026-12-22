@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 const out = await build({ entryPoints: ['src/components/CarPaperwork.tsx'], bundle: true, format: 'esm', write: false, platform: 'node', jsx: 'automatic',
   external: ['react', 'react/jsx-runtime', 'react-router-dom'], loader: { '.css': 'empty' },
-  plugins: [{ name: 'stub', setup(b) { b.onResolve({ filter: /lib\/(investorFinance|companyEvidence|moneyReceived|consignmentFinance)$/ }, (a) => ({ path: a.path, namespace: 'stub' })); b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const formatCents=(c)=>"RM "+(c/100).toFixed(2);export const prepareProof=async()=>({});export const uploadCompanyEvidence=async()=>{};export const uploadMoneySlip=async()=>{};export const consignmentRequest=async()=>{};', loader: 'js' })); } }] });
+  plugins: [{ name: 'stub', setup(b) { b.onResolve({ filter: /lib\/(investorFinance|companyEvidence|moneyReceived|consignmentFinance)$/ }, (a) => ({ path: a.path, namespace: 'stub' })); b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const formatCents=(c)=>"RM "+(c/100).toFixed(2);export const prepareProof=async()=>({});export const uploadCompanyEvidence=async()=>{};export const uploadMoneySlip=async()=>{};export const consignmentRequest=async()=>{};export const investorRequest=async()=>{};', loader: 'js' })); } }] });
 import { mkdirSync, writeFileSync } from 'node:fs';
 const tmp = new URL('../node_modules/.cache/car-paperwork.test.bundle.mjs', import.meta.url);
 mkdirSync(new URL('.', tmp), { recursive: true }); writeFileSync(tmp, out.outputFiles[0].text);
@@ -25,4 +25,11 @@ test('Paperwork on the car: only this car, each with its upload; sent back waits
     ['Car papers', 'Green card', ['Photo']],
     ['Sent back', 'misc cost', []]]);
   assert.equal(carPaperRows({ id: 'c1', greenCard: 'x.jpg' }, { ...data, items: [], moneyWithoutSlip: [], open: [] }, () => {}).length, 0);
+});
+
+test('Paperwork on an investor car: investor bills with no invoice ask for one', () => {
+  const data = { total: 0, items: [], agreements: [], moneyWithoutSlip: [], open: [], answered: [] };
+  const bill = { id: 'b1', category: 'other', purpose: 'Petrol', payee: 'Shell', amountCents: 7200, paidCents: 0, state: 'pending', createdAt: '2026-12-22', reviewedAt: null, documents: [] };
+  const rows = carPaperRows({ id: 'c1', greenCard: 'x.jpg' }, data, () => {}, [bill]);
+  assert.deepEqual(rows.map((r) => [r.group, r.title, r.needs.map((n) => n.label)]), [['Investor bills', 'Petrol · Shell', ['Invoice']]]);
 });

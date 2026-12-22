@@ -4,7 +4,7 @@ import { AlertTriangle, Camera, Car as CarIcon, Check, ChevronRight, Download, F
 import type { Car, Payment } from '../types';
 import { useStore } from '../store';
 import { thumbUrl } from '../utils/photoUrl';
-import { formatCents, parseRinggit, useInvestorQuery } from '../lib/investorFinance';
+import { formatCents, investorRequest, parseRinggit, useInvestorQuery, type CarDetail } from '../lib/investorFinance';
 import { paymentBalanceCents } from '../lib/companyBankPayments';
 import { financeFrom } from '../lib/privateFinance';
 import { moneyRequest, type MoneyEntry } from '../lib/moneyReceived';
@@ -191,7 +191,12 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
     consignmentIn && car.consignmentFinanceOpen && (director || admin) ? `consignment:${actorId}:${role}:${car.id}` : null,
     () => consignmentRequest('snapshot', { carId: car.id }));
   const dealerLoan = dealerDeal.data?.dealerLoan ?? null;
-  const paperwork =c ? c.missingDocs + c.moneyNoSlip + c.sentBack + (c.agreementMissing ? 1 : 0) : 0;
+  // Investor car: its bills live on the investor account; they count here too.
+  const invQ = useInvestorQuery<CarDetail>(car.investorFunded && (director || admin) ? `${actorId}:${car.id}` : null, () => investorRequest<CarDetail>('car_snapshot', { carId: car.id }));
+  const invBills = (invQ.data?.bills ?? []).filter((b) => b.state !== 'voided');
+  const invToFinish = invBills.filter((b) => b.state === 'pending' || b.paidCents < b.amountCents).length;
+  const invNoInvoice = invBills.filter((b) => !(b.documents ?? []).some((d) => d.kind === 'bill'));
+  const paperwork = (c ? c.missingDocs + c.moneyNoSlip + c.sentBack + (c.agreementMissing ? 1 : 0) : 0) + invNoInvoice.length;
   const todoLink = director ? '/dashboard' : role === 'admin' ? '/admin-dashboard?tab=paperwork' : null;
   const photoCount = car.photos?.length || (car.photo ? 1 : 0);
   const soldFor = profit === null ? null : profit + costs.reduce((s, r) => s + r.amount, 0);
@@ -268,7 +273,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const bankPaid = (billCosts ?? []).filter((x) => x.state === 'nobill' && x.paidOn);
   const paidBills = bills.filter((p) => !(p.status === 'pending' && paymentBalanceCents(p) > 0));
   const freeCosts = (billCosts ?? []).filter((x) => x.state === 'free');
-  const billsLeft = inProgress.length + unpaid.length;
+  const billsLeft = inProgress.length + unpaid.length + invToFinish;
   const docOf = new Map((todo.data?.items ?? []).map((d) => [d.paymentId, d]));
 
   const stages: { id: StageId; done: boolean }[] = c ? [
@@ -590,7 +595,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
                 {filter === 'money' ? <CarMoneyTab car={car} actorId={actorId} /> : <>
                 {car.investorFunded && (director || role === 'admin') && <div className="cs-row space-y-2">
                   <p className="text-sm font-semibold text-gray-200">Investor car · bills</p>
-                  <Suspense fallback={<p className="text-sm text-gray-400">Loading…</p>}><InvestorCarBills carId={car.id} actorId={actorId} mode={director ? 'director' : 'admin'} /></Suspense>
+                  <Suspense fallback={<p className="text-sm text-gray-400">Loading…</p>}><InvestorCarBills carId={car.id} actorId={actorId} mode={director ? 'director' : 'admin'} onChanged={() => void invQ.reload()} /></Suspense>
                 </div>}
                 {list.length === 0 && !car.investorFunded && <p className="text-sm text-gray-400">{filter === 'pay' ? 'Nothing to pay.' : 'Nothing here yet.'}</p>}
                 {CATS.map((cat) => {
@@ -633,7 +638,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
             </div>}
 
             {shown === 'paper' && ((director || admin)
-              ? <CarPaperwork car={car} data={todo.data ?? undefined} loading={!todo.data} onChanged={() => { void todo.reload(); void cases.reload(); }} openCard={() => onOpenMedia('card')} todoLink={todoLink} more={!!todo.data && todo.data.total > todo.data.items.length} />
+              ? <CarPaperwork car={car} investorBills={invNoInvoice} onInvestorChanged={() => void invQ.reload()} data={todo.data ?? undefined} loading={!todo.data} onChanged={() => { void todo.reload(); void cases.reload(); }} openCard={() => onOpenMedia('card')} todoLink={todoLink} more={!!todo.data && todo.data.total > todo.data.items.length} />
               : <p className={`${row} text-sm text-gray-300`}>{paperwork ? `${paperwork} paperwork item${paperwork > 1 ? 's' : ''} open` : 'Nothing open'}</p>)}
 
             {shown === 'closed' && <p className={`${row} text-sm text-gray-300`}>{c.state === 'closed' ? 'All done.' : 'Closes by itself when every step is done.'}</p>}
