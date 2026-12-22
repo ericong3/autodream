@@ -3,7 +3,7 @@
 // "Top up" and "refund" tie to a money-out answer that has an extra over its bills.
 import type { OutAnswer } from './tallyOut';
 
-export type InKind = 'customer_car' | 'passed_on' | 'loan_payout' | 'dealer_paid' | 'refund' | 'garage' | 'deposit_back' | 'director_in' | 'capital' | 'investor' | 'other' | 'wait';
+export type InKind = 'customer_car' | 'passed_on' | 'loan_payout' | 'dealer_paid' | 'refund' | 'garage' | 'deposit_back' | 'director_in' | 'capital' | 'held' | 'investor' | 'other' | 'wait';
 export type InAnswer = { id: string; lineId: string; kind: InKind; carId: string | null; tieId: string | null; cents: number; note: string | null; why: string | null; by: string | null; at: string; moneyId?: string | null; moneyMade?: boolean | null };
 export type InLine = { id: string; date: string; cents: number; text: string; who?: string };
 export type InProposal = { kind: InKind; carId?: string; tieId?: string; note?: string; from: 'draft' | 'tie' };
@@ -12,12 +12,12 @@ export type Tie = { id: string; kind: 'customer' | 'back' | 'deposit'; openCents
 
 export const IN_LABEL: Record<InKind, string> = {
   customer_car: 'Customer · car', passed_on: 'Top up', loan_payout: 'Loan payout', dealer_paid: 'Dealer paid us',
-  refund: 'Refund', garage: 'Garage', deposit_back: 'Deposit back', director_in: 'Director put in', capital: 'Paid-up capital', investor: 'Investor / dealer', other: 'Other', wait: 'Not sure yet',
+  refund: 'Refund', garage: 'Garage', deposit_back: 'Deposit back', director_in: 'Director put in', capital: 'Paid-up capital', held: 'Deposit held', investor: 'Investor / dealer', other: 'Other', wait: 'Not sure yet',
 };
 export const IN_SECTIONS: [string, [InKind, string?][]][] = [
   ['Customer & seller', [['customer_car', 'not sent by a salesman'], ['passed_on', 'their money, we paid it on']]],
   ['Bank & loans', [['loan_payout', 'bank pays the car loan'], ['dealer_paid']]],
-  ['Back to us', [['refund', 'closes a “to get back”'], ['garage', 'card money, garage transfer'], ['deposit_back']]],
+  ['Back to us', [['refund', 'closes a “to get back”'], ['garage', 'card money, garage transfer'], ['deposit_back'], ['held', 'we give it back later']]],
   ['Owner & investors', [['capital', 'shareholder buys shares'], ['director_in', 'a loan, can take back'], ['investor']]],
   ['', [['other', 'say what it was']]],
 ];

@@ -47,7 +47,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const [slipSel, setSlipSel] = useState<string | null>(null), [slipMonth, setSlipMonth] = useState('');
   const allLoaded = useStore((s) => s.phase2Loaded && s.financeLoaded);
   const director = me?.role === 'director';
-  const ansQ = useInvestorQuery(me ? `tally-out:${me.id}` : null, () => claimRequest<{ answers: OutAnswer[] }>('out_list'));
+  const ansQ = useInvestorQuery(me ? `tally-out:${me.id}` : null, () => claimRequest<{ answers: OutAnswer[]; heldTies?: { outId: string; inId: string; cents: number }[] }>('out_list'));
   const inQ = useInvestorQuery(me ? `tally-in-other:${me.id}` : null, () => claimRequest<{ answers: InAnswer[]; receiptLines: string[] }>('oin_list'));
   const linesQ = useInvestorQuery(me ? `tally-lines:${me.id}` : null, async () => { const r = await loadLines(); return [...r.history, ...r.lines]; });
   const [month, setMonth] = useState(''), [pos, setPos] = useState(0);
@@ -56,7 +56,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const [carSel, setCarSel] = useState<string | null>(null);
   const [ticks, setTicks] = useState<OutItem[]>([]), [adds, setAdds] = useState<OutAdd[]>([]);
   const [q, setQ] = useState(''), [why, setWhy] = useState(''), [note, setNote] = useState(''), [addWhat, setAddWhat] = useState(''), [addAmt, setAddAmt] = useState('');
-  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [tieIn, setTieIn] = useState('');
   const [toast, setToast] = useState<{ text: string; id?: string } | null>(null);
   const [newCosts, setNewCosts] = useState<OutAdd[]>([]), [shopFor, setShopFor] = useState<number | null>(null);
   const [shopForm, setShopForm] = useState({ name: '', phone: '', category: 'Supplier', bank: '', account: '' });
@@ -65,6 +65,15 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const byLine = useMemo(() => new Map(answers.map((a) => [a.lineId, a])), [answers]);
   const used = useMemo(() => usedCents(answers), [answers]);
   const paidTimes = useMemo(() => { const m = new Map<string, number>(); for (const a of answers) for (const b of a.bills) m.set(b.id, (m.get(b.id) ?? 0) + 1); return m; }, [answers]);
+  // Money in held for someone (Deposit held) and what is still to give back.
+  const helds = useMemo(() => {
+    const ties = ansQ.data?.heldTies ?? [], byId = new Map((linesQ.data ?? []).map((l) => [l.id, l]));
+    return (inQ.data?.answers ?? []).filter((a) => a.kind === 'held').map((a) => {
+      const l = byId.get(a.lineId), d = (l?.details ?? {}) as { who?: string };
+      const given = ties.filter((x) => x.inId === a.id).reduce((s, x) => s + Number(x.cents), 0);
+      return { id: a.id, cents: a.cents, open: a.cents - given, date: l?.date ?? '', who: (typeof d.who === 'string' && d.who.trim()) || l?.text.slice(0, 30) || '', note: a.note ?? '' };
+    });
+  }, [ansQ.data, inQ.data, linesQ.data]);
   const { lines, drafts } = useMemo(() => {
     const lines: OutLine[] = [], drafts = new Map<string, OldDraft>();
     for (const l of linesQ.data ?? []) {
@@ -182,7 +191,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
       }
       const body = p.kind === 'car'
         ? { lineId: x.id, kind: 'car', bills, ...(p.overCents > 0 ? { overCents: p.overCents, overKind: p.overKind ?? 'back' } : {}) }
-        : { lineId: x.id, kind: 'general', group: p.group, ...(p.note?.trim() ? { note: p.note.trim().slice(0, 300) } : {}) };
+        : { lineId: x.id, kind: 'general', group: p.group, ...(p.note?.trim() ? { note: p.note.trim().slice(0, 300) } : {}), ...(p.group === 'Deposit given back' && p.tieInId ? { tieInId: p.tieInId } : {}) };
       const r = await claimRequest<{ answer: OutAnswer } & Paid>('out_mark', body);
       showPaid(r);
       say(p.kind === 'car' ? `✓ ${who(x)} · ${made.length ? `added to ${made.map((m) => m.car.carPlate).join(', ')} · paid` : paidCount(r) ? 'paid' : 'linked'}` : `✓ ${who(x)} · ${p.group}`, r.answer.id);
@@ -234,6 +243,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
       setSlipMonth(same ?? (have.includes(guess) ? guess : have.filter((m) => m <= guess).pop() ?? have[0] ?? ''));
     }
     if (s === 'car' && sheet !== 'bills' && sheet !== 'add') { setTicks(proposal?.kind === 'car' ? proposal.bills : []); setAdds(proposal?.kind === 'car' ? proposal.adds : []); }
+    setTieIn('');
     if (s === 'group' && proposal?.kind === 'general') { setWhy(proposal.group); setNote(proposal.note ?? ''); }
     setSheet(s);
   };
@@ -523,12 +533,20 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
           })()}
           {GROUP_SECTIONS.map(([name, rows]) => <div key={name || 'last'}>
             <p className="tl-sec">{name || '\u00a0'}</p>
-            <PickList rows={rows} value={why} onPick={setWhy} />
+            <PickList rows={rows} value={why} onPick={(v) => { setWhy(v); const same = v === 'Deposit given back' ? helds.filter((h) => h.open === l.cents) : []; setTieIn(same.length === 1 ? same[0].id : ''); }} />
           </div>)}
+          {why === 'Deposit given back' && (() => {
+            const open = helds.filter((h) => h.open >= l.cents);
+            return <>
+              <p className="tl-lab">Which deposit?</p>
+              {open.length ? <PickList rows={open.map((h) => [h.id, `${rm(h.open)} still held`])} value={tieIn} onPick={(v) => setTieIn(v === tieIn ? '' : v)} label={(v) => { const h = helds.find((x) => x.id === v); return h ? ['Deposit held', rm(h.cents), h.date ? day(h.date) : '', h.who, h.note].filter(Boolean).join(' · ') : v; }} />
+                : <p className="tl-m">No deposit held that big. Save without one.</p>}
+            </>;
+          })()}
           <input className="tl-field tl-gap" placeholder={why === 'Other' ? 'What was it?' : why === 'Consignment costs' ? 'Which car? (plate)' : why === 'Car deposit' ? 'Which car? Seller?' : 'Note (optional)'} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
           {!proposal && <button type="button" className="tl-opt" onClick={() => open('no')}><span className="tl-ic">⋯</span><span><b>Other ways</b><small>Car · not sure yet</small></span></button>}
           {error && <p className="tl-err" role="alert">{error}</p>}
-          <div className="tl-foot"><button type="button" className="tl-go" disabled={!why || (why === 'Other' && !note.trim()) || busy} onClick={() => void save(l, { kind: 'general', group: why, note, from: 'you' })}>{busy ? 'Saving…' : `Save${why ? ' · ' + why : ''}`}</button></div>
+          <div className="tl-foot"><button type="button" className="tl-go" disabled={!why || (why === 'Other' && !note.trim()) || busy} onClick={() => void save(l, { kind: 'general', group: why, note, ...(why === 'Deposit given back' && tieIn ? { tieInId: tieIn } : {}), from: 'you' })}>{busy ? 'Saving…' : `Save${why ? ' · ' + why : ''}`}</button></div>
         </>}
 
         {sheet === 'wait' && l && <>
@@ -555,7 +573,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
               const backC = backs ? backs.reduce((s, i) => s + i.cents, 0) : 0;
               const backDay = backs?.length ? (linesQ.data ?? []).filter((y) => backs.some((i) => i.lineId === y.id)).map((y) => y.date).sort().pop() : undefined;
               return <div key={x.id} className={`tl-row${bad ? ' tl-bad' : ''}`}>
-                <span><b>{bad && <i className="tl-dot r" />}{who(x)} · {day(x.date)}</b><small>{said}</small>{backs && <small className="tl-depst">{backC >= x.cents ? <><i className="tl-dot g" /> back ✓{backDay ? ' ' + day(backDay) : ''} · owes 0</> : backC > 0 ? <><i className="tl-dot o" /> {rm(x.cents - backC)} still to come back</> : <><i className="tl-dot o" /> waiting to come back</>}</small>}{bad && <small className="tl-badtxt">{bad.map(staleText).join(' · ')} · Undo and answer again</small>}</span>
+                <span><b>{bad && <i className="tl-dot r" />}{who(x)} · {day(x.date)}</b><small>{said}</small>{a.group === 'Deposit given back' && (() => { const h = helds.find((y) => (ansQ.data?.heldTies ?? []).some((z) => z.outId === a.id && z.inId === y.id)); return <small className="tl-depst">{h ? <><i className="tl-dot g" /> gives back · Deposit held {rm(h.cents)} · {h.who}{h.open <= 0 ? ' · owes 0' : ''}</> : <><i className="tl-dot o" /> not tied to a deposit held</>}</small>; })()}{backs && <small className="tl-depst">{backC >= x.cents ? <><i className="tl-dot g" /> back ✓{backDay ? ' ' + day(backDay) : ''} · owes 0</> : backC > 0 ? <><i className="tl-dot o" /> {rm(x.cents - backC)} still to come back</> : <><i className="tl-dot o" /> waiting to come back</>}</small>}{bad && <small className="tl-badtxt">{bad.map(staleText).join(' · ')} · Undo and answer again</small>}</span>
                 <span className="tl-rowr"><span className="tl-a">{rm(x.cents)}</span>{director && <button type="button" className="tl-small" disabled={busy} onClick={() => void undo(a.id)}>Undo</button>}</span>
               </div>;
             })}

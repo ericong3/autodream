@@ -11,7 +11,7 @@ export const SCOPE='payment_claims';
 const BODY_MAX=4096,UPLOAD_BODY_MAX=2_100_000;
 export const FIELDS={submit:['carId','piece','amountCents','paidOn','method','note','requestId','fileName','mimeType','base64'],mine:[],waiting:[],list:['carId'],car_money:['carId'],
  gaps:[],bank_money:[],tally:[],tally_mark:['claimId','kind','lineId','lineIds','why'],tally_undo:['id'],tally_reject:['claimId','reason'],gap_answer:['carId','kind','note','leftCents'],gap_undo:['carId'],
- out_list:[],out_mark:['lineId','kind','bills','adds','overCents','overKind','group','note','why'],out_undo:['id'],
+ out_list:[],out_mark:['lineId','kind','bills','adds','overCents','overKind','group','note','why','tieInId'],out_undo:['id'],
  oin_list:[],oin_mark:['lineId','kind','carId','tieId','note','why','money'],oin_undo:['id'],
  confirm:['id','bankAccountId','bankReference','receivedOn'],send_back:['id','reason'],undo:['id','reason'],open_slip:['id']};
 const READ_ONLY=new Set(['mine','waiting','list','open_slip','car_money','gaps','bank_money','tally','out_list','oin_list']);
@@ -58,6 +58,7 @@ const ERRORS={
  MONEY_ALREADY_LINKED:[409,'That payment already has its bank lines (it is full). Pick another payment.'],
  MONEY_FROM_CLAIM:[409,'This money came from a salesman receipt. Undo it in Receipts.'],
  HAS_MONEY_IN:[409,'Money in is tied to this. Undo that money in first (Money in › Other).'],
+ HAS_MONEY_OUT:[409,'Money out is tied to this deposit. Undo that money out first (Money out › General).'],
  DOES_NOT_ADD_UP:[409,'The ticked bills must add up to the bank line exactly.'],
  TALLY_INVESTOR_CAR:[409,'That car has investor money. Pay its bill on the investor car page first, then tally.'],
  TALLY_BANK_UNCLEAR:[409,'There is more than one company bank. Ask Claude to pick the bank for Tally.'],
@@ -93,6 +94,7 @@ function validateOut(d){
  const note=(v,need)=>v===undefined?!need:typeof v==='string'&&v.trim().length>0&&v.length<=300;
  if(!lineOk(d.lineId))throw invalid('Reload the page.');
  if(d.kind==='wait'){if(['bills','adds','overCents','group','note'].some((k)=>d[k]!==undefined)||!note(d.why,true))throw invalid('Say why.');return;}
+ if(d.tieInId!==undefined&&(d.kind!=='general'||d.group!=='Deposit given back'||!uuid(d.tieInId)))throw invalid('Reload the page.');
  if(d.kind==='general'){if(['bills','adds','overCents','why'].some((k)=>d[k]!==undefined)||typeof d.group!=='string'||!d.group.trim()||d.group.length>60||!note(d.note,false))throw invalid('Choose a group.');return;}
  if(d.kind!=='car'||d.group!==undefined||d.why!==undefined||!note(d.note,false))throw invalid('Reload the page.');
  const bills=d.bills??[],adds=d.adds??[];
@@ -104,7 +106,7 @@ function validateOut(d){
  if(d.overKind!==undefined&&(d.overCents===undefined||!['back','customer'].includes(d.overKind)))throw invalid('Reload the page.');
 }
 /** Other money in: what a bank line coming in was (no salesman receipt). */
-const IN_KINDS=['customer_car','passed_on','loan_payout','dealer_paid','refund','garage','deposit_back','director_in','capital','investor','other','wait'];
+const IN_KINDS=['customer_car','passed_on','loan_payout','dealer_paid','refund','garage','deposit_back','director_in','capital','held','investor','other','wait'];
 function validateIn(d){
  const lineOk=(x)=>typeof x==='string'&&/^[A-Za-z0-9_.:-]{1,200}$/.test(x);
  const text=(v)=>typeof v==='string'&&v.trim().length>0&&v.length<=300;

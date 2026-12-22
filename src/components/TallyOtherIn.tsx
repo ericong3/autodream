@@ -40,7 +40,7 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
   const cars = useStore((s) => s.cars), payments = useStore((s) => s.payments), customers = useStore((s) => s.customers);
   const director = me?.role === 'director';
   const inQ = useInvestorQuery(me ? `tally-in-other:${me.id}` : null, () => claimRequest<{ answers: InAnswer[]; receiptLines: string[] }>('oin_list'));
-  const outQ = useInvestorQuery(me ? `tally-out:${me.id}` : null, () => claimRequest<{ answers: OutAnswer[] }>('out_list'));
+  const outQ = useInvestorQuery(me ? `tally-out:${me.id}` : null, () => claimRequest<{ answers: OutAnswer[]; heldTies?: { outId: string; inId: string; cents: number }[] }>('out_list'));
   const linesQ = useInvestorQuery(me ? `tally-lines:${me.id}` : null, async () => { const r = await loadLines(); return [...r.history, ...r.lines]; });
   const [month, setMonth] = useState(''), [pos, setPos] = useState(0);
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -277,7 +277,7 @@ export default function TallyOtherIn({ onClose, onSide, onPart }: { onClose: () 
             {list.map((x) => {
               const a = byLine.get(x.id)!;
               return <div key={x.id} className="tl-row">
-                <span><b>{who(x)} · {day(x.date)}</b><small>{a.kind === 'wait' ? a.why : said(a) + (a.tieId ? ` · ${tieText(tieOf(a.tieId))}` : '')}</small></span>
+                <span><b>{who(x)} · {day(x.date)}</b><small>{a.kind === 'wait' ? a.why : said(a) + (a.tieId ? ` · ${tieText(tieOf(a.tieId))}` : '')}</small>{a.kind === 'held' && (() => { const given = (outQ.data?.heldTies ?? []).filter((h) => h.inId === a.id).reduce((s, h) => s + Number(h.cents), 0); return <small className="tl-depst">{given >= a.cents ? <><i className="tl-dot g" /> given back ✓ · owes 0</> : given > 0 ? <><i className="tl-dot o" /> {rm(a.cents - given)} still to give back</> : <><i className="tl-dot o" /> to give back</>}</small>; })()}</span>
                 <span className="tl-rowr"><span className="tl-a">{rm(x.cents)}</span>{director && <button type="button" className="tl-small" disabled={busy} onClick={() => void undo(a.id)}>Undo</button>}</span>
               </div>;
             })}

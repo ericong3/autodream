@@ -232,3 +232,10 @@ test('Deposit back: a money-out Deposit waits until the money comes back, then o
   const car = { ...ans('cd1', 'O7', 'general', []), group: 'Car deposit' };
   assert.deepEqual(I.openTies([car], [], () => 400000).map((t) => [t.id, t.kind]), [['cd1', 'deposit']], 'car deposit waits too');
 });
+
+test('Deposit held / Deposit given back are choices', () => {
+  assert.ok(T.GROUPS.includes('Deposit given back'));
+  assert.ok(T.GROUP_SECTIONS.find(([n]) => n === 'Money moved')[1].some(([g]) => g === 'Deposit given back'));
+  assert.equal(I.IN_LABEL.held, 'Deposit held');
+  assert.ok(I.IN_SECTIONS.flatMap(([, r]) => r).some(([k]) => k === 'held'));
+});
