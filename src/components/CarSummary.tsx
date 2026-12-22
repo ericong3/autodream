@@ -284,8 +284,11 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
     { id: 'bills', done: financeLoaded && billsLeft === 0 },
     ...(consignmentIn ? [{ id: 'dealer' as const, done: !!car.consignmentFinanceOpen && !c.dealerNotApproved }] : []),
     { id: 'paper', done: paperwork === 0 },
-    { id: 'closed', done: c.state === 'closed' },
+    { id: 'closed', done: false },
   ] : [];
+  // Closed only when every step before it is done (investor cars are not in the server's case check).
+  const closedNow = !!c && c.state === 'closed' && stages.slice(0, -1).every((s) => s.done);
+  if (stages.length) stages[stages.length - 1].done = closedNow;
   const firstOpen = stages.findIndex((s) => !s.done);
   const currentIndex = firstOpen === -1 ? stages.length - 1 : firstOpen;
   const current = stages[currentIndex]?.id ?? 'sold';
@@ -305,7 +308,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
       ? [!consignOut.finished ? `Finish the sale to ${consignOut.dealer}` : consignOut.paid ? `${consignOut.dealer} has paid` : `Waiting for ${consignOut.dealer} to pay`, '']
       : [!car.consignmentFinanceOpen ? 'Dealer deal' : c?.dealerNotApproved ? 'Dealer deal' : 'Dealer approved', car.consignment?.dealer || ''],
     paper: [paperwork ? `${paperwork} paper${paperwork > 1 ? 's' : ''} missing` : 'Paperwork done', ''],
-    closed: [c?.state === 'closed' ? 'Closed' : 'Not closed yet', ''],
+    closed: [closedNow ? 'Closed' : 'Not closed yet', ''],
   };
 
   // Liquid-glass pieces (carSummary.css): panel, row, gold action, plain action.
@@ -641,7 +644,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
               ? <CarPaperwork car={car} investorBills={invNoInvoice} onInvestorChanged={() => void invQ.reload()} data={todo.data ?? undefined} loading={!todo.data} onChanged={() => { void todo.reload(); void cases.reload(); }} openCard={() => onOpenMedia('card')} todoLink={todoLink} more={!!todo.data && todo.data.total > todo.data.items.length} />
               : <p className={`${row} text-sm text-gray-300`}>{paperwork ? `${paperwork} paperwork item${paperwork > 1 ? 's' : ''} open` : 'Nothing open'}</p>)}
 
-            {shown === 'closed' && <p className={`${row} text-sm text-gray-300`}>{c.state === 'closed' ? 'All done.' : 'Closes by itself when every step is done.'}</p>}
+            {shown === 'closed' && <p className={`${row} text-sm text-gray-300`}>{closedNow ? 'All done.' : 'Closes by itself when every step is done.'}</p>}
 
             </div>
 
@@ -667,7 +670,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
             <button type="button" aria-label="Open photos and green card" onClick={() => onOpenMedia('photos')} className="relative block w-full h-44 lg:h-28 bg-gradient-to-br from-[#2A2A33] to-[#17171C] group">
               {car.photo ? <img src={thumbUrl(car.photo, 900, 75)!} alt="" className="absolute inset-0 w-full h-full object-cover" /> : <CarIcon size={56} className="absolute inset-0 m-auto text-gray-600" />}
               <span className="cs-fade" />
-              {c && <span className={`absolute top-3 left-3 text-xs font-semibold px-2.5 py-1 rounded-full ${c.state === 'closed' ? 'bg-emerald-900/90 text-emerald-200' : 'bg-[#3A2C0E]/95 text-[#F3C969]'}`}>{c.state === 'closed' ? 'Closed case' : 'Active case'}</span>}
+              {c && <span className={`absolute top-3 left-3 text-xs font-semibold px-2.5 py-1 rounded-full ${closedNow ? 'bg-emerald-900/90 text-emerald-200' : 'bg-[#3A2C0E]/95 text-[#F3C969]'}`}>{closedNow ? 'Closed case' : 'Active case'}</span>}
               {car.carPlate && <span className="cs-plate absolute top-3 right-3">{car.carPlate}</span>}
               <span className="absolute bottom-3 left-3 flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-black/70 text-white group-hover:bg-black/85"><Camera size={13} />{photoCount ? `${photoCount} photo${photoCount > 1 ? 's' : ''}` : 'Add photos'}</span>
             </button>
