@@ -1,4 +1,5 @@
 import { salesCommission } from '../utils/salesCommission';
+import { introAmount } from '../lib/introducer';
 import { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -84,7 +85,7 @@ export default function Dashboard() {
     const disbursementCharges = (car.disbursementCharges ?? []).reduce((s, c) => s + c.amount, 0);
     const commission = salesCommission(car, customers);
     const intakeComm = car.intakeCommission ?? 0;
-    const sourceComm = car.sourceCommission ?? 0;
+    const sourceComm = (car.sourceCommission ?? 0) + introAmount(car); // spotter + introducer
 
     // Profit = the car page's Profit. Dealer deals and staff sales are worked out
     // differently there; the gap shows as its own line so the rows still add up.
@@ -168,7 +169,7 @@ export default function Dashboard() {
     const profitBeforeComm = dealPrice - dealerPayout - repairCost - miscCost;
     const commission = (car.isStaffSale || car.waiveCommission) ? 0 : 1000;
     const intakeComm = car.intakeCommission ?? 0;
-    const sourceComm = car.sourceCommission ?? 0;
+    const sourceComm = (car.sourceCommission ?? 0) + introAmount(car); // spotter + introducer
     const netProfit = car.isStaffSale ? 0 : profitBeforeComm - commission - intakeComm - sourceComm;
     return { car, dealPrice, dealerPayout, netProfit };
   };

@@ -1,4 +1,5 @@
 import type { Car, Customer, JournalEntry, Payment, Payslip, User } from '../types';
+import { introAmount, introBillId, isIntroBill } from '../lib/introducer';
 import { salesCommission } from './salesCommission';
 import { basicPayLabel, collectMonthlyPayroll, effectiveMonthlyBasic, getCommissionMonth, getProrationFactor, getSourcingMonth, getsPayslip, isFullTimeIn, isTradeInCar, PAYROLL_ELIGIBLE_ROLES } from './generatePayments';
 import { campaignBonusFor } from './campaignPayroll';
@@ -18,7 +19,7 @@ export const FULL_CONFIRM_FROM = '2026-11';
 // Cars delivered in the first days of the next month are offered for this month.
 export const EARLY_DAYS = 7;
 
-export type PayLineKind = 'deal' | 'intake' | 'sourcing';
+export type PayLineKind = 'deal' | 'intake' | 'sourcing' | 'introducer';
 export interface PayLine {
   key: string;            // `${kind}:${carId}` — one pay line per car and kind, ever
   kind: PayLineKind;
@@ -112,7 +113,7 @@ export function realDeliveryDate(car: Car, customers: Customer[]): string {
 // The bill that is paid for this car and kind. A paid bill wins, then one
 // still owed; a replaced or duplicate bill is never the one counted.
 function billFor(payments: Payment[], type: string, carId: string): Payment | undefined {
-  const bills = payments.filter(p => p.type === type && p.carId === carId);
+  const bills = payments.filter(p => p.type === type && p.carId === carId && !(type === 'source_commission' && isIntroBill(p)));
   return bills.find(p => p.status === 'transferred') ?? bills.find(p => !p.obligationReplaced) ?? bills[0];
 }
 
@@ -147,6 +148,12 @@ export function carPayLines(car: Car, customers: Customer[], payments: Payment[]
     const bill = billFor(payments, 'intake_bonus', car.id);
     lines.push({ ...base, key: `intake:${car.id}`, kind: 'intake', month: car.carInDate.slice(0, 7),
       userId: bill && billPaid(bill) ? bill.recipientId : car.assignedSalesperson, amount: bill && billPaid(bill) ? bill.amount : car.intakeCommission!, billId: bill?.id, paid: !!bill && billPaid(bill) });
+  }
+  // Introducer (who brought the buyer), our salesperson: paid in the sale's month, like commission.
+  if ((car.status === 'delivered' || car.commissionCreditedEarly) && car.introducerType === 'internal' && car.introducerUserId && introAmount(car) > 0) {
+    const bill = payments.find(p => p.id === introBillId(car.id));
+    lines.push({ ...base, key: `introducer:${car.id}`, kind: 'introducer', month: getCommissionMonth(car, customers),
+      userId: bill && billPaid(bill) ? bill.recipientId : car.introducerUserId, amount: bill && billPaid(bill) ? bill.amount : introAmount(car), billId: bill?.id, paid: !!bill && billPaid(bill) });
   }
   const sourceMonth = getSourcingMonth(car);
   if (car.sourceType === 'internal' && car.sourceSalesmanId && (car.sourceCommission ?? 0) > 0 && sourceMonth) {
@@ -258,7 +265,11 @@ const LINE_BILL: Record<PayLine['kind'], { type: Payment['type']; word: string }
   deal: { type: 'salesman_commission', word: 'Commission' },
   intake: { type: 'intake_bonus', word: 'Intake bonus' },
   sourcing: { type: 'source_commission', word: 'Source comm.' },
+  introducer: { type: 'source_commission', word: 'Introducer comm.' },
 };
+// The bill a pay line already has on its car (the introducer's is its own `intro-` bill).
+const lineBill = (kind: PayLine['kind'], type: Payment['type'], carId: string) => (p: Payment) =>
+  kind === 'introducer' ? p.id === introBillId(carId) : p.type === type && p.carId === carId && !(type === 'source_commission' && isIntroBill(p));
 export function collectConfirmBills(o: { month: string; draft: PayrollDraft; users: User[]; cars: Car[]; customers: Customer[]; payments: Payment[] }): Payment[] {
   const users = new Map(o.users.map(u => [u.id, u]));
   const out = collectMonthlyPayroll({ month: o.month, users: o.users, payments: o.payments, cars: o.cars, customers: o.customers })
@@ -283,9 +294,9 @@ export function collectConfirmBills(o: { month: string; draft: PayrollDraft; use
     // marked "commission paid outside app".
     if (car.investorFunded || car.investorId || car.consignmentFinanceOpen || car.outgoingConsignment) continue;
     if (l.kind === 'deal' && (car.isStaffSale || car.waiveCommission)) continue;
-    if ([...o.payments, ...out].some(p => p.type === type && p.carId === car.id)) continue;
+    if ([...o.payments, ...out].some(lineBill(l.kind, type, car.id))) continue;
     out.push({
-      id: generateId(), type, carId: car.id,
+      id: l.kind === 'introducer' ? introBillId(car.id) : generateId(), type, carId: car.id,
       recipientType: 'user', recipientId: sp.id, recipientName: sp.name,
       bankName: sp.bankName, accountNumber: sp.bankAccountNumber, accountHolder: sp.bankAccountHolder,
       amount: l.amount, description: `${word} — ${car.year} ${car.make} ${car.model}${car.carPlate ? ` (${car.carPlate})` : ''}`,
@@ -321,7 +332,8 @@ export function collectPayrollJournal(o: { month: string; bills: Payment[]; user
     const kind = carKinds[p.type];
     const car = p.carId ? o.cars.find(c => c.id === p.carId) : undefined;
     if (!kind || !car || car.investorFunded || car.investorId || car.consignmentFinanceOpen) continue;
-    if (!has(p.type, car.id)) out.push(buildPayableRecognizedEntry({ expenseAccountId: kind[0], amount: p.amount, description: `${kind[1]} recognized — ${p.recipientName}`, car, sourceType: p.type, sourceId: car.id, createdBy: o.createdBy, date }));
+    const key = isIntroBill(p) ? p.id : car.id;
+    if (!has(p.type, key)) out.push(buildPayableRecognizedEntry({ expenseAccountId: kind[0], amount: p.amount, description: `${isIntroBill(p) ? 'Introducer commission' : kind[1]} recognized — ${p.recipientName}`, car, sourceType: p.type, sourceId: key, createdBy: o.createdBy, date }));
   }
   return out;
 }
@@ -411,11 +423,11 @@ export function collectDirectorConfirm(o: { month: string; directors: PayrollPer
       if (!car || car.investorFunded || car.investorId || car.consignmentFinanceOpen || car.outgoingConsignment) continue;
       if (l.kind === 'deal' && (car.isStaffSale || car.waiveCommission)) continue;
       const { type, word } = LINE_BILL[l.kind];
-      const old = o.payments.find(b => b.type === type && b.carId === car.id) ?? bills.find(b => b.type === type && b.carId === car.id);
+      const old = o.payments.find(lineBill(l.kind, type, car.id)) ?? bills.find(lineBill(l.kind, type, car.id));
       const what = `${car.year} ${car.make} ${car.model}${car.carPlate ? ` (${car.carPlate})` : ''}`;
       if (old && (old.recipientId !== u.id || cents(old.amount) !== cents(l.amount))) throw new Error(`${what} already has a ${word.toLowerCase()} record of RM ${old.amount} for ${old.recipientName}. Fix it on the car first.`);
       const bill: Payment = old ?? {
-        id: generateId(), type, carId: car.id, recipientType: 'user', recipientId: u.id, recipientName: u.name,
+        id: l.kind === 'introducer' ? introBillId(car.id) : generateId(), type, carId: car.id, recipientType: 'user', recipientId: u.id, recipientName: u.name,
         bankName: u.bankName, accountNumber: u.bankAccountNumber, accountHolder: u.bankAccountHolder,
         amount: round2(l.amount), description: `${word} — ${what}`, status: 'pending', createdAt: now,
       };
@@ -442,7 +454,7 @@ export function payslipFor(u: User, person: PayrollPerson, month: string, create
 }
 
 // Fields that change commission directly (not through the price).
-const COMMISSION_FIELDS: (keyof Car)[] = ['salesCommission', 'waiveCommission', 'isStaffSale', 'commissionSettledOutside', 'outgoingConsignment', 'intakeCommission', 'sourceCommission'];
+const COMMISSION_FIELDS: (keyof Car)[] = ['salesCommission', 'waiveCommission', 'isStaffSale', 'commissionSettledOutside', 'outgoingConsignment', 'intakeCommission', 'sourceCommission', 'introducerCommission'];
 
 // A change that would move or change pay already saved in a locked month, or
 // move a car into a locked month. Price fixes are allowed: the saved pay stays.

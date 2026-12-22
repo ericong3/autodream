@@ -795,6 +795,11 @@ export interface Car {
   sourceSalesmanId?: string;     // links to User.id for internal AutoDream salesperson
   sourceCommission?: number;     // commission paid to source person (external fee or internal sourcing bonus)
   intakeCommission?: number;     // in-house salesman bonus when external source: 0 | 500 | 1000
+  // Introducer: who brought the buyer. Paid and booked like the spotter (see lib/introducer.ts).
+  introducerType?: 'external' | 'internal';
+  introducerUserId?: string;
+  introducerAgentId?: string;
+  introducerCommission?: number;
   carInDate?: string;            // date director clicked "Car In" — commission counts from this date
   disbursementAmount?: number;   // actual net amount that landed in the bank (RM) — after any bank/panel deductions
   disbursementDate?: string;     // date bank sent the money

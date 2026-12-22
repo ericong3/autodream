@@ -9,6 +9,7 @@ import Modal from '../components/Modal';
 import DeleteConfirmModal from '../components/DeleteConfirmModal';
 import { formatRM, generateId } from '../utils/format';
 import { getCommissionMonth, getDeliveryDate, getSourcingMonth } from '../utils/generatePayments';
+import { introAmount } from '../lib/introducer';
 
 type EditState = { carId: string; field: 'deal' | 'intake' | 'source'; customerId?: string; value: string };
 
@@ -105,6 +106,10 @@ export default function Commission() {
   const filteredSourcingCars = allSourcingCars.filter(c =>
     !monthFilter || getSourcingMonth(c) === monthFilter
   );
+  // Introducer (who brought the buyer), our salesperson: counts in the sale's month.
+  const introCars = cars.filter(c => c.introducerType === 'internal' && introAmount(c) > 0 && (c.status === 'delivered' || c.commissionCreditedEarly)
+    && (!salesFilter || c.introducerUserId === salesFilter) && (!monthFilter || getCommissionMonth(c, customers) === monthFilter));
+  const introTotal = introCars.reduce((s, c) => s + introAmount(c), 0);
   const totalSourcingAll = allSourcingCars.reduce((s, c) => s + (c.sourceCommission ?? 0), 0);
   const monthSourcing = filteredSourcingCars.reduce((s, c) => s + (c.sourceCommission ?? 0), 0);
 
@@ -370,6 +375,32 @@ export default function Commission() {
                   <tr className="border-t border-obsidian-400/60 bg-[#161410]">
                     <td colSpan={3} className="px-5 py-3 text-gray-400 text-xs font-medium">Total ({filteredSourcingCars.length} car{filteredSourcingCars.length !== 1 ? 's' : ''})</td>
                     <td className="px-5 py-3 text-right text-blue-400 font-bold">{formatRM(monthSourcing)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+
+          {/* Introducer Table */}
+          {introCars.length > 0 && (
+            <div className="bg-card-gradient border border-obsidian-400/70 rounded-xl shadow-card overflow-hidden">
+              <div className="px-5 py-3 border-b border-obsidian-400/40 bg-[#161410]">
+                <p className="text-gray-400 text-xs font-semibold uppercase tracking-wider">Introducer — Buyers You Brought</p>
+              </div>
+              <table className="w-full text-sm">
+                <tbody>
+                  {introCars.map((c, i) => (
+                    <tr key={c.id} className={`border-b border-obsidian-400/30 ${i % 2 !== 0 ? 'bg-obsidian-950/30' : ''}`}>
+                      <td className="px-5 py-3"><p className="text-white font-medium">{c.year} {c.make} {c.model}</p><p className="text-gray-500 text-xs">{c.carPlate ?? '—'}{salesFilter ? '' : ` · ${getSalesName(c.introducerUserId)}`}</p></td>
+                      <td className="px-5 py-3 text-gray-400">{getCommissionMonth(c, customers)}</td>
+                      <td className="px-5 py-3 text-right text-blue-400 font-semibold">{formatRM(introAmount(c))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t border-obsidian-400/60 bg-[#161410]">
+                    <td colSpan={2} className="px-5 py-3 text-gray-400 text-xs font-medium">Total ({introCars.length} car{introCars.length !== 1 ? 's' : ''})</td>
+                    <td className="px-5 py-3 text-right text-blue-400 font-bold">{formatRM(introTotal)}</td>
                   </tr>
                 </tfoot>
               </table>

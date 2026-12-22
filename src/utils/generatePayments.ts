@@ -1,4 +1,5 @@
 import { deliveredDealPrice } from './deliveredDealPrice';
+import { introAmount, introBillId, introducerOf, isIntroBill } from '../lib/introducer';
 import { tradeInFigures } from './tradeIn';
 import { salesCommission } from './salesCommission';
 import { Car, Payment, RepairJob, MiscCost, User, ExternalSalesman, Workshop, Dealer, Merchant, Customer } from '../types';
@@ -100,13 +101,14 @@ export function calcCarNetProfitBreakdown(car: Car, customers: Customer[], repai
   const commission = salesCommission(car, customers);
   const intakeCommission = car.intakeCommission ?? 0;
   const sourceCommission = car.sourceCommission ?? 0;
+  const introducerCommission = introAmount(car);
   const panelCost = car.panelChargeAmount ?? 0;
-  const otherCarCost = car.consignment && car.consignmentSettlement ? Math.max(0,car.consignmentSettlement.costCents/100-repairCost-miscCost-disbursementCharges-commission-intakeCommission-sourceCommission-panelCost) : 0;
+  const otherCarCost = car.consignment && car.consignmentSettlement ? Math.max(0,car.consignmentSettlement.costCents/100-repairCost-miscCost-disbursementCharges-commission-intakeCommission-sourceCommission-introducerCommission-panelCost) : 0;
   const netProfit = car.consignment && car.consignmentSettlement ? car.consignmentSettlement.netProfitCents/100 : car.isStaffSale && !car.consignment ? 0 : profitBeforeComm - commission - intakeCommission - sourceCommission - panelCost;
   return {
     hasDeal: !!wo || !!car.finalDeal,
     dealPrice, addOnRevenue, repairCost, miscCost, disbursementCharges,
-    commission, intakeCommission, sourceCommission, panelCost, otherCarCost, netProfit,
+    commission, intakeCommission, sourceCommission, introducerCommission, panelCost, otherCarCost, netProfit,
   };
 }
 
@@ -122,7 +124,7 @@ export function carPageProfit(car: Car, customers: Customer[], repairs: RepairJo
   const miscCost = (car.miscCosts ?? []).reduce((s, m) => s + m.amount, 0);
   const disbursementCharges = (car.disbursementCharges ?? []).reduce((s, c) => s + c.amount, 0);
   return dealPrice + addOnRevenue - car.purchasePrice - repairCost - miscCost - disbursementCharges
-    - salesCommission(car, customers) - (car.intakeCommission ?? 0) - (car.sourceCommission ?? 0);
+    - salesCommission(car, customers) - (car.intakeCommission ?? 0) - (car.sourceCommission ?? 0) - introAmount(car);
 }
 
 // What we owe the consignor for an incoming-consignment car — 0 when the
@@ -186,7 +188,7 @@ function exists(
   opts: { carId?: string; repairJobId?: string; miscCostId?: string },
 ) {
   return payments.some(p =>
-    p.type === type &&
+    p.type === type && !(type === 'source_commission' && isIntroBill(p)) &&
     (!opts.carId       || p.carId       === opts.carId) &&
     (!opts.repairJobId || p.repairJobId === opts.repairJobId) &&
     (!opts.miscCostId  || p.miscCostId  === opts.miscCostId),
@@ -244,6 +246,17 @@ export async function generateDeliveryPayments(opts: {
         recipientType: 'user', recipientId: sp.id, recipientName: sp.name,
         bankName: sp.bankName, accountNumber: sp.bankAccountNumber, accountHolder: sp.bankAccountHolder,
         amount: car.intakeCommission!, description: `Intake bonus — ${label}`, status: 'pending', createdAt: now,
+      });
+    }
+  }
+
+  // Introducer (who brought the buyer): an outside agent gets a bill now; staff through the payslip.
+  {
+    const who = car.introducerType === 'external' || STAFF_PAY_BILLS_EARLY ? introducerOf(car, users, externalSalesmen) : null;
+    if (who && !payments.some(p => p.id === introBillId(car.id))) {
+      await addPayment({
+        id: introBillId(car.id), type: 'source_commission', carId: car.id, ...who,
+        amount: introAmount(car), description: `Introducer comm. — ${label}`, status: 'pending', createdAt: now,
       });
     }
   }
@@ -538,6 +551,15 @@ export function collectMissingPayments(data: {
         recipientType: 'user', recipientId: sp.id, recipientName: sp.name,
         bankName: sp.bankName, accountNumber: sp.bankAccountNumber, accountHolder: sp.bankAccountHolder,
         amount: car.intakeCommission!, description: `Intake bonus — ${label}`, status: 'pending', createdAt: car.dateAdded,
+      });
+    }
+
+    // Introducer: an outside agent's bill (staff through the payslip)
+    {
+      const who = car.introducerType === 'external' || STAFF_PAY_BILLS_EARLY ? introducerOf(car, users, externalSalesmen) : null;
+      if (who && ![...payments, ...result].some(p => p.id === introBillId(car.id))) result.push({
+        id: introBillId(car.id), type: 'source_commission', carId: car.id, ...who,
+        amount: introAmount(car), description: `Introducer comm. — ${label}`, status: 'pending', createdAt: car.dateAdded,
       });
     }
 

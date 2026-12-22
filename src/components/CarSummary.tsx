@@ -11,6 +11,7 @@ import { moneyRequest, type MoneyEntry } from '../lib/moneyReceived';
 import { claimRequest } from '../lib/paymentClaims';
 import CarMoneyTab from './CarMoneyTab';
 import CarPaperwork from './CarPaperwork';
+import { isIntroBill } from '../lib/introducer';
 const InvestorCarBills = lazy(() => import('./InvestorFinanceCar').then((m) => ({ default: m.InvestorCarBills })));
 import { pieceTrail } from '../lib/tallyIn';
 import type { InAnswer } from '../lib/tallyIn';
@@ -138,6 +139,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
   const payrollMonthOf = (p: Payment): string | null => {
     if (p.type === 'salesman_commission') return getCommissionMonth(car, customers);
     if (p.type === 'intake_bonus') return car.carInDate?.slice(0, 7) ?? '';
+    if (p.type === 'source_commission' && isIntroBill(p)) return p.recipientType === 'user' ? getCommissionMonth(car, customers) : null;
     if (p.type === 'source_commission' && car.sourceType === 'internal') return getSourcingMonth(car) ?? '';
     return null;
   };
@@ -355,7 +357,7 @@ export default function CarSummary({ car, actorId, role, profit, costs, buyerNam
     const needsPanel = p.recipientName === PANEL_TBC;
     const fromLoan = !!x?.fromLoan, invoiceOk = fromLoan || !d?.needInvoice, proofOk = fromLoan || !d?.needReceipt;
     const settle = p.type === 'purchase_settlement', invoiceWord = settle ? 'settlement letter' : 'invoice';
-    const name = x ? `${x.name.split(' · ')[0]}${p.recipientName && !x.fromLoan && !needsPanel ? ' · ' + p.recipientName : ''}` : settle ? `Trade-in settlement · ${p.recipientName}` : (p.recipientName || words(p.type));
+    const name = x ? `${x.name.split(' · ')[0]}${p.recipientName && !x.fromLoan && !needsPanel ? ' · ' + p.recipientName : ''}` : settle ? `Trade-in settlement · ${p.recipientName}` : p.type === 'source_commission' ? `${isIntroBill(p) ? 'Introducer' : 'Spotter'} · ${p.recipientName ?? ''}` : (p.recipientName || words(p.type));
     const sub = fromLoan ? 'Paid from the bank loan' : paid && p.status === 'transferred' ? `Paid${p.transferredAt ? ' ' + day(p.transferredAt) : ''}` : (x?.sub ?? (settle ? 'Pays off the old loan on the trade-in' : p.type === 'misc_cost' ? 'No matching cost on the car' : words(p.type)));
     const status = needsPanel && !paid ? chip('gold', 'Choose the panel') : fromLoan ? chip('green', 'Paid from loan ✓') : !known ? chip(paid ? 'green' : 'gold', paid ? 'Paid' : 'To pay')
       : !paid ? chip('gold', invoiceOk ? 'Ready to pay' : `Needs ${invoiceWord}`) : invoiceOk && proofOk ? chip('green', 'Done ✓') : chip('gold', `Paid · needs ${[invoiceOk ? '' : invoiceWord, proofOk ? '' : 'slip'].filter(Boolean).join(' & ')}`);

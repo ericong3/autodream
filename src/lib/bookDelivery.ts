@@ -1,4 +1,5 @@
 import { useStore } from '../store';
+import { introAmount, introBillId } from './introducer';
 import { companyBankPaymentsEnabled } from './companyBankPayments';
 import { generateDeliveryPayments } from '../utils/generatePayments';
 import { buildCarSaleEntry, buildPayableRecognizedEntry, buildTradeInAcquiredEntry, buildTradeInTopUpEntry, LEDGER_ACCOUNTS } from '../utils/generateJournalEntries';
@@ -77,6 +78,10 @@ export async function bookDelivery(opts: { carId: string; createdBy: string; dat
   }
   if ((car.intakeCommission ?? 0) > 0 && car.assignedSalesperson && !has('intake_bonus', car.id)) {
     await s.addJournalEntry(buildPayableRecognizedEntry({ expenseAccountId: LEDGER_ACCOUNTS.expIntakeBonus, amount: car.intakeCommission!, description: `Intake bonus recognized — ${label}`, car, sourceType: 'intake_bonus', sourceId: car.id, createdBy, date }));
+  }
+  // Introducer (who brought the buyer): same account as the spotter, keyed to its own bill id.
+  if (introAmount(car) > 0 && (car.introducerUserId || car.introducerAgentId) && !has('source_commission', introBillId(car.id))) {
+    await s.addJournalEntry(buildPayableRecognizedEntry({ expenseAccountId: LEDGER_ACCOUNTS.expSourceComm, amount: introAmount(car), description: `Introducer commission recognized — ${label}`, car, sourceType: 'source_commission', sourceId: introBillId(car.id), createdBy, date }));
   }
   if ((car.sourceCommission ?? 0) > 0 && !has('source_commission', car.id)) {
     await s.addJournalEntry(buildPayableRecognizedEntry({ expenseAccountId: LEDGER_ACCOUNTS.expSourceComm, amount: car.sourceCommission!, description: `Source commission recognized — ${label}`, car, sourceType: 'source_commission', sourceId: car.id, createdBy, date }));

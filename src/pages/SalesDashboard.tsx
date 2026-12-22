@@ -227,7 +227,7 @@ export default function SalesDashboard() {
   const lineCar = (l: PayLine) => cars.find(c => c.id === l.carId);
   const lineDate = (l: PayLine) => {
     const car = lineCar(l);
-    const iso = !car ? '' : l.kind === 'deal' ? realDeliveryDate(car, customers) : car.carInDate ?? '';
+    const iso = !car ? '' : l.kind === 'deal' || l.kind === 'introducer' ? realDeliveryDate(car, customers) : car.carInDate ?? '';
     return iso ? new Date(iso).toLocaleDateString('en-MY', { day: 'numeric', month: 'short' }) : '';
   };
   const openSlip = () => { if (salaryVisible) setSlipOpen(true); else handleEyeToggle(); };
@@ -395,6 +395,7 @@ export default function SalesDashboard() {
                       <span className="pr-car-plate">
                         {l.plate ?? car?.carPlate ?? (car ? `${car.make} ${car.model}` : 'Car')}
                         {l.kind === 'intake' && <span className="pr-tag is-grey">Intake</span>}
+                        {l.kind === 'introducer' && <span className="pr-tag is-grey">Introducer</span>}
                         {l.kind === 'sourcing' && <span className="pr-tag is-grey">{car && isTradeInCar(car) ? 'Trade-in' : 'Sourcing'}</span>}
                       </span>
                       <span className="pr-car-sub">{car ? `${car.make} ${car.model}` : ''}{lineDate(l) ? ` · ${lineDate(l)}` : ''}</span>

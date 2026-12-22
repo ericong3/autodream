@@ -10,7 +10,7 @@ import { financeFrom } from '../lib/privateFinance';
 import { forgetQueries } from '../lib/investorFinance';
 import { privateFinanceCacheJson } from '../utils/privateFinanceCache';
 import { applyStaffPayFixes, staffPayFixes } from '../lib/staffPayFollowsCar';
-import { applySpotterStep, spotChanged, spotterBillPlan, spotterLockProblem } from '../lib/spotterBill';
+import { applySpotterStep, introChanged, introducerBillPlan, introLockProblem, spotChanged, spotterBillPlan, spotterLockProblem } from '../lib/spotterBill';
 import { payrollLockProblem, type DirectorAmounts, type DirectorFee, type PayrollMonth } from '../utils/payrollMonth';
 import { carInDateOnLeavingComingSoon } from '../utils/generatePayments';
 import { User, Car, RepairJob, Quotation, Instruction, Customer, TestDrive, PersonalReminder, Dealer, Workshop, Supplier, Merchant, ClaimCategory, LedgerAccount, JournalEntry, JournalLine, MiscCost, ExternalSalesman, Banker, LoanCase, LoanCaseDocument, LoanCaseActivity, Payment, AppNotification, InvestorTransaction, Shipment, CarMovement, KanbanColumn, Payslip, BankStatementUpload, BankTransaction } from '../types';
@@ -402,6 +402,10 @@ function rowToCar(r: any): Car {
     sourceSalesmanId: r.source_salesman_id ?? undefined,
     sourceCommission: r.source_commission == null ? undefined : Number(r.source_commission), // numeric column: may arrive as text
     intakeCommission: r.intake_commission ?? undefined,
+    introducerType: r.introducer_type ?? undefined,
+    introducerUserId: r.introducer_user_id ?? undefined,
+    introducerAgentId: r.introducer_agent_id ?? undefined,
+    introducerCommission: r.introducer_commission == null ? undefined : Number(r.introducer_commission),
     carInDate: r.car_in_date ?? undefined,
     disbursementAmount: r.disbursement_amount ?? undefined,
     disbursementDate: r.disbursement_date ?? undefined,
@@ -690,6 +694,10 @@ export function carToRow(c: Partial<Car>) {
   if ('sourceSalesmanId' in c) row.source_salesman_id = c.sourceSalesmanId ?? null; // cleared in the form = cleared in the database
   if ('sourceCommission' in c) row.source_commission = c.sourceCommission ?? null; // cleared in the form = cleared in the database
   if ('intakeCommission' in c) row.intake_commission = c.intakeCommission ?? null; // cleared in the form = cleared in the database
+  if ('introducerType' in c) row.introducer_type = c.introducerType ?? null;
+  if ('introducerUserId' in c) row.introducer_user_id = c.introducerUserId ?? null;
+  if ('introducerAgentId' in c) row.introducer_agent_id = c.introducerAgentId ?? null;
+  if ('introducerCommission' in c) row.introducer_commission = c.introducerCommission ?? null;
   if (c.carInDate !== undefined) row.car_in_date = c.carInDate;
   if (c.disbursementAmount !== undefined) row.disbursement_amount = c.disbursementAmount;
   if (c.disbursementDate !== undefined) row.disbursement_date = c.disbursementDate;
@@ -2137,9 +2145,11 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     // and only the Director (who can make bills) changes it.
     const savedPayBills = new Set((get().payrollMonths ?? []).flatMap(m => m.paymentIds ?? []));
     if (prev) {
-      if (prev.status === 'delivered' && !get().financeLoaded && spotChanged(prev, { ...prev, ...car })) throw new Error('The bills are still loading. Try again in a moment.');
-      const spotLock = spotterLockProblem(prev, { ...prev, ...car }, get().payments, savedPayBills);
+      if (prev.status === 'delivered' && !get().financeLoaded && (spotChanged(prev, { ...prev, ...car }) || introChanged(prev, { ...prev, ...car }))) throw new Error('The bills are still loading. Try again in a moment.');
+      const spotLock = spotterLockProblem(prev, { ...prev, ...car }, get().payments, savedPayBills) ?? introLockProblem(prev, { ...prev, ...car }, get().payments, savedPayBills);
       if (spotLock) throw new Error(spotLock);
+      if (prev.status === 'delivered' && get().currentUser?.role !== 'director' && introducerBillPlan({ before: prev, after: { ...prev, ...car }, payments: get().payments, journalEntries: get().journalEntries, users: get().users, agents: get().externalSalesmen, savedBillIds: savedPayBills, actorId: '', today: '' }))
+        throw new Error('Ask the Director to change the introducer on a delivered car.');
       if (prev.status === 'delivered' && get().currentUser?.role !== 'director' && spotterBillPlan({ before: prev, after: { ...prev, ...car }, payments: get().payments, journalEntries: get().journalEntries, users: get().users, agents: get().externalSalesmen, savedBillIds: savedPayBills, actorId: '', today: '' }))
         throw new Error('Ask the Director to change the spotter on a delivered car.');
     }
@@ -2162,15 +2172,20 @@ export const useStore = create<StoreState>()(persist((set, get) => ({
     const saved = get().cars.find(c => c.id === id);
     // Spotter added / changed / removed on a delivered car: its bill and books entry follow.
     if (prev && saved && me?.role === 'director') {
-      const step = spotterBillPlan({ before: prev, after: saved, payments: get().payments, journalEntries: get().journalEntries, users: get().users, agents: get().externalSalesmen, savedBillIds: savedPayBills, actorId: me.id, today: new Date().toISOString().slice(0, 10) });
-      if (step) await applySpotterStep(step, me.id, {
-        addPayment: (p) => get().addPayment(p),
-        updatePayment: (pid, p) => get().updatePayment(pid, p),
-        deletePayment: (pid) => get().deletePayment(pid),
-        addJournalEntry: (e) => get().addJournalEntry(e),
-        voidJournalEntry: (jid, by, why) => get().voidJournalEntry(jid, by, why),
-        restoreJournalEntry: (jid) => get().restoreJournalEntry(jid),
-      });
+      const deps = {
+        addPayment: (p: Payment) => get().addPayment(p),
+        updatePayment: (pid: string, p: Partial<Payment>) => get().updatePayment(pid, p),
+        deletePayment: (pid: string) => get().deletePayment(pid),
+        addJournalEntry: (e: JournalEntry) => get().addJournalEntry(e),
+        voidJournalEntry: (jid: string, by: string, why: string) => get().voidJournalEntry(jid, by, why),
+        restoreJournalEntry: (jid: string) => get().restoreJournalEntry(jid),
+      };
+      const today = new Date().toISOString().slice(0, 10);
+      const step = spotterBillPlan({ before: prev, after: saved, payments: get().payments, journalEntries: get().journalEntries, users: get().users, agents: get().externalSalesmen, savedBillIds: savedPayBills, actorId: me.id, today });
+      if (step) await applySpotterStep(step, me.id, deps);
+      // Introducer added / changed / removed on a delivered car: same, on its own bill.
+      const intro = introducerBillPlan({ before: prev, after: get().cars.find(c => c.id === id) ?? saved, payments: get().payments, journalEntries: get().journalEntries, users: get().users, agents: get().externalSalesmen, savedBillIds: savedPayBills, actorId: me.id, today });
+      if (intro) await applySpotterStep(intro, me.id, deps, 'introducer');
     }
     if (saved && me?.role === 'director') {
       const savedBillIds = new Set((get().payrollMonths ?? []).flatMap(m => m.paymentIds ?? []));

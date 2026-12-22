@@ -7,6 +7,7 @@
 import type { Car, Customer, JournalEntry, Payment, User } from '../types';
 import type { PayLine } from '../utils/payrollMonth';
 import { salesCommission } from '../utils/salesCommission';
+import { introAmount, isIntroBill } from './introducer';
 import { buildPayableRecognizedEntry, LEDGER_ACCOUNTS } from '../utils/generateJournalEntries';
 
 export type StaffPayFix = { bill: Payment; from: number; to: number; account: string; word: string; person?: Partial<Payment> };
@@ -15,7 +16,8 @@ const cents = (v: number) => Math.round((Number(v) || 0) * 100);
 const rm = (v: number) => `RM ${(cents(v) / 100).toFixed(2)}`;
 
 // What the car says each kind of staff pay is, or undefined when the car has none.
-function carAmount(type: Payment['type'], car: Car, customers: Customer[]): number | undefined {
+function carAmount(type: Payment['type'], car: Car, customers: Customer[], bill?: Payment): number | undefined {
+  if (bill && isIntroBill(bill)) return car.introducerType === 'internal' && introAmount(car) > 0 ? introAmount(car) : undefined;
   if (type === 'source_commission') return car.sourceType === 'internal' && (car.sourceCommission ?? 0) > 0 ? car.sourceCommission : undefined;
   if (type === 'intake_bonus') return (car.intakeCommission ?? 0) > 0 ? car.intakeCommission : undefined;
   if (type === 'salesman_commission') {
@@ -41,16 +43,16 @@ export function staffPayFixes(o: { car: Car; customers: Customer[]; payments: Pa
     if (!kind || bill.carId !== car.id || bill.recipientType !== 'user') continue;
     if (bill.status === 'transferred' || (bill.bankPaidCents ?? 0) > 0 || bill.obligationReplaced) continue;
     if (savedBillIds.has(bill.id) || bill.id.startsWith('uc_commission_') || bill.id.startsWith('consign-')) continue;
-    const to = carAmount(bill.type, car, customers);
+    const to = carAmount(bill.type, car, customers, bill);
     if (to === undefined || cents(to) === cents(bill.amount)) continue;
-    out.push({ bill, from: bill.amount, to, account: kind[0], word: kind[1] });
+    out.push({ bill, from: bill.amount, to, account: kind[0], word: isIntroBill(bill) ? 'Introducer commission' : kind[1] });
   }
   return out;
 }
 
 // Confirm: each line that already has an unpaid bill takes the amount and
 // person shown on Payroll, so the bill paid is exactly what was keyed in.
-const LINE_TYPE: Record<PayLine['kind'], Payment['type']> = { deal: 'salesman_commission', intake: 'intake_bonus', sourcing: 'source_commission' };
+const LINE_TYPE: Record<PayLine['kind'], Payment['type']> = { deal: 'salesman_commission', intake: 'intake_bonus', sourcing: 'source_commission', introducer: 'source_commission' };
 export function confirmBillFixes(lines: PayLine[], payments: Payment[], users: User[]): StaffPayFix[] {
   const out: StaffPayFix[] = [];
   for (const l of lines) {
@@ -81,7 +83,7 @@ export type StaffPayDeps = {
 export async function applyStaffPayFixes(o: { car: Car; fixes: StaffPayFix[]; actorId: string }, d: StaffPayDeps): Promise<number> {
   let done = 0;
   for (const f of o.fixes) {
-    const old = d.journalEntries.filter(e => !e.voided && e.sourceType === f.bill.type && (e.sourceId === o.car.id || e.sourceId === f.bill.id) && (!e.carId || e.carId === o.car.id));
+    const old = d.journalEntries.filter(e => !e.voided && e.sourceType === f.bill.type && ((!isIntroBill(f.bill) && e.sourceId === o.car.id) || e.sourceId === f.bill.id) && (!e.carId || e.carId === o.car.id));
     const before: Partial<Payment> = { amount: f.from, ...(f.person ? { recipientId: f.bill.recipientId, recipientName: f.bill.recipientName, bankName: f.bill.bankName, accountNumber: f.bill.accountNumber, accountHolder: f.bill.accountHolder } : {}) };
     await d.updatePayment(f.bill.id, { amount: f.to, ...(f.person ?? {}) });
     const cancelled: string[] = [];

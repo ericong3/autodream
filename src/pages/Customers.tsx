@@ -1,4 +1,6 @@
 import { salesCommission } from '../utils/salesCommission';
+import IntroducerRow from '../components/IntroducerRow';
+import { introAmount, introFields, introPick } from '../lib/introducer';
 import { bookDelivery } from '../lib/bookDelivery';
 import { tradeInFigures } from '../utils/tradeIn';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
@@ -260,6 +262,26 @@ export default function Customers() {
       ?? workOrderCustomer.cashWorkOrder?.bookingFee;
     if (bf && bf > 0) setWoForm(f => ({ ...f, bookingFee: bf }));
   }, [workOrderCustomer?.id]);
+
+  // Introducer (who brought the buyer): kept on the car, paid and booked like the spotter.
+  const externalSalesmen = useStore((s) => s.externalSalesmen);
+  const [woIntro, setWoIntro] = useState({ pick: '', amount: 0 });
+  const [woIntroError, setWoIntroError] = useState('');
+  useEffect(() => {
+    const c = workOrderCarId ? useStore.getState().cars.find(x => x.id === workOrderCarId) : undefined;
+    setWoIntro(c ? { pick: introPick(c), amount: introAmount(c) } : { pick: '', amount: 0 });
+    setWoIntroError('');
+  }, [workOrderCarId, workOrderCustomer?.id]);
+  // false = stop (commission missing); saves the introducer on the car when it changed.
+  const saveWoIntro = (car: CarType | undefined): boolean => {
+    if (woIntro.pick && !(woIntro.amount > 0)) { setWoIntroError('Key in the introducer\'s commission, or pick None.'); return false; }
+    setWoIntroError('');
+    if (!car) return true;
+    const intro = introFields(woIntro.pick, woIntro.amount);
+    if ((Object.keys(intro) as (keyof typeof intro)[]).some(k => (car[k] ?? null) !== (intro[k] ?? null)))
+      useStore.getState().updateCar(car.id, intro).catch((e) => console.error('Introducer not saved:', e));
+    return true;
+  };
 
   // Detail drawer
   const [detailLead, setDetailLead] = useState<Customer | null>(null);
@@ -731,6 +753,7 @@ export default function Customers() {
   const handleWorkOrderSubmit = () => {
     if (!workOrderCustomer) return;
     const car = getCar(workOrderCarId);
+    if (!saveWoIntro(car)) return;
     // Selling price is never hand-typed — it always tracks the car's current listing price.
     const sellingPrice = car?.sellingPrice ?? 0;
     const bpTotal = woForm.bankProductItems.reduce((s, x) => s + (x.amount || 0), 0);
@@ -915,6 +938,7 @@ export default function Customers() {
   const handleLoanWoSubmit = () => {
     if (!workOrderCustomer) return;
     const car = getCar(workOrderCarId);
+    if (!saveWoIntro(car)) return;
     // Selling price is never hand-typed — it always tracks the car's current listing price.
     const sellingPrice = car?.sellingPrice ?? 0;
     const bpTotal = woForm.bankProductItems.reduce((s, x) => s + (x.amount || 0), 0);
@@ -4199,6 +4223,11 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                       </div>
                     </div>
                   ))}
+                  {(() => { const wc = getCar(workOrderCarId); return wc && !wc.investorFunded && !wc.investorId && !wc.consignment && !wc.outgoingConsignment; })() && (
+                    <IntroducerRow value={woIntro} onChange={(v) => { setWoIntro(v); setWoIntroError(''); }} salespeople={users.filter(u => u.role === 'salesperson')} agents={externalSalesmen}
+                      rowCls="flex items-center justify-between gap-3 px-4 py-3 border-b border-obsidian-400/30" inputCls="w-20 bg-transparent text-white text-sm text-right outline-none border-b border-white/15 focus:border-gold-400" />
+                  )}
+                  {woIntroError && <p role="alert" className="px-4 py-2 text-xs text-red-300 border-b border-obsidian-400/30">{woIntroError}</p>}
                   {woForm.discount > 0 && !isDirectorOrAdmin && (
                     <div className="px-4 py-2 flex items-center gap-2 bg-amber-500/5 border-b border-obsidian-400/30">
                       <AlertCircle size={12} className="text-amber-400 shrink-0" />

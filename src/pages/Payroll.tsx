@@ -202,7 +202,7 @@ export default function Payroll() {
   // The amount on a pay line is the car's own number: editing it here saves the
   // car (commission, sourcing or intake bonus), so both always agree.
   const setLineAmount = async (l: PayLine, v: number) => {
-    const patch: Partial<Car> = l.kind === 'deal' ? { salesCommission: v } : l.kind === 'sourcing' ? { sourceCommission: v } : { intakeCommission: v };
+    const patch: Partial<Car> = l.kind === 'deal' ? { salesCommission: v } : l.kind === 'sourcing' ? { sourceCommission: v } : l.kind === 'introducer' ? { introducerCommission: v } : { intakeCommission: v };
     try { await updateCar(l.carId, patch); toast.success('Saved'); return true; }
     catch (err) { toast.error(err instanceof Error ? err.message : 'Not saved. Try again.'); return false; }
   };
@@ -852,7 +852,7 @@ function PersonPanel(props: {
   const lineDate = (l: PayLine) => {
     const car = carById.get(l.carId);
     if (!car) return '';
-    return l.kind === 'deal' ? dayMonth(realDeliveryDate(car, customers)) : dayMonth(car.carInDate);
+    return l.kind === 'deal' || l.kind === 'introducer' ? dayMonth(realDeliveryDate(car, customers)) : dayMonth(car.carInDate);
   };
   return (
     <aside className={`pr-card pr-detail ${props.open ? 'is-open' : ''}`} aria-label={`${p.name} pay`}>
@@ -905,6 +905,7 @@ function PersonPanel(props: {
                     {l.late && <span className="pr-tag">Late from {shortMonth(l.month)}</span>}
                     {l.counted && !l.late && <span className="pr-tag">Counted in {shortMonth(l.month)}</span>}
                     {l.kind === 'intake' && <span className="pr-tag is-grey">Intake</span>}
+                    {l.kind === 'introducer' && <span className="pr-tag is-grey">Introducer</span>}
                     {l.kind === 'sourcing' && <span className="pr-tag is-grey">{car && isTradeInCar(car) ? 'Trade-in' : 'Sourcing'}</span>}
                   </span>
                   <span className="pr-car-sub">{carName(car)}{lineDate(l) ? ` · ${lineDate(l)}` : ''}</span>
@@ -996,7 +997,7 @@ function PersonPanel(props: {
 function LineAmount({ line, onSave }: { line: PayLine; onSave: (l: PayLine, v: number) => Promise<boolean> }) {
   const [edit, setEdit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const what = line.kind === 'deal' ? 'commission' : line.kind === 'sourcing' ? 'sourcing' : 'intake bonus';
+  const what = line.kind === 'deal' ? 'commission' : line.kind === 'sourcing' ? 'sourcing' : line.kind === 'introducer' ? 'introducer commission' : 'intake bonus';
   if (edit === null) return (
     <button type="button" className="pr-amt pr-num" aria-label={`Change ${what} ${formatRM(line.amount)}`} title="Change amount" onClick={() => setEdit(String(line.amount))}>{formatRM(line.amount)}</button>
   );

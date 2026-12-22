@@ -1,4 +1,5 @@
 import { deliveredDealPrice } from './deliveredDealPrice';
+import { introBillId, isIntroBill } from '../lib/introducer';
 import { Car, Customer, JournalEntry, Payment, RepairJob, User } from '../types';
 import { generateId } from './format';
 import { companyReceiptParts } from './companyReceiptParts';
@@ -541,7 +542,24 @@ export function collectMissingJournalEntries(opts: {
       }
     }
 
-    const sourceCommissionPayment = payments.find(p => p.type === 'source_commission' && p.carId === car.id);
+    // Introducer's bill: its own books entry, keyed to the bill (same account as the spotter).
+    const introPayment = payments.find(p => p.id === introBillId(car.id));
+    if (introPayment) {
+      if (!hasEntry('source_commission', introPayment.id)) {
+        result.push(buildPayableRecognizedEntry({
+          expenseAccountId: LEDGER_ACCOUNTS.expSourceComm, amount: introPayment.amount,
+          description: `Introducer commission recognized — ${introPayment.recipientName}`,
+          car, sourceType: 'source_commission', sourceId: introPayment.id, createdBy,
+        }));
+      }
+      if (introPayment.status === 'transferred' && !hasEntry('source_commission_paid', introPayment.id)) {
+        result.push(buildPayablePaidEntry({
+          amount: introPayment.amount, description: `Introducer commission paid — ${introPayment.recipientName}`,
+          car, sourceType: 'source_commission_paid', sourceId: introPayment.id, createdBy,
+        }));
+      }
+    }
+    const sourceCommissionPayment = payments.find(p => p.type === 'source_commission' && p.carId === car.id && !isIntroBill(p));
     if (sourceCommissionPayment) {
       if (!hasEntry('source_commission', car.id)) {
         result.push(buildPayableRecognizedEntry({

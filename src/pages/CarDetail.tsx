@@ -1,4 +1,6 @@
 import { companyBankPaymentsEnabled, paymentBalanceCents } from '../lib/companyBankPayments';
+import IntroducerRow from '../components/IntroducerRow';
+import { introFields, introPick, introAmount } from '../lib/introducer';
 import { shopList } from '../lib/shops';
 import { bookDelivery, saleMissing } from '../lib/bookDelivery';
 import OutgoingCollectionApproval from '../components/OutgoingCollectionApproval';
@@ -391,6 +393,8 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
     tradeInPlate: '', tradeInMake: '', tradeInModel: '', tradeInVariant: '',
     tradeInPrice: 0, settlementFigure: 0,
   });
+  const [editIntro, setEditIntro] = useState({ pick: '', amount: 0 });
+  const [dealError, setDealError] = useState('');
   const [savingDeal, setSavingDeal] = useState(false);
 
   const openEditDeal = () => {
@@ -417,13 +421,21 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
       tradeInPrice: dealWo?.tradeInPrice ?? 0,
       settlementFigure: dealWo?.settlementFigure ?? 0,
     });
+    setEditIntro({ pick: introPick(car), amount: introAmount(car) });
+    setDealError('');
     setShowEditDeal(true);
   };
 
   const handleSaveDeal = async () => {
     if (!car || !dealCustomer || !dealWo) return;
+    const intro = introFields(editIntro.pick, editIntro.amount);
+    if (editIntro.pick && !(editIntro.amount > 0)) { setDealError('Key in the introducer\'s commission, or pick None.'); return; }
+    const introChanged = (Object.keys(intro) as (keyof typeof intro)[]).some((k) => (car[k] ?? null) !== (intro[k] ?? null));
+    setDealError('');
     setSavingDeal(true);
     try {
+      // Introducer first: if it can't change (paid, or a locked month), nothing else is saved.
+      if (introChanged) await updateCar(car.id, intro);
       // Selling price is never hand-typed here — force it back to the car's current
       // listing price so a stale/incorrect stored value self-heals on every save.
       const updatedWo = { ...dealWo, ...editDealForm, sellingPrice: car.sellingPrice } as any;
@@ -449,6 +461,8 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
         await addCar(buildTradeInCar({ sourceCar: car, wo: updatedWo, customerName: dealCustomer.name, repairs }));
       }
       setShowEditDeal(false);
+    } catch (e) {
+      setDealError(e instanceof Error ? e.message : 'Could not save the deal.');
     } finally {
       setSavingDeal(false);
     }
@@ -1024,7 +1038,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
   const summaryMode = companyBankPaymentsEnabled && !!currentUser && (isDirector || isAdmin || isShareHolder) && (car.status === 'delivered' || car.status === 'sold');
   // The car's costs so far, the same pieces the net profit takes off (repairs, misc, charges, commissions, panel).
   const dealBreakdown = calcCarNetProfitBreakdown(car, customers, repairs);
-  const dealCostsCents = Math.round((dealBreakdown.repairCost + dealBreakdown.miscCost + dealBreakdown.disbursementCharges + dealBreakdown.commission + dealBreakdown.intakeCommission + dealBreakdown.sourceCommission + dealBreakdown.panelCost) * 100);
+  const dealCostsCents = Math.round((dealBreakdown.repairCost + dealBreakdown.miscCost + dealBreakdown.disbursementCharges + dealBreakdown.commission + dealBreakdown.intakeCommission + dealBreakdown.sourceCommission + dealBreakdown.introducerCommission + dealBreakdown.panelCost) * 100);
   const dealSaleCents = Math.round((dealBreakdown.dealPrice + dealBreakdown.addOnRevenue) * 100);
   // The dealer deal: inside the Dealer approved step on the sold-car page, its own panel on the full page.
   const consignmentPanel = (embedded: boolean) => companyBankPaymentsEnabled && car.consignment && !car.outgoingConsignment && currentUser && (isDirector||isAdmin||isShareHolder)
@@ -1323,6 +1337,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
     { label: 'Panel charge', amount: car.consignment ? (car.panelChargeAmount ?? 0) : 0 },
     { label: 'Commission', amount: car.isStaffSale || car.waiveCommission ? 0 : _commission },
     { label: 'Intake bonus', amount: _intakeCommission },
+    { label: 'Introducer', amount: introAmount(car) },
   ];
 
   // ── Car page top for cars not yet sold: photo, name, price, one status, then facts and buttons ──
@@ -2161,7 +2176,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
           const commission = salesCommission(car, customers);
           const dealIntakeCommission = car.intakeCommission ?? 0;
           const dealSourceCommission = car.sourceCommission ?? 0;
-          const netProfit = car.consignment ? calcCarNetProfitBreakdown(car,customers,repairs).netProfit : car.isStaffSale ? 0 : profitBeforeCommission - commission - dealIntakeCommission - dealSourceCommission;
+          const netProfit = car.consignment ? calcCarNetProfitBreakdown(car,customers,repairs).netProfit : car.isStaffSale ? 0 : profitBeforeCommission - commission - dealIntakeCommission - dealSourceCommission - introAmount(car);
 
           const caseCompletion = getCaseCompletion({ car, customers, payments });
 
@@ -2774,6 +2789,12 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
                   <div className="flex justify-between items-center">
                     <span className="text-[#A3A3A3] text-[13px]">Intake Bonus</span>
                     <span className="text-sm font-medium text-[#D4D4D4] tabular-nums">− {formatRM(_intakeCommission)}</span>
+                  </div>
+                )}
+                {introAmount(car) > 0 && (
+                  <div className="flex justify-between items-center">
+                    <span className="text-[#A3A3A3] text-[13px]">Introducer</span>
+                    <span className="text-sm font-medium text-[#D4D4D4] tabular-nums">− {formatRM(introAmount(car))}</span>
                   </div>
                 )}
                 <div className="pt-2 border-t border-white/10 flex justify-between items-center">
@@ -3696,6 +3717,9 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
                     <input value={editDealForm.bank} onChange={e => setEditDealForm(f => ({ ...f, bank: e.target.value }))} placeholder="Bank name" className="bg-transparent text-right text-sm font-medium text-white w-40 outline-none focus:text-gold-300 placeholder-gray-700" />
                   </div>
                 )}
+                {!car?.investorFunded && !car?.investorId && !car?.consignment && !car?.outgoingConsignment && (
+                  <IntroducerRow value={editIntro} onChange={setEditIntro} salespeople={salespeople} agents={externalSalesmen} rowCls={rowCls} inputCls={inputCls} />
+                )}
                 <div className={rowCls}>
                   <span className="text-gray-500 text-sm shrink-0">Selling Price</span>
                   <span className="flex items-center gap-1.5 text-sm font-medium text-white">
@@ -3806,6 +3830,7 @@ export function CarDetailContent({ id, onBack, backLabel = 'Back to Inventory', 
           })()}
         </div>
 
+        {dealError && <p role="alert" className="mt-3 text-sm text-red-300">{dealError}</p>}
         <div className="flex gap-3 mt-5 pt-4 border-t border-obsidian-400/30">
           <button onClick={() => setShowEditDeal(false)} className="flex-1 px-4 py-2.5 btn-ghost rounded-lg text-sm">
             Cancel
