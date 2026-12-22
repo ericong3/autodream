@@ -50,3 +50,13 @@ test('deposit held fully given back is linked', () => {
   assert.equal(r.state, 'ok');
   assert.match(r.trail.at(-1).text, /Given back/);
 });
+
+test('a top up shows the money-out line it is tied to', () => {
+  const ls = [{ id: 'o1', date: '2026-01-14', cents: -500000, text: 'SETTLEMENT' }, { id: 'i1', date: '2026-01-15', cents: 222995, text: 'ABDUL AZIZ' }];
+  const outs2 = [{ id: 'oa', lineId: 'o1', kind: 'car', bills: [{ id: 'buy:c1', cents: 277005 }], adds: [], overCents: 222995, overKind: 'customer', group: null, note: null, why: null }];
+  const ins2 = [{ id: 'n1', lineId: 'i1', kind: 'passed_on', carId: null, tieId: 'oa', cents: 222995, note: null, why: null }];
+  const r = B.statementRows({ lines: ls, outs: outs2, ins: ins2, marks: [], claims: [], payments: [], cars }).find((x) => x.id === 'i1');
+  assert.equal(r.says, 'Top up');
+  assert.equal(r.linked, 'VNT5639');
+  assert.match(r.trail.at(-1).text, /2026-01-14 · −RM 5,000\.00 · Buy car · VNT5639/);
+});

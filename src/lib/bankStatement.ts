@@ -45,7 +45,9 @@ export function statementRows(o: {
   for (const t of o.heldTies ?? []) given.set(t.inId, (given.get(t.inId) ?? 0) + Number(t.cents));
   const plateOf = (id?: string | null) => (id && car.get(id)?.plate) || '';
 
-  return o.lines.map((l) => {
+  const lineBy = new Map(o.lines.map((l) => [l.id, l]));
+  const outAns = new Map(o.outs.map((a) => [a.id, a]));
+  const rowOf = (l: Line): Row => {
     const base = { id: l.id, date: l.date, cents: l.cents, text: [l.who, l.text].filter(Boolean).join(' · ') };
     const bank: Step = { k: 'Bank', text: `${l.date} · ${l.cents < 0 ? '−' : '+'}${rm(Math.abs(l.cents))}`, state: 'ok' };
     if (l.cents < 0) {
@@ -108,8 +110,19 @@ export function statementRows(o: {
       steps.push(left > 0 ? { k: 'Give back', text: `${rm(left)} still to give back`, state: 'open' } : { k: 'Give back', text: 'Given back ✓ · owes 0', state: 'ok' });
       if (left > 0) { state = 'open'; why = `${rm(left)} still to give back`; }
     }
-    return { ...base, says: IN_LABEL[a.kind], linked: [plate, a.note].filter(Boolean).join(' · '), state, why, trail: [bank, ...steps] };
-  });
+    // Top up / refund / deposit back: tied to a money-out line (the customer's money we paid on, a to-get-back, a deposit).
+    let tied = '';
+    if (a.tieId) {
+      const ta = outAns.get(a.tieId), tl = ta && lineBy.get(ta.lineId);
+      if (tl) {
+        const tr = rowOf(tl);
+        tied = tr.linked || tr.says;
+        steps.push({ k: 'Paid out', text: `${tl.date} · −${rm(Math.abs(tl.cents))} · ${[tr.says, tr.linked].filter(Boolean).join(' · ')}`, state: 'ok', carId: tr.trail.find((s) => s.carId)?.carId });
+      } else { steps.push({ k: 'Paid out', text: 'Money-out line not found', state: 'problem' }); state = 'problem'; why = 'Money-out line not found'; }
+    }
+    return { ...base, says: IN_LABEL[a.kind], linked: [plate || tied, a.note].filter(Boolean).join(' · '), state, why, trail: [bank, ...steps] };
+  };
+  return o.lines.map(rowOf);
 }
 
 export const statementMonths = (rows: Row[]) => [...new Set(rows.map((r) => r.date.slice(0, 7)))].sort();
