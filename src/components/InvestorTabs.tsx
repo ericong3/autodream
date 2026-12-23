@@ -66,7 +66,7 @@ export function ConsignedTab({ actorId, potId, name }: { actorId: string; potId:
         <div><p className="k">We owe {first}</p><p className="v">{rm(v.totals.owedCents)}</p></div>
         <div><p className="k">Paid</p><p className="v g">{rm(v.totals.paidCents)}</p></div>
         {v.totals.convertedCents > 0 && <div><p className="k">Kept as investment</p><p className="v">{rm(v.totals.convertedCents)}</p></div>}
-        <div><p className="k">Cars</p><p className="v">{v.cars.length}</p></div>
+        <div><p className="k">Cars</p><p className="v plain">{v.cars.length}</p></div>
       </div>
       {rows.length === 0 ? <p className="it-empty">No consigned cars.</p> : (
         <div className="it-grid">{rows.map(({ c, fig }) => (
@@ -80,7 +80,7 @@ export function ConsignedTab({ actorId, potId, name }: { actorId: string; potId:
                 <div className="r"><span>{fig.sold ? 'Sold' : 'Asking'}</span>{rm(fig.sellCents)}</div>
               </div>
               <Link className="it-gets" to={fig.sold ? `/history/${c.carId}` : `/inventory/${c.carId}`}>
-                <span>{first} gets</span><b>{fig.getsCents === null ? (fig.terms || '—') : rm(fig.getsCents)}</b><Pencil size={12} />
+                <span>{first} gets</span><b>{fig.getsCents === null ? (fig.terms && fig.terms !== 'Fixed' ? fig.terms : '—') : rm(fig.getsCents)}</b><Pencil size={12} />
               </Link>
             </div>
           </div>
