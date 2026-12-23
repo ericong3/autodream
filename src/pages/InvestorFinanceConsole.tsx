@@ -3,11 +3,13 @@ import CompanyPot from '../components/CompanyPot';
 import { companyBankPaymentsEnabled } from '../lib/companyBankPayments';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Plus, Link2, Copy, Users, ChevronLeft, Eye, Search } from 'lucide-react';
+import { ConsignedTab, InvestorCard, rm } from '../components/InvestorTabs';
+import { dealFig, investorCarFig } from '../lib/investorCards';
 import { useStore } from '../store';
 import { calcCarNetProfitBreakdown } from '../utils/generatePayments';
 import InvestorMoneyDocuments, { type MoneyProofSelection } from '../components/InvestorMoneyDocuments';
 import InvestorFinanceCar, {
-  ActionErrorBox, BankPaymentFields, CarCard, CarPhoto, CashConfirm, CASH_NOTE, Field, Figure, LoadState, PendingSaves, Section,
+  ActionErrorBox, BankPaymentFields, CarPhoto, CashConfirm, CASH_NOTE, Field, Figure, LoadState, PendingSaves,
   bankPaymentReady, emptyBankPayment, type BankPayment, type PendingConfirm,
 } from '../components/InvestorFinanceCar';
 import {
@@ -146,6 +148,9 @@ function Account({ profile, actorId, onBack, onChanged, ...shared }: Shared & { 
   const snap = useInvestorQuery<InvestorSnapshot>(`${actorId}:${profile.potId}`, () => investorRequest<InvestorSnapshot>('snapshot', { potId: profile.potId }));
   const deals = useInvestorQuery<{ deals: Deal[] }>(canWrite ? `deals:${actorId}:${profile.potId}` : null, () => investorRequest<{ deals: Deal[] }>('deals_list', { potId: profile.potId }));
   const [openCar, setOpenCar] = useState<string | null>(null);
+  const storeCars = useStore((st) => st.cars), customers = useStore((st) => st.customers), repairs = useStore((st) => st.repairs);
+  const [tab, setTab] = useState<'mine' | 'consigned'>('mine');
+  const [panel, setPanel] = useState<null | 'money' | 'car' | 'out' | 'history' | 'sold'>(profile.withdrawals.some((w) => w.state === 'requested') ? 'out' : null);
   const pos = profile.position;
   const refresh = () => { onChanged(); void snap.reload(); };
   const run = async <T,>(slot: string, action: string, body: Record<string, unknown>, label: string) => { const r = await shared.run<T>(slot, action, body, label); if (r) void snap.reload(); return r; };
@@ -157,62 +162,76 @@ function Account({ profile, actorId, onBack, onChanged, ...shared }: Shared & { 
     </div>
   );
 
+  const first = profile.name.split(' ')[0] || profile.name;
+  const askingOf = (id: string) => { const c = storeCars.find((x) => x.id === id); return c && c.sellingPrice > 0 ? Math.round(c.sellingPrice * 100) : null; };
+  const dealRows = (deals.data?.deals ?? []).map((d) => {
+    const sc = storeCars.find((c) => c.id === d.carId);
+    const done = d.state === 'confirmed';
+    return { d, fig: dealFig(sc ? carResultOf(sc, customers, repairs) : null, d.investorBasisPoints, done ? d.shareCents : null, done ? d.profitCents : null) };
+  });
+  const carRows = profile.cars.map((c) => ({ c, fig: investorCarFig(c, askingOf(c.carId)) }));
+  const profitCents = [...dealRows, ...carRows].reduce((sum, r) => sum + (r.fig.sold && r.fig.investorCents ? r.fig.investorCents : 0), 0);
+  const openWd = profile.withdrawals.filter((w) => w.state === 'requested' || w.state === 'approved').length;
+  const toggle = (p: NonNullable<typeof panel>) => setPanel(panel === p ? null : p);
+  const btn = (p: NonNullable<typeof panel>, extra = '') => `it-btn${panel === p ? ' on' : ''}${extra}`;
+
   return (
-    <div className="space-y-4">
-      <button type="button" onClick={onBack} className="text-gray-400 text-xs flex items-center gap-1"><ChevronLeft size={14} /> All investors</button>
-      <div className="bg-gradient-to-br from-obsidian-800/80 to-obsidian-900/60 border border-gold-500/25 rounded-2xl p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-2">
+    <div className="it">
+      <button type="button" onClick={onBack} className="it-back"><ChevronLeft size={14} /> All investors</button>
+      <div className="it-glass">
+        <div className="it-top">
           <div>
-            <p className="text-white font-display font-bold text-xl">{profile.name}</p>
-            <p className="text-gray-500 text-xs">{profile.linkedStaffId ? 'Investor can sign in' : 'No login yet'}</p>
+            <p className="it-title">{profile.name}</p>
+            <p className="it-who"><i className={`it-dot${profile.linkedStaffId ? ' g' : ''}`} />{profile.linkedStaffId ? 'Can log in' : 'No login yet'}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {canWrite && <Link to={`/investor-preview/${profile.potId}`} className="btn-ghost text-xs px-3 py-2 rounded-lg flex items-center gap-1.5"><Eye size={13} /> Preview as investor</Link>}
+            {canWrite && <Link to={`/investor-preview/${profile.potId}`} className="it-btn"><Eye size={13} /> Preview</Link>}
             {canWrite && !profile.linkedStaffId && <Invite potId={profile.potId} {...s} />}
           </div>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <Figure label="Available" value={formatCents(pos.availableCents)} tone="text-gold-300" />
-          <Figure label="Cash held" value={formatCents(pos.cashCents)} />
-          <Figure label="Reserved" value={formatCents(pos.reservedCents)} note="Withdrawals, purchases, bills, unconfirmed profit" />
-          <Figure label="In cars" value={formatCents(pos.investedCents)} />
-          {(pos.advanceWaitingCents ?? 0) > 0 && <Figure label="Waiting for capital" value={formatCents(pos.advanceWaitingCents)} tone="text-red-400" note="Fronted by the company. Locked or received capital fills this first. No withdrawals until it is zero." />}
-        </div>
-      </div>
+        {canWrite && <div className="mt-4"><div className="it-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === 'mine'} className={`it-tab${tab === 'mine' ? ' on' : ''}`} onClick={() => setTab('mine')}>My investment</button>
+          <button type="button" role="tab" aria-selected={tab === 'consigned'} className={`it-tab${tab === 'consigned' ? ' on' : ''}`} onClick={() => setTab('consigned')}>Consigned cars</button>
+        </div></div>}
 
-      <div className="bg-card-gradient border border-obsidian-400/70 rounded-xl overflow-hidden">
-        {canWrite && (
-          <Section title="Record capital received">
-            <CapitalReceived potId={profile.potId} name={profile.name} {...s} />
-          </Section>
-        )}
-        {canWrite && (
-          <Section title="Allocate a car">
-            <AllocateCar potId={profile.potId} availableCents={pos.availableCents} name={profile.name} deals={deals} {...s} />
-          </Section>
-        )}
-        <Section title="Withdrawals" hint={`${profile.withdrawals.filter((w) => w.state === 'requested' || w.state === 'approved').length} open`} defaultOpen={profile.withdrawals.some((w) => w.state === 'requested')}>
-          {profile.withdrawals.length === 0 ? <p className="text-gray-500 text-xs">No withdrawals.</p> : profile.withdrawals.map((w) => <WithdrawalRow key={w.id} w={w} destination={snap.data?.withdrawalDestinations?.find(d=>d.withdrawalId===w.id)} potId={profile.potId} name={profile.name} {...s} />)}
-        </Section>
-        <Section title="Money history" hint={snap.data ? `${snap.data.entries.length}` : undefined}>
-          <LoadState loading={snap.loading} error={snap.error} onRetry={() => void snap.reload()}>
-            {snap.data && (snap.data.entries.length === 0 ? <p className="text-gray-500 text-xs">No money recorded yet.</p> : snap.data.entries.map((e) => (
-              <div key={e.id} className="flex justify-between gap-3 text-xs">
-                <span className="text-gray-300">{entryLabel(e.kind)} <span className="text-gray-600">· {formatDay(e.paidOn ?? e.recordedAt)}</span></span>
-                <span className={`font-medium shrink-0 ${e.amountCents >= 0 ? 'text-emerald-400' : 'text-gray-300'}`}>{e.amountCents >= 0 ? '+' : ''}{formatCents(e.amountCents)}</span>
-              </div>
-            )))}
-          </LoadState>
-        </Section>
-      </div>
+        {tab === 'consigned' && canWrite ? <ConsignedTab actorId={actorId} potId={profile.potId} name={profile.name} /> : <>
+          <div className="it-hero">
+            <div><p className="k">In cars · {carRows.filter((r) => !r.fig.sold).length}</p><p className="v">{rm(pos.investedCents)}</p></div>
+            <div><p className="k">{first}'s profit</p><p className="v g">{rm(profitCents)}</p></div>
+            <div><p className="k">Can take</p><p className="v">{rm(pos.availableCents)}</p></div>
+          </div>
+          {(pos.advanceWaitingCents ?? 0) > 0 && <p className="it-note"><i className="it-dot o" />Company paid first <b>RM {rm(pos.advanceWaitingCents)}</b></p>}
+          <div className="it-btns">
+            {canWrite && <button type="button" className={btn('money', ' main')} onClick={() => toggle('money')}><Plus size={14} />Money in</button>}
+            {canWrite && <button type="button" className={btn('car')} onClick={() => toggle('car')}>Add car</button>}
+            <button type="button" className={btn('out')} onClick={() => toggle('out')}>Take out{openWd > 0 && <small>{openWd}</small>}</button>
+            <button type="button" className={btn('history')} onClick={() => toggle('history')}>History{snap.data && <small>{snap.data.entries.length}</small>}</button>
+            {canWrite && dealRows.length > 0 && <button type="button" className={btn('sold')} onClick={() => toggle('sold')}>Sold cars<small>{dealRows.length}</small></button>}
+          </div>
+          {panel && <div className="it-glass it-panel space-y-3">
+            {panel === 'money' && canWrite && <CapitalReceived potId={profile.potId} name={profile.name} {...s} />}
+            {panel === 'car' && canWrite && <AllocateCar potId={profile.potId} availableCents={pos.availableCents} name={profile.name} deals={deals} {...s} />}
+            {panel === 'out' && (profile.withdrawals.length === 0 ? <p className="text-gray-500 text-xs">No withdrawals.</p> : profile.withdrawals.map((w) => <WithdrawalRow key={w.id} w={w} destination={snap.data?.withdrawalDestinations?.find(d=>d.withdrawalId===w.id)} potId={profile.potId} name={profile.name} {...s} />))}
+            {panel === 'history' && <LoadState loading={snap.loading} error={snap.error} onRetry={() => void snap.reload()}>
+              {snap.data && (snap.data.entries.length === 0 ? <p className="text-gray-500 text-xs">No money recorded yet.</p> : snap.data.entries.map((e) => (
+                <div key={e.id} className="flex justify-between gap-3 text-xs">
+                  <span className="text-gray-300">{entryLabel(e.kind)} <span className="text-gray-600">· {formatDay(e.paidOn ?? e.recordedAt)}</span></span>
+                  <span className={`font-medium shrink-0 ${e.amountCents >= 0 ? 'text-emerald-400' : 'text-gray-300'}`}>{e.amountCents >= 0 ? '+' : ''}{formatCents(e.amountCents)}</span>
+                </div>
+              )))}
+            </LoadState>}
+            {panel === 'sold' && canWrite && <DeliveredCars deals={deals} potId={profile.potId} name={profile.name} {...s} />}
+          </div>}
 
-      <div>
-        <p className="text-gray-400 text-xs font-semibold uppercase tracking-widest mb-2">Cars ({profile.cars.length})</p>
-        {profile.cars.length === 0 ? <p className="text-gray-500 text-sm">No cars allocated yet.</p> : (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">{profile.cars.map((c) => <CarCard key={c.carId} car={c} onOpen={() => setOpenCar(c.carId)} />)}</div>
-        )}
+          <div className="it-key" style={{ marginTop: 18 }}><span><i className="t" />{first}</span><span><i className="c" />Company</span><span>Faded = not sold yet</span></div>
+          {dealRows.length + carRows.length === 0 ? <p className="it-empty">No cars yet.</p> : (
+            <div className="it-grid">
+              {dealRows.map(({ d, fig }) => <InvestorCard key={'d' + d.carId} car={{ carId: d.carId, plate: d.plate, title: carTitle(d), photo: d.photo }} fig={fig} name={profile.name} note={d.state === 'confirmed' ? 'final' : 'not final'} onOpen={() => canWrite && setPanel('sold')} />)}
+              {carRows.map(({ c, fig }) => <InvestorCard key={c.carId} car={{ carId: c.carId, plate: c.plate, title: carTitle(c), photo: c.photo }} fig={fig} name={profile.name} onOpen={() => setOpenCar(c.carId)} />)}
+            </div>
+          )}
+        </>}
       </div>
-      {canWrite && <DeliveredCars deals={deals} potId={profile.potId} name={profile.name} {...s} />}
     </div>
   );
 }
@@ -377,7 +396,9 @@ function useCarResult(carId: string): CarResult | null {
   const car = useStore((st) => st.cars.find((c) => c.id === carId));
   const customers = useStore((st) => st.customers);
   const repairs = useStore((st) => st.repairs);
-  if (!car) return null;
+  return car ? carResultOf(car, customers, repairs) : null;
+}
+function carResultOf(car: Parameters<typeof calcCarNetProfitBreakdown>[0], customers: Parameters<typeof calcCarNetProfitBreakdown>[1], repairs: Parameters<typeof calcCarNetProfitBreakdown>[2]): CarResult {
   const b = calcCarNetProfitBreakdown(car, customers, repairs);
   return {
     purchaseCents: toCents(car.purchasePrice),
