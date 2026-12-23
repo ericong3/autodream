@@ -347,7 +347,10 @@ function parseJsonField<T>(v: any): T | undefined {
 }
 
 // Map snake_case DB row to camelCase Car
+// The introducer columns exist only once SQL 20261222020000 is run. Until then a car save must not send them.
+let introducerColumnsLive = false;
 function rowToCar(r: any): Car {
+  if (r && 'introducer_type' in r) introducerColumnsLive = true;
   return {
     isRecon: r.is_recon ?? false,
     investorFunded: r.investor_funded === true,
@@ -694,10 +697,13 @@ export function carToRow(c: Partial<Car>) {
   if ('sourceSalesmanId' in c) row.source_salesman_id = c.sourceSalesmanId ?? null; // cleared in the form = cleared in the database
   if ('sourceCommission' in c) row.source_commission = c.sourceCommission ?? null; // cleared in the form = cleared in the database
   if ('intakeCommission' in c) row.intake_commission = c.intakeCommission ?? null; // cleared in the form = cleared in the database
-  if ('introducerType' in c) row.introducer_type = c.introducerType ?? null;
-  if ('introducerUserId' in c) row.introducer_user_id = c.introducerUserId ?? null;
-  if ('introducerAgentId' in c) row.introducer_agent_id = c.introducerAgentId ?? null;
-  if ('introducerCommission' in c) row.introducer_commission = c.introducerCommission ?? null;
+  const introSet = c.introducerType != null || c.introducerUserId != null || c.introducerAgentId != null || c.introducerCommission != null;
+  if (introducerColumnsLive || introSet) {
+    if ('introducerType' in c) row.introducer_type = c.introducerType ?? null;
+    if ('introducerUserId' in c) row.introducer_user_id = c.introducerUserId ?? null;
+    if ('introducerAgentId' in c) row.introducer_agent_id = c.introducerAgentId ?? null;
+    if ('introducerCommission' in c) row.introducer_commission = c.introducerCommission ?? null;
+  }
   if (c.carInDate !== undefined) row.car_in_date = c.carInDate;
   if (c.disbursementAmount !== undefined) row.disbursement_amount = c.disbursementAmount;
   if (c.disbursementDate !== undefined) row.disbursement_date = c.disbursementDate;
