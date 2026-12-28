@@ -32,7 +32,7 @@ export const tieKind = (k: InKind): Tie['kind'] | null => (k === 'passed_on' ? '
 export function openTies(outs: OutAnswer[], ins: InAnswer[], lineCents?: (lineId: string) => number | undefined): Tie[] {
   const took = new Map<string, number>();
   for (const a of ins) if (a.tieId) took.set(a.tieId, (took.get(a.tieId) ?? 0) + a.cents);
-  const over = outs.filter((o) => o.kind === 'car' && o.overCents > 0)
+  const over = outs.filter((o) => o.kind === 'car' && o.overCents > 0 && o.overKind !== 'general')
     .map((o) => ({ id: o.id, kind: o.overKind ?? 'back', openCents: o.overCents - (took.get(o.id) ?? 0), outLineId: o.lineId } as Tie));
   // A money-out Deposit or Car deposit (General) waits for its Deposit back.
   const deps = lineCents ? outs.filter((o) => o.kind === 'general' && (o.group === 'Deposit' || o.group === 'Car deposit'))

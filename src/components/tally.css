@@ -138,7 +138,7 @@ button.tl-row:hover{background:rgba(255,255,255,.06)!important}.tl-row b{font-we
 .tl-rest>div.t span:last-child{font-size:17px}
 
 /* Money out: what the extra over the bills is */
-.tl-extra{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+.tl-extra{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-top:6px}
 .tl-extra button{padding:11px 12px;border-radius:14px;border:1px solid rgba(255,255,255,.18)!important;background:rgba(255,255,255,.05)!important;text-align:left;font-size:14px}
 .tl-extra button:hover{background:rgba(255,255,255,.1)!important}.tl-extra small{display:block;color:var(--mut);font-size:12px}
 /* Money in: Receipts | Other */

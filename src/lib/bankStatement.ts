@@ -89,7 +89,7 @@ export function statementRows(o: {
         steps.push(s);
       }
       for (const d of a.adds) { const c = car.get(d.carId); steps.push({ k: 'Cost', text: `New cost · ${d.what} · ${c?.plate ?? ''} · ${rm(d.cents)}`, state: c ? 'ok' : 'problem', carId: d.carId }); words.push(d.what); if (c) links.push(c.plate); }
-      if (a.overCents > 0) steps.push({ k: 'Extra', text: `${rm(a.overCents)} ${a.overKind === 'customer' ? 'top up from the customer' : 'to get back'}`, state: 'ok' });
+      if (a.overCents > 0) steps.push({ k: 'Extra', text: `${rm(a.overCents)} ${a.overKind === 'customer' ? 'top up from the customer' : a.overKind === 'general' ? `General · ${a.group ?? ''}${a.note ? ' · ' + a.note : ''}` : 'to get back'}`, state: 'ok' });
       const state: RowState = steps.some((s) => s.state === 'problem') ? 'problem' : steps.some((s) => s.state === 'open') ? 'open' : 'ok';
       const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))];
       const w = uniq(words), ln = uniq(links);

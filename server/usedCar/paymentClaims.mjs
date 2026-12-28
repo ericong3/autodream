@@ -102,14 +102,16 @@ function validateOut(d){
  if(d.kind==='wait'){if(['bills','adds','overCents','group','note'].some((k)=>d[k]!==undefined)||!note(d.why,true))throw invalid('Say why.');return;}
  if(d.tieInId!==undefined&&(d.kind!=='general'||d.group!=='Deposit given back'||!uuid(d.tieInId)))throw invalid('Reload the page.');
  if(d.kind==='general'){if(['bills','adds','overCents','why'].some((k)=>d[k]!==undefined)||typeof d.group!=='string'||!d.group.trim()||d.group.length>60||!note(d.note,false))throw invalid('Choose a group.');return;}
- if(d.kind!=='car'||d.group!==undefined||d.why!==undefined||!note(d.note,false))throw invalid('Reload the page.');
+ if(d.kind!=='car'||d.why!==undefined||!note(d.note,false))throw invalid('Reload the page.');
+ if(d.group!==undefined&&(d.overKind!=='general'||typeof d.group!=='string'||!d.group.trim()||d.group.length>60))throw invalid('Choose a group.');
+ if(d.overKind==='general'&&d.group===undefined)throw invalid('Choose a group.');
  const bills=d.bills??[],adds=d.adds??[];
  if(!Array.isArray(bills)||!Array.isArray(adds)||bills.length>40||adds.length>10||bills.length+adds.length===0)throw invalid('Tick a bill or add one.');
  const seen=new Set();
  for(const b of bills){if(!b||typeof b!=='object'||Object.keys(b).some((k)=>!['id','cents'].includes(k))||typeof b.id!=='string'||!/^[A-Za-z0-9_.:-]{1,180}$/.test(b.id)||!cents(b.cents)||seen.has(b.id))throw invalid('Tick each bill once.');seen.add(b.id);}
  for(const a of adds){if(!a||typeof a!=='object'||Object.keys(a).some((k)=>!['carId','what','cents'].includes(k))||typeof a.carId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(a.carId)||typeof a.what!=='string'||!a.what.trim()||a.what.length>60||!cents(a.cents))throw invalid('Check the bill to add.');}
  if(d.overCents!==undefined&&!cents(d.overCents))throw invalid('Check the amount to get back.');
- if(d.overKind!==undefined&&(d.overCents===undefined||!['back','customer'].includes(d.overKind)))throw invalid('Reload the page.');
+ if(d.overKind!==undefined&&(d.overCents===undefined||!['back','customer','general'].includes(d.overKind)))throw invalid('Reload the page.');
 }
 /** Other money in: what a bank line coming in was (no salesman receipt). */
 const IN_KINDS=['customer_car','passed_on','loan_payout','dealer_paid','refund','garage','deposit_back','director_in','capital','held','investor','other','wait'];

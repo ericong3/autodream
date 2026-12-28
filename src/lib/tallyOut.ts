@@ -5,13 +5,13 @@
 export type OutItem = { id: string; cents: number };          // a bill, or "buy:<car id>" (the car's purchase price)
 export type OutAdd = { carId: string; what: string; cents: number; name?: string; shop?: string }; // a cost the app never had (name/shop: only while adding it)
 export type OutKind = 'car' | 'general' | 'wait';
-export type OutAnswer = { id: string; lineId: string; kind: OutKind; bills: OutItem[]; adds: OutAdd[]; overCents: number; overKind?: 'back' | 'customer'; group: string | null; note: string | null; why: string | null; by: string | null; at: string };
+export type OutAnswer = { id: string; lineId: string; kind: OutKind; bills: OutItem[]; adds: OutAdd[]; overCents: number; overKind?: 'back' | 'customer' | 'general'; group: string | null; note: string | null; why: string | null; by: string | null; at: string };
 /** A money-out bank line. `cents` is positive. */
 export type OutLine = { id: string; date: string; cents: number; text: string; who?: string };
 /** Something a payment can pay: a bill in the app, or a car's purchase price. `cents` = its full price. */
 export type Payable = { id: string; carId?: string; plate: string; car: string; what: string; to: string; cents: number; date: string; buy?: boolean; noBill?: boolean };
 /** What the Director is about to save (or what the app suggests). */
-export type Proposal = { kind: 'car'; bills: OutItem[]; adds: OutAdd[]; overCents: number; overKind?: 'back' | 'customer'; from: 'draft' | 'match' | 'you' | 'learned'; known?: string[]; shop?: boolean; more?: boolean; times?: number; gap?: number }
+export type Proposal = { kind: 'car'; bills: OutItem[]; adds: OutAdd[]; overCents: number; overKind?: 'back' | 'customer' | 'general'; group?: string; note?: string; from: 'draft' | 'match' | 'you' | 'learned'; known?: string[]; shop?: boolean; more?: boolean; times?: number; gap?: number }
   | { kind: 'general'; group: string; note?: string; tieInId?: string; from: 'draft' | 'you' | 'learned'; times?: number };
 
 export const GROUPS = ['Rent', 'Bank charges', 'Utilities', 'Phone & internet', 'Office', 'Accountant & lawyer', 'Advertising', 'Licence & permits', 'Insurance (company)', 'Entertainment', 'Consignment costs', 'Fixed assets', 'Deposit', 'Car deposit', 'Deposit given back', 'Credit card', 'Salary', 'Director', 'Former director', 'Garage', 'Customer refund', 'Loan payoff', 'Investor / dealer', 'Other'];
@@ -214,15 +214,17 @@ export function findCars<C extends { id: string; plate: string; name: string }>(
 }
 
 /** General expenses per month and group, from the answers in force. */
-export function generalByMonth(answers: OutAnswer[], lines: Map<string, OutLine>): Map<string, Map<string, { line: OutLine; note: string | null }[]>> {
-  const out = new Map<string, Map<string, { line: OutLine; note: string | null }[]>>();
+export function generalByMonth(answers: OutAnswer[], lines: Map<string, OutLine>): Map<string, Map<string, { line: OutLine; note: string | null; cents: number }[]>> {
+  const out = new Map<string, Map<string, { line: OutLine; note: string | null; cents: number }[]>>();
   for (const a of answers) {
-    if (a.kind !== 'general' || !a.group) continue;
+    // A General answer (the whole line), or the General part of a car answer (only that part).
+    const part = a.kind === 'car' && a.overKind === 'general';
+    if ((a.kind !== 'general' && !part) || !a.group) continue;
     const l = lines.get(a.lineId);
     if (!l) continue;
     const m = l.date.slice(0, 7);
     const g = out.get(m) ?? new Map();
-    g.set(a.group, [...(g.get(a.group) ?? []), { line: l, note: a.note }]);
+    g.set(a.group, [...(g.get(a.group) ?? []), { line: l, note: a.note, cents: part ? a.overCents : l.cents }]);
     out.set(m, g);
   }
   return out;

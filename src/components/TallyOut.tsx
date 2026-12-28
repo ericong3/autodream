@@ -35,7 +35,7 @@ const monthName = (m: string) => new Date(m + '-01T00:00:00').toLocaleDateString
 const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Could not save. Try again.');
 const TYPE_WORD: Record<string, string> = { repair: 'Repair', misc_cost: 'Cost', expense_claim: 'Staff claim', salesman_commission: 'Commission', source_commission: 'Source commission', intake_bonus: 'Intake bonus', purchase_settlement: 'Car purchase', customer_refund: 'Customer refund', consignment_payout: 'Consignment payout', salary: 'Salary', allowance: 'Allowance' };
 const toCentsInput = (s: string) => { const v = Number(s.replace(/[,\s]/g, '')); return Number.isFinite(v) && v > 0 ? Math.round(v * 100) : 0; };
-type Sheet = null | 'no' | 'pay' | 'car' | 'bills' | 'shop' | 'add' | 'addnow' | 'group' | 'wait' | 'l-car' | 'l-general' | 'l-wait';
+type Sheet = null | 'no' | 'pay' | 'car' | 'bills' | 'shop' | 'split' | 'add' | 'addnow' | 'group' | 'wait' | 'l-car' | 'l-general' | 'l-wait';
 type Pick = { lineId: string; p: Proposal };
 
 export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () => void; onSide: (s: 'in' | 'out') => void; onGeneral: () => void }) {
@@ -54,7 +54,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const [month, setMonth] = useState(''), [pos, setPos] = useState(0);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [pick, setPick] = useState<Pick | null>(null);
-  const [carSel, setCarSel] = useState<string | null>(null), [shopSel, setShopSel] = useState<string | null>(null);
+  const [carSel, setCarSel] = useState<string | null>(null), [shopSel, setShopSel] = useState<string | null>(null), [splitBack, setSplitBack] = useState<'bills' | 'shop'>('bills');
   const [ticks, setTicks] = useState<OutItem[]>([]), [adds, setAdds] = useState<OutAdd[]>([]);
   const [q, setQ] = useState(''), [why, setWhy] = useState(''), [note, setNote] = useState(''), [addWhat, setAddWhat] = useState(''), [addAmt, setAddAmt] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [tieIn, setTieIn] = useState('');
@@ -203,7 +203,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
         bills = [...bills, { id: 'cost:' + misc.id, cents: a.cents }];
       }
       const body = p.kind === 'car'
-        ? { lineId: x.id, kind: 'car', bills, ...(p.overCents > 0 ? { overCents: p.overCents, overKind: p.overKind ?? 'back' } : {}) }
+        ? { lineId: x.id, kind: 'car', bills, ...(p.overCents > 0 ? { overCents: p.overCents, overKind: p.overKind ?? 'back' } : {}), ...(p.overCents > 0 && p.overKind === 'general' ? { group: p.group, ...(p.note?.trim() ? { note: p.note.trim().slice(0, 300) } : {}) } : {}) }
         : { lineId: x.id, kind: 'general', group: p.group, ...(p.note?.trim() ? { note: p.note.trim().slice(0, 300) } : {}), ...(p.group === 'Deposit given back' && p.tieInId ? { tieInId: p.tieInId } : {}) };
       const r = await claimRequest<{ answer: OutAnswer } & Paid>('out_mark', body);
       showPaid(r);
@@ -338,6 +338,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
                     {src.left > 0 && <div className="tl-tusrc"><span><small><i className="tl-dot o" /> {src.lines.length ? 'Rest not found' : 'Money in not found'} · tie it in Money in › Other</small></span><span className="tl-a">{rm(src.left)}</span></div>}
                   </div>;
                 })()
+                : proposal.overKind === 'general' ? <div><span><b>General · {proposal.group}</b><small>{proposal.note || 'Company cost'}</small></span><span className="tl-a">{rm(proposal.overCents)}</span></div>
                 : <div><span><b>To get back</b><small>Paid too much · {who(l)}</small></span><span className="tl-a">{rm(proposal.overCents)}</span></div>)}
             </div>
           </>}
@@ -489,9 +490,25 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
                 <div className="tl-extra">
                   <button type="button" onClick={() => use(fit.gap, 'customer')}><b>Top up</b><small>their money, paid on with ours</small></button>
                   <button type="button" onClick={() => use(fit.gap, 'back')}><b>Paid too much</b><small>to get back</small></button>
+                  <button type="button" onClick={() => { setWhy(''); setNote(''); setSplitBack(shop ? 'shop' : 'bills'); setSheet('split'); }}><b>General</b><small>a company cost</small></button>
                 </div>
               </>}
             </div>
+          </>;
+        })()}
+
+        {sheet === 'split' && l && (() => {
+          // The part of this payment that is not for a car (e.g. a cancellation charge): a General group.
+          const gap = carFit(l.cents, ticks, adds).gap;
+          return <>
+            <button type="button" className="tl-backs" onClick={() => setSheet(splitBack)}>‹ Bills</button>
+            <h2>General part</h2><p className="tl-m">{rm(gap)} of {who(l)} · {rm(l.cents)} · {day(l.date)}</p>
+            {GROUP_SECTIONS.map(([name, rows]) => { const rs = rows.filter(([g]) => g !== 'Deposit given back'); return rs.length ? <div key={name || 'last'}>
+              <p className="tl-sec">{name || '\u00a0'}</p>
+              <PickList rows={rs} value={why} onPick={setWhy} />
+            </div> : null; })}
+            <input className="tl-field tl-gap" placeholder={why === 'Other' ? 'What was it?' : 'Note (optional)'} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+            <div className="tl-foot"><button type="button" className="tl-go" disabled={!why || gap <= 0 || (why === 'Other' && !note.trim())} onClick={() => { setPick({ lineId: l.id, p: { kind: 'car', bills: ticks, adds, overCents: gap, overKind: 'general', group: why, note: note.trim() || undefined, from: 'you' } }); setSheet(null); }}>{why ? `Use · ${why} ${rm(gap)}` : 'Pick a group'}</button></div>
           </>;
         })()}
 

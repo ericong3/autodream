@@ -273,3 +273,15 @@ test('search by shop: open bills of every car, linked ones not counted', () => {
   assert.deepEqual(T.findShops(ps, new Map(), 'v'), [], 'one letter: no search');
   assert.deepEqual(T.shopBills(ps, 'VENTURA TRANS AND SERVICES').map((p) => p.id), ['a', 'b']);
 });
+
+test('General part of a car answer shows in General expenses with only its part', () => {
+  const lines = new Map([['L', line('L', '2026-07-03', 2835495, 'CAR SHIPMENT', 'VENTURA')], ['R', line('R', '2026-07-05', 50000, 'RENT')]]);
+  const by = T.generalByMonth([
+    ans('a', 'L', 'car', [{ id: 'f1', cents: 2715495 }], { overCents: 120000, overKind: 'general', group: 'Other', note: 'Cancellation charge' }),
+    ans('b', 'R', 'general', [], { group: 'Rent' }),
+    ans('c', 'L', 'car', [{ id: 'f1', cents: 100 }], { overCents: 50, overKind: 'back' }),
+  ], lines).get('2026-07');
+  assert.equal(by.get('Other')[0].cents, 120000);
+  assert.equal(by.get('Rent')[0].cents, 50000);
+  assert.equal(by.size, 2, 'to get back is not General');
+});

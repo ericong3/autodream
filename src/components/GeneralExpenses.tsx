@@ -26,7 +26,7 @@ export default function GeneralExpenses({ onTally }: { onTally: () => void }) {
     return [l.id, { id: l.id, date: l.date, cents: -l.cents, text: l.text, who: typeof d.who === 'string' && d.who.trim() ? d.who.trim() : undefined }];
   })), [linesQ.data]);
   const byMonth = useMemo(() => generalByMonth(ansQ.data?.answers ?? [], lines), [ansQ.data, lines]);
-  const totalOf = (m: string) => [...(byMonth.get(m)?.values() ?? [])].flat().reduce((s, x) => s + x.line.cents, 0);
+  const totalOf = (m: string) => [...(byMonth.get(m)?.values() ?? [])].flat().reduce((s, x) => s + x.cents, 0);
 
   // Open on the newest month that has general expenses.
   useEffect(() => {
@@ -37,7 +37,7 @@ export default function GeneralExpenses({ onTally }: { onTally: () => void }) {
   if (ansQ.error) return <div className="tl"><p className="tl-err" role="alert">{ansQ.error.message}</p></div>;
   if (!ansQ.data || !linesQ.data || !month) return <div className="tl"><p className="tl-mut tl-center">Loading…</p></div>;
 
-  const groups = [...(byMonth.get(month)?.entries() ?? [])].map(([g, rows]) => ({ g, rows: [...rows].sort((a, b) => a.line.date.localeCompare(b.line.date)), cents: rows.reduce((s, x) => s + x.line.cents, 0) })).sort((a, b) => b.cents - a.cents);
+  const groups = [...(byMonth.get(month)?.entries() ?? [])].map(([g, rows]) => ({ g, rows: [...rows].sort((a, b) => a.line.date.localeCompare(b.line.date)), cents: rows.reduce((s, x) => s + x.cents, 0) })).sort((a, b) => b.cents - a.cents);
   const total = groups.reduce((s, g) => s + g.cents, 0), count = groups.reduce((s, g) => s + g.rows.length, 0);
   const i = months.indexOf(month), shown = months.slice(Math.max(0, i - 5), i + 1), most = Math.max(1, ...shown.map(totalOf));
   const move = (d: number) => { const n = months[i + d]; if (n) { setMonth(n); setOpenGroup(null); } };
@@ -60,8 +60,8 @@ export default function GeneralExpenses({ onTally }: { onTally: () => void }) {
           <button type="button" aria-expanded={on} onClick={() => setOpenGroup(on ? null : g)}>
             <span><b>{g}</b><small>{rows.length} payment{rows.length === 1 ? '' : 's'}</small></span><span className="tl-a">{rm(cents)} {on ? '▴' : '▾'}</span>
           </button>
-          {on && <div className="tl-gein">{rows.map(({ line, note }) => <div key={line.id}>
-            <span>{day(line.date)} · <small>{line.who ?? line.text.slice(0, 40)}{note ? ` · “${note}”` : ''}</small></span><span>{rm(line.cents)}</span>
+          {on && <div className="tl-gein">{rows.map(({ line, note, cents: c }) => <div key={line.id}>
+            <span>{day(line.date)} · <small>{line.who ?? line.text.slice(0, 40)}{note ? ` · “${note}”` : ''}{c !== line.cents ? ` · part of ${rm(line.cents)}` : ''}</small></span><span>{rm(c)}</span>
           </div>)}</div>}
         </div>;
       })}

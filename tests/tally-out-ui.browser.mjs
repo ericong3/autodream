@@ -192,6 +192,21 @@ try{
   await tu.getByText('Money in · 17 Jul · MYVI OWNER').waitFor();
   assert.deepEqual(await tu.locator('.tl-tusrc .tl-a').allTextContents(),['100.00','120.00']);
   await shot('7-topup');
+  // General part: the rest is a company cost (e.g. a cancellation charge).
+  await page.getByRole('button',{name:'No'}).click();
+  await sheet.locator('.tl-opt',{hasText:'Find the car'}).click();
+  if(!(await sheet.getByText('220.00 short').count())){await sheet.getByPlaceholder('Search plate, car or shop').fill('myvi');await sheet.getByRole('button',{name:/QGH 3456/}).click();if(!(await sheet.getByText('220.00 short').count()))await sheet.getByRole('button',{name:/Windscreen/}).click();}
+  await sheet.getByText('220.00 short').waitFor();
+  await sheet.getByRole('button',{name:/^General/}).click();
+  await sheet.getByText('General part').waitFor();
+  assert.equal(await sheet.getByRole('button',{name:'Pick a group'}).isDisabled(),true);
+  await sheet.getByRole('radio',{name:/^Other/}).click();
+  assert.equal(await sheet.getByRole('button',{name:/Use · Other/}).isDisabled(),true,'Other needs a note');
+  await sheet.getByPlaceholder('What was it?').fill('Cancellation charge');
+  await sheet.getByRole('button',{name:/Use · Other 220.00/}).click();
+  await page.getByText('General · Other').waitFor();
+  await page.locator('.tl-card').getByText('Cancellation charge').waitFor();
+  await shot('7-general-part');
   await page.getByRole('button',{name:'No'}).click();
   await sheet.locator('.tl-opt',{hasText:'Find the car'}).click();
   if(!(await sheet.getByText('220.00 short').count())){await sheet.getByPlaceholder('Search plate, car or shop').fill('myvi');await sheet.getByRole('button',{name:/QGH 3456/}).click();if(!(await sheet.getByText('220.00 short').count()))await sheet.getByRole('button',{name:/Windscreen/}).click();}
