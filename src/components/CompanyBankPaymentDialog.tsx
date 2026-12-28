@@ -7,6 +7,7 @@ import { useInvestorQuery, parseRinggit, formatCents, InvestorFinanceError, type
 import { BankPaymentFields, bankPaymentReady, emptyBankPayment, CashConfirm, type PendingConfirm } from './InvestorFinanceCar';
 import Modal from './Modal';
 import CompanyPanelApproval from './CompanyPanelApproval';
+import PayFromBank from './PayFromBank';
 
 type Intent = { requestId: string; bankAccountId: string; bankReference: string; paidOn: string; notes: string; allocations: { paymentId: string; amountCents: number; documentId: string }[]; beforeOpening?: boolean };
 // Salary can share one bank payment with staff members' own car pay
@@ -33,6 +34,11 @@ export default function CompanyBankPaymentDialog({ payments: allPayments, actorI
   const total = payments.reduce((sum, p) => sum + paymentBalanceCents(p), 0);
   const cents = amount ? parseRinggit(amount) : total;
   const mixedPayroll = mixesSalaryWithOtherBills(payments);
+  // Director: pay by picking the bank statement line (same as answering it in Tally), or with a bank slip.
+  const director = useStore((s) => s.currentUser?.role === 'director');
+  const canBank = director && !pending && !mixedPayroll && payments.length > 0 && !payments.some((p) => p.type === 'panel_charge');
+  const [mode, setMode] = useState<'bank' | 'slip'>('bank');
+  const fromBank = canBank && mode === 'bank';
   const bank = banks.data?.banks.find((b) => b.id === payment.bankAccountId);
   const beforeOpening = !!bank && /^\d{4}-\d{2}-\d{2}$/.test(payment.paidOn) && payment.paidOn < bank.openingDate;
   const openingLabel = bank ? new Date(bank.openingDate + 'T00:00:00').toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -79,7 +85,11 @@ export default function CompanyBankPaymentDialog({ payments: allPayments, actorI
       {payments.filter(p=>p.type==='panel_charge').map(p=><CompanyPanelApproval key={actorId+':'+p.id} paymentId={p.id} actorId={actorId} onApproved={()=>setApprovedPanels(old=>old[p.id]?old:{...old,[p.id]:true})}/>)}
       {(error || banks.error) && <p role="alert" className="text-xs text-red-400">{error || banks.error?.message}</p>}
       {mixedPayroll && <p role="alert" className="text-xs text-amber-300">Salary can share a payment with staff commission only. Pay other bills separately.</p>}
-      {pending ? <div className="space-y-3"><p className="text-xs text-amber-300">An earlier payment save is waiting. Retry it before recording another payment.</p><p className="text-xs text-gray-400">{formatCents(pending.allocations.reduce((s, a) => s + a.amountCents, 0))} · {pending.paidOn} · {pending.bankReference}</p><button type="button" className="btn-gold px-4 py-2 rounded-lg text-xs" disabled={busy} onClick={() => void save()}>{busy ? 'Checking…' : 'Retry original payment'}</button></div> : <>
+      {canBank && <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-white/5" role="tablist">
+        {(['bank', 'slip'] as const).map((m) => <button type="button" role="tab" aria-selected={mode === m} key={m} onClick={() => setMode(m)} className={`py-2 rounded-xl text-sm ${mode === m ? 'bg-white/[0.12] text-white font-semibold' : 'text-gray-400'}`}>{m === 'bank' ? 'From bank statement' : 'Bank slip'}</button>)}
+      </div>}
+      {fromBank ? <PayFromBank key={payments.map((p) => p.id).join(',')} actorId={actorId} bills={payments.map((p) => ({ id: p.id, cents: paymentBalanceCents(p) }))} onDone={onClose} />
+      : pending ? <div className="space-y-3"><p className="text-xs text-amber-300">An earlier payment save is waiting. Retry it before recording another payment.</p><p className="text-xs text-gray-400">{formatCents(pending.allocations.reduce((s, a) => s + a.amountCents, 0))} · {pending.paidOn} · {pending.bankReference}</p><button type="button" className="btn-gold px-4 py-2 rounded-lg text-xs" disabled={busy} onClick={() => void save()}>{busy ? 'Checking…' : 'Retry original payment'}</button></div> : <>
         <BankPaymentFields banks={banks.data?.banks ?? []} value={payment} onChange={setPayment} />
         {bank && /^\d{4}-\d{2}-\d{2}$/.test(payment.paidOn) && !beforeOpening && <p className="text-xs text-emerald-300">On your {bank.name} statement · paid out of {bank.name} on {new Date(payment.paidOn + 'T00:00:00').toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' })}</p>}
         {beforeOpening && <div className="rounded-lg border border-amber-400/40 bg-amber-400/10 p-3 text-xs text-amber-200 space-y-1"><p className="font-semibold">Before {openingLabel} · not on your {bank?.name} statement</p><p>It is already in the starting balance, so nothing is taken from {bank?.name} again. Each ticked item is marked as paid with this slip and date.</p></div>}
