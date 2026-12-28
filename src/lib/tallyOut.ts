@@ -145,6 +145,21 @@ export function sameShop(to: string, line: OutLine): boolean {
   const key = words(to).find((w) => w.length >= 4 && !SHOP_STOP.has(w) && !/^\d+$/.test(w));
   return !!key && words(`${line.who ?? ''} ${line.text}`).includes(key);
 }
+/** Shops whose name has the search words, with their bills not yet linked to a bank line. */
+export function findShops(payables: Payable[], used: Map<string, number>, q: string): { name: string; open: number; cents: number }[] {
+  const k = norm(q);
+  if (k.length < 2) return [];
+  const by = new Map<string, { name: string; open: number; cents: number }>();
+  for (const p of payables) {
+    if (p.buy || !p.to.trim() || !norm(p.to).includes(k)) continue;
+    const key = norm(p.to), x = by.get(key) ?? { name: p.to.trim(), open: 0, cents: 0 }, r = roomOf(p, used);
+    if (r > 0) { x.open += 1; x.cents += r; }
+    by.set(key, x);
+  }
+  return [...by.values()].sort((a, b) => b.open - a.open || a.name.localeCompare(b.name)).slice(0, 8);
+}
+/** A shop's bills (any car), by its name as findShops gives it. */
+export const shopBills = (payables: Payable[], name: string) => payables.filter((p) => !p.buy && norm(p.to) === norm(name));
 /**
  * The app's guess when the line has no plate: bills to the shop named on the bank line (one or
  * several cars) that add up to exactly the line. Nearest date first (bills are often keyed in

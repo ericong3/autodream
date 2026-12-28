@@ -15,7 +15,7 @@ import { loadLines } from '../lib/bankCheckLines';
 import type { InAnswer } from '../lib/tallyIn';
 import { learnedMonth, nameKey, notebook, type SlipOf } from '../lib/tallyLearn';
 import {
-  ADD_WHAT, GROUP_SECTIONS, slipsToPay, slipTicks, slipGuess, rankSlips, type Slip, topUpSources, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, matchShop, outMonths, outQueue, roomOf, tickCents, usedCents,
+  ADD_WHAT, GROUP_SECTIONS, slipsToPay, slipTicks, slipGuess, rankSlips, type Slip, topUpSources, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, findShops, shopBills, matchOne, matchShop, outMonths, outQueue, roomOf, tickCents, usedCents,
   type OldDraft, type OutAdd, type OutAnswer, type OutItem, type OutLine, type Payable, type Proposal,
   staleAnswers, type Stale, noBillCosts,
 } from '../lib/tallyOut';
@@ -35,7 +35,7 @@ const monthName = (m: string) => new Date(m + '-01T00:00:00').toLocaleDateString
 const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Could not save. Try again.');
 const TYPE_WORD: Record<string, string> = { repair: 'Repair', misc_cost: 'Cost', expense_claim: 'Staff claim', salesman_commission: 'Commission', source_commission: 'Source commission', intake_bonus: 'Intake bonus', purchase_settlement: 'Car purchase', customer_refund: 'Customer refund', consignment_payout: 'Consignment payout', salary: 'Salary', allowance: 'Allowance' };
 const toCentsInput = (s: string) => { const v = Number(s.replace(/[,\s]/g, '')); return Number.isFinite(v) && v > 0 ? Math.round(v * 100) : 0; };
-type Sheet = null | 'no' | 'pay' | 'car' | 'bills' | 'add' | 'addnow' | 'group' | 'wait' | 'l-car' | 'l-general' | 'l-wait';
+type Sheet = null | 'no' | 'pay' | 'car' | 'bills' | 'shop' | 'add' | 'addnow' | 'group' | 'wait' | 'l-car' | 'l-general' | 'l-wait';
 type Pick = { lineId: string; p: Proposal };
 
 export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () => void; onSide: (s: 'in' | 'out') => void; onGeneral: () => void }) {
@@ -54,7 +54,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const [month, setMonth] = useState(''), [pos, setPos] = useState(0);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [pick, setPick] = useState<Pick | null>(null);
-  const [carSel, setCarSel] = useState<string | null>(null);
+  const [carSel, setCarSel] = useState<string | null>(null), [shopSel, setShopSel] = useState<string | null>(null);
   const [ticks, setTicks] = useState<OutItem[]>([]), [adds, setAdds] = useState<OutAdd[]>([]);
   const [q, setQ] = useState(''), [why, setWhy] = useState(''), [note, setNote] = useState(''), [addWhat, setAddWhat] = useState(''), [addAmt, setAddAmt] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [tieIn, setTieIn] = useState('');
@@ -438,43 +438,49 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
         })()}
 
         {sheet === 'car' && l && (() => {
-          const found = findCars(carRows.filter((c) => c.plate), q);
+          const found = findCars(carRows.filter((c) => c.plate), q), shops = findShops(payables, used, q);
           return <>
             {proposal && <button type="button" className="tl-backs" onClick={() => open('no')}>‹ Back</button>}
             <h2>Which car?</h2><p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>
-            <input className="tl-field" placeholder="Search plate or car" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+            <input className="tl-field" placeholder="Search plate, car or shop" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+            {shops.map((s) => <button type="button" key={'s' + s.name} className="tl-row" onClick={() => { setShopSel(s.name); setSheet('shop'); }}>
+              <span><b>{s.name}</b><small>Shop · {s.open ? `${s.open} open ${s.open === 1 ? 'bill' : 'bills'} · ${rm(s.cents)}` : 'all tallied'}</small></span><span className="tl-rowr">›</span></button>)}
             {found.map((c) => {
               const open_ = payables.filter((p) => p.carId === c.id && roomOf(p, used) > 0).length;
               return <button type="button" key={c.id} className="tl-row" onClick={() => { setCarSel(c.id); setSheet('bills'); }}>
                 <span><b>{c.plate}</b><small>{c.name}</small></span><span className="tl-rowr"><small className="tl-mut">{open_ ? `${open_} not tallied` : 'all tallied'}</small>›</span></button>;
             })}
-            {!found.length && <p className="tl-m">No car found</p>}
+            {!found.length && !shops.length && <p className="tl-m">No car or shop found</p>}
             {(ticks.length > 0 || adds.length > 0) && <p className="tl-m">{ticks.length + adds.length} ticked so far · {rm(carFit(l.cents, ticks, adds).sum)}</p>}
           </>;
         })()}
 
-        {sheet === 'bills' && l && carSel && (() => {
-          const c = carById.get(carSel)!;
-          const mine = payables.filter((p) => p.carId === carSel);
+        {((sheet === 'bills' && carSel) || (sheet === 'shop' && shopSel)) && l && (() => {
+          // One car's bills, or one shop's bills not yet linked (any car).
+          const shop = sheet === 'shop' ? shopSel! : null, c = shop ? null : carById.get(carSel!)!;
+          const mine = shop ? shopBills(payables, shop) : payables.filter((p) => p.carId === carSel);
           const free = mine.filter((p) => roomOf(p, used) > 0), done = mine.filter((p) => roomOf(p, used) === 0);
           const fit = carFit(l.cents, ticks, adds);
-          const myAdds = adds.map((a, i) => ({ a, i })).filter((x) => x.a.carId === carSel);
+          const myAdds = adds.map((a, i) => ({ a, i })).filter((x) => shop ? false : x.a.carId === carSel);
           const toggle = (p: Payable) => setTicks((t) => t.some((x) => x.id === p.id) ? t.filter((x) => x.id !== p.id) : [...t, { id: p.id, cents: tickCents(p, used, l.cents, carFit(l.cents, t, adds).sum) }]);
           const use = (over: number, overKind: 'back' | 'customer' = 'back') => { setPick({ lineId: l.id, p: { kind: 'car', bills: ticks, adds, overCents: over, overKind, from: 'you' } }); setSheet(null); };
           return <>
-            <button type="button" className="tl-backs" onClick={() => setSheet('car')}>‹ Cars</button>
-            <div className="tl-carhead"><b>{c.plate} · {c.name}</b><small>All costs · {rm(mine.filter((p) => !p.id.startsWith('refund:')).reduce((s, p) => s + p.cents, 0))}</small></div>
+            <button type="button" className="tl-backs" onClick={() => setSheet('car')}>‹ Search</button>
+            {c ? <div className="tl-carhead"><b>{c.plate} · {c.name}</b><small>All costs · {rm(mine.filter((p) => !p.id.startsWith('refund:')).reduce((s, p) => s + p.cents, 0))}</small></div>
+              : <div className="tl-carhead"><b>{shop}</b><small>{free.length} open {free.length === 1 ? 'bill' : 'bills'} · {rm(free.reduce((s, p) => s + roomOf(p, used), 0))}</small></div>}
             <p className="tl-m">{who(l)} · {rm(l.cents)} · {day(l.date)}</p>
             {free.map((p) => {
               const t = ticks.find((x) => x.id === p.id), on = !!t;
               return <button type="button" key={p.id} className={`tl-row tl-tick${on ? ' on' : ''}`} aria-pressed={on} onClick={() => toggle(p)}>
                 <i className="tl-box">{on ? '✓' : ''}</i>
-                <span><b>{p.what}</b><small>{[p.to, p.date && day(p.date), p.noBill ? 'no bill' : '', roomOf(p, used) < p.cents ? `${rm(roomOf(p, used))} left of ${rm(p.cents)}` : '', t && t.cents < roomOf(p, used) ? `part ${rm(t.cents)}` : ''].filter(Boolean).join(' · ')}</small></span>
+                <span><b>{shop ? `${p.plate || '—'} · ${p.what}` : p.what}</b><small>{[shop ? p.car : p.to, p.date && day(p.date), p.noBill ? 'no bill' : '', roomOf(p, used) < p.cents ? `${rm(roomOf(p, used))} left of ${rm(p.cents)}` : '', t && t.cents < roomOf(p, used) ? `part ${rm(t.cents)}` : ''].filter(Boolean).join(' · ')}</small></span>
                 <span className="tl-a">{rm(t ? t.cents : roomOf(p, used))}</span></button>;
             })}
             {myAdds.map(({ a, i }) => <div key={'a' + i} className="tl-row tl-tick on"><i className="tl-box">✓</i><span><b>{a.what}</b><small>Not on the car yet · add it</small></span><span className="tl-rowr"><span className="tl-a">{rm(a.cents)}</span><button type="button" className="tl-small" onClick={() => setAdds((x) => x.filter((_, j) => j !== i))}>Remove</button></span></div>)}
-            <button type="button" className="tl-add" onClick={() => { setAddWhat(''); setAddAmt(fit.gap > 0 ? (fit.gap / 100).toFixed(2) : ''); setSheet('add'); }}>＋ Add cost to {c.plate}</button>
-            {done.map((p) => <div key={p.id} className="tl-row tl-used"><span><b>{p.what}</b><small>{[p.to, p.date && day(p.date)].filter(Boolean).join(' · ')} · <em className="tl-ok">✓ bank {usedOn.has(p.id) ? day(usedOn.get(p.id)!) : ''}</em></small></span><span className="tl-a">{rm(p.cents)}</span></div>)}
+            {c ? <button type="button" className="tl-add" onClick={() => { setAddWhat(''); setAddAmt(fit.gap > 0 ? (fit.gap / 100).toFixed(2) : ''); setSheet('add'); }}>＋ Add cost to {c.plate}</button>
+              : <button type="button" className="tl-add" onClick={() => { setQ(''); setSheet('car'); }}>＋ Add cost to a car</button>}
+            {adds.length > 0 && shop && <p className="tl-m">{adds.length} cost{adds.length === 1 ? '' : 's'} added on cars · {rm(adds.reduce((s, a) => s + a.cents, 0))}</p>}
+            {!shop && done.map((p) => <div key={p.id} className="tl-row tl-used"><span><b>{p.what}</b><small>{[p.to, p.date && day(p.date)].filter(Boolean).join(' · ')} · <em className="tl-ok">✓ bank {usedOn.has(p.id) ? day(usedOn.get(p.id)!) : ''}</em></small></span><span className="tl-a">{rm(p.cents)}</span></div>)}
             <div className="tl-sum">
               <span>{ticks.length + adds.length ? <>Ticked <b>{rm(fit.sum)}</b> of {rm(l.cents)}{fit.gap > 0 ? <em> · {rm(fit.gap)} short</em> : fit.gap < 0 ? <em> · {rm(-fit.gap)} too much</em> : null}</> : <>Tick bills that add up to {rm(l.cents)}</>}</span>
               <button type="button" className="tl-go" disabled={!fit.ok} onClick={() => use(0)}>{ticks.length + adds.length > 1 ? `Use ${ticks.length + adds.length} bills` : 'Use this bill'}</button>

@@ -146,7 +146,7 @@ try{
   // 6) Polish not in the app: Car > QEF > Add bill (amount filled) > Use > Same.
   await page.getByText('KILAT POLISH',{exact:true}).waitFor();
   await page.locator('.tl-big2',{hasText:'Car'}).click();
-  await sheet.getByPlaceholder('Search plate or car').fill('qef');
+  await sheet.getByPlaceholder('Search plate, car or shop').fill('qef');
   await sheet.getByRole('button',{name:/QEF 9012/}).click();
   await sheet.getByText('All costs · 55,200.00').waitFor();
   await sheet.getByText('Buy car',{exact:true}).waitFor();
@@ -177,7 +177,7 @@ try{
   // 7) Paid 1,000 for a 780 bill: 220 to get back.
   await page.getByText('KACA AUTO').waitFor();
   await page.locator('.tl-big2',{hasText:'Car'}).click();
-  await sheet.getByPlaceholder('Search plate or car').fill('myvi');
+  await sheet.getByPlaceholder('Search plate, car or shop').fill('myvi');
   await sheet.getByRole('button',{name:/QGH 3456/}).click();
   await sheet.getByText('✓ bank 8 Jul').waitFor();
   await sheet.getByRole('button',{name:/Windscreen/}).click();
@@ -194,7 +194,7 @@ try{
   await shot('7-topup');
   await page.getByRole('button',{name:'No'}).click();
   await sheet.locator('.tl-opt',{hasText:'Find the car'}).click();
-  if(!(await sheet.getByText('220.00 short').count())){await sheet.getByPlaceholder('Search plate or car').fill('myvi');await sheet.getByRole('button',{name:/QGH 3456/}).click();if(!(await sheet.getByText('220.00 short').count()))await sheet.getByRole('button',{name:/Windscreen/}).click();}
+  if(!(await sheet.getByText('220.00 short').count())){await sheet.getByPlaceholder('Search plate, car or shop').fill('myvi');await sheet.getByRole('button',{name:/QGH 3456/}).click();if(!(await sheet.getByText('220.00 short').count()))await sheet.getByRole('button',{name:/Windscreen/}).click();}
   await sheet.getByText('220.00 short').waitFor();
   await sheet.getByRole('button',{name:/Paid too much/}).click();
   await page.getByText('To get back',{exact:true}).waitFor();

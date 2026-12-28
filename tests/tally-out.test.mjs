@@ -264,3 +264,12 @@ test('shop name on the line + bills that add up (no plate): suggested, never mor
   assert.equal(T.sameShop('Trans Services', L), false);
   assert.equal(T.sameShop('VENTURA', L), true);
 });
+
+test('search by shop: open bills of every car, linked ones not counted', () => {
+  const v = (id, carId, cents) => pay(id, carId, 'P' + id, cents, 'Freight', { to: 'Ventura Trans And Services' });
+  const ps = [v('a', 'c1', 179433), v('b', 'c2', 200433), pay('o', 'c3', 'X', 5000, 'Repair', { to: 'Sam Hin Auto' }), { ...v('k', 'c4', 0), buy: true, to: '' }];
+  const s = T.findShops(ps, new Map([['b', 200433]]), 'ventura');
+  assert.deepEqual(s, [{ name: 'Ventura Trans And Services', open: 1, cents: 179433 }]);
+  assert.deepEqual(T.findShops(ps, new Map(), 'v'), [], 'one letter: no search');
+  assert.deepEqual(T.shopBills(ps, 'VENTURA TRANS AND SERVICES').map((p) => p.id), ['a', 'b']);
+});
