@@ -14,7 +14,7 @@ import { claimRequest } from '../lib/paymentClaims';
 import { loadLines } from '../lib/bankCheckLines';
 import type { InAnswer } from '../lib/tallyIn';
 import {
-  ADD_WHAT, GROUP_SECTIONS, slipsToPay, slipTicks, slipGuess, rankSlips, type Slip, topUpSources, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, outMonths, outQueue, roomOf, tickCents, usedCents,
+  ADD_WHAT, GROUP_SECTIONS, slipsToPay, slipTicks, slipGuess, rankSlips, type Slip, topUpSources, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, matchShop, outMonths, outQueue, roomOf, tickCents, usedCents,
   type OldDraft, type OutAdd, type OutAnswer, type OutItem, type OutLine, type Payable, type Proposal,
   staleAnswers, type Stale, noBillCosts,
 } from '../lib/tallyOut';
@@ -155,7 +155,7 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   const draftProp = l ? fromDraft(l, drafts.get(l.id), payById, used, carIdOfPlate) : null;
   // An old Bank check answer "Salary" / "Director" gives way to the payslip itself.
   const proposal: Proposal | null = !l ? null : pick?.lineId === l.id ? pick.p
-    : (draftProp?.kind === 'general' && ['Salary', 'Director'].includes(draftProp.group) && slipProp) || draftProp || matchOne(l, payables, used) || slipProp;
+    : (draftProp?.kind === 'general' && ['Salary', 'Director'].includes(draftProp.group) && slipProp) || draftProp || matchOne(l, payables, used) || matchShop(l, payables, used) || slipProp;
   const oldDraft = l ? drafts.get(l.id) : undefined;
   const hadDraft = !!oldDraft && !!(oldDraft.billIds?.length || oldDraft.toAdd?.length || oldDraft.answer);
   const countOf = (k: 'car' | 'general' | 'wait') => inMonth.filter((x) => byLine.get(x.id)?.kind === k).length;
@@ -332,6 +332,8 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
             {!!proposal.known?.length && <span>Already in the app</span>}
             {slipOf(proposal.bills) && <span>Payslip · {payrollMonthLabel(slipOf(proposal.bills)!.month)}</span>}
             <span>{proposal.overCents > 0 ? 'Adds up' : proposal.bills.length + proposal.adds.length > 1 ? `${proposal.bills.length + proposal.adds.length} bills add up` : 'Same amount'}</span>
+            {proposal.shop && <span>Same shop</span>}
+            {proposal.more && <span className="w">Check · other bills fit too</span>}
             {proposal.from === 'draft' && <span className="w">From Bank check</span>}
             {proposal.from === 'you' && <span className="w">You picked</span>}
           </div>

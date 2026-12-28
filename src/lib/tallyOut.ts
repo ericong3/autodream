@@ -11,7 +11,7 @@ export type OutLine = { id: string; date: string; cents: number; text: string; w
 /** Something a payment can pay: a bill in the app, or a car's purchase price. `cents` = its full price. */
 export type Payable = { id: string; carId?: string; plate: string; car: string; what: string; to: string; cents: number; date: string; buy?: boolean; noBill?: boolean };
 /** What the Director is about to save (or what the app suggests). */
-export type Proposal = { kind: 'car'; bills: OutItem[]; adds: OutAdd[]; overCents: number; overKind?: 'back' | 'customer'; from: 'draft' | 'match' | 'you'; known?: string[] }
+export type Proposal = { kind: 'car'; bills: OutItem[]; adds: OutAdd[]; overCents: number; overKind?: 'back' | 'customer'; from: 'draft' | 'match' | 'you'; known?: string[]; shop?: boolean; more?: boolean }
   | { kind: 'general'; group: string; note?: string; tieInId?: string; from: 'draft' | 'you' };
 
 export const GROUPS = ['Rent', 'Bank charges', 'Utilities', 'Phone & internet', 'Office', 'Accountant & lawyer', 'Advertising', 'Licence & permits', 'Insurance (company)', 'Entertainment', 'Consignment costs', 'Fixed assets', 'Deposit', 'Car deposit', 'Deposit given back', 'Credit card', 'Salary', 'Director', 'Former director', 'Garage', 'Customer refund', 'Loan payoff', 'Investor / dealer', 'Other'];
@@ -135,6 +135,44 @@ export function matchOne(line: OutLine, payables: Payable[], used: Map<string, n
   const key = norm(`${line.text} ${line.who ?? ''}`);
   const fits = payables.filter((p) => p.plate.length >= 4 && key.includes(norm(p.plate)) && roomOf(p, used) === line.cents);
   return fits.length === 1 ? { kind: 'car', bills: [{ id: fits[0].id, cents: line.cents }], adds: [], overCents: 0, from: 'match' } : null;
+}
+
+// Words in a shop name that say nothing about which shop it is.
+const SHOP_STOP = new Set(['SDN', 'BHD', 'BERHAD', 'ENTERPRISE', 'ENTERPRISES', 'TRADING', 'SERVICES', 'SERVICE', 'AND', 'THE', 'PLT', 'RESOURCES', 'AUTO', 'AUTOMOBILE', 'MOTOR', 'MOTORS', 'CAR', 'CARS', 'GARAGE', 'WORKSHOP', 'CENTRE', 'CENTER', 'COMPANY', 'GROUP', 'MALAYSIA', 'KEDAI', 'TRANS', 'TRANSPORT', 'GLOBAL', 'INDUSTRIES', 'HOLDINGS', 'MR', 'MS', 'BIN', 'BINTI']);
+const words = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+/** The shop name on the bill is on the bank line: its first word that names the shop (e.g. "VENTURA"). */
+export function sameShop(to: string, line: OutLine): boolean {
+  const key = words(to).find((w) => w.length >= 4 && !SHOP_STOP.has(w) && !/^\d+$/.test(w));
+  return !!key && words(`${line.who ?? ''} ${line.text}`).includes(key);
+}
+/**
+ * The app's guess when the line has no plate: bills to the shop named on the bank line (one or
+ * several cars) that add up to exactly the line. Only bills dated up to 7 days after the payment,
+ * nearest first. Only a suggestion: the Director still says yes. `more` = another set fits too.
+ */
+export function matchShop(line: OutLine, payables: Payable[], used: Map<string, number>): Proposal | null {
+  const t = Date.parse(line.date.slice(0, 10)), DAY = 86400000;
+  const near = (p: Payable) => { const d = Date.parse(p.date); return Number.isNaN(d) ? 365 : Math.abs(t - d) / DAY; };
+  const pool = payables
+    .filter((p) => !p.buy && p.to && roomOf(p, used) > 0 && roomOf(p, used) <= line.cents && sameShop(p.to, line))
+    .filter((p) => { const d = Date.parse(p.date); return Number.isNaN(d) || d <= t + 7 * DAY; })
+    .sort((a, b) => near(a) - near(b)).slice(0, 40);
+  if (!pool.length) return null;
+  // Every set that adds up (stop after 2: one to suggest, and "another fits too"). Few steps at most.
+  const found: Payable[][] = [], pick: Payable[] = [];
+  const rest: number[] = []; for (let i = pool.length - 1, s = 0; i >= 0; i--) { s += roomOf(pool[i], used); rest[i] = s; }
+  let steps = 0;
+  const go = (i: number, left: number): void => {
+    if (found.length >= 2 || ++steps > 200000) return;
+    if (left === 0) { found.push([...pick]); return; }
+    if (i >= pool.length || rest[i] < left) return;
+    const c = roomOf(pool[i], used);
+    if (c <= left) { pick.push(pool[i]); go(i + 1, left - c); pick.pop(); }
+    go(i + 1, left);
+  };
+  go(0, line.cents);
+  if (!found.length) return null;
+  return { kind: 'car', bills: found[0].map((p) => ({ id: p.id, cents: roomOf(p, used) })), adds: [], overCents: 0, from: 'match', shop: true, more: found.length > 1 };
 }
 
 /** Costs on cars that have no bill ("No one to pay", old repairs): a bank line can be linked to them.

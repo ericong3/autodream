@@ -239,3 +239,28 @@ test('Deposit held / Deposit given back are choices', () => {
   assert.equal(I.IN_LABEL.held, 'Deposit held');
   assert.ok(I.IN_SECTIONS.flatMap(([, r]) => r).some(([k]) => k === 'held'));
 });
+
+test('shop name on the line + bills that add up (no plate): suggested, never more than the line', () => {
+  const v = (id, carId, plate, cents, date, extra = {}) => pay(id, carId, plate, cents, 'Shipping', { to: 'Ventura Trans And Services', date, ...extra });
+  const L = line('L', '2026-07-03', 2835495, 'DUITNOW TRSF DR 552972 CAR SHIPMENT IV-26-2072', 'VENTURA TRANS AND SERVICES');
+  const ps = [v('a', 'c1', 'QAB1234', 1000000, '2026-06-28'), v('b', 'c2', 'QCD5678', 1335495, '2026-06-29'), v('c', 'c3', 'QEF9', 500000, '2026-06-30'),
+    v('x', 'c4', 'QGH1', 400000, '2026-06-30'), pay('o', 'c5', 'QIJ1', 2835495, 'Repair', { to: 'Other Shop' })];
+  const p = T.matchShop(L, ps, new Map());
+  assert.equal(p.kind, 'car'); assert.equal(p.shop, true); assert.equal(p.more, false);
+  assert.deepEqual(p.bills.map((b) => b.id).sort(), ['a', 'b', 'c']);
+  assert.equal(p.bills.reduce((s, b) => s + b.cents, 0), 2835495);
+  // Another shop with the same amount is never picked; a shop not on the line gives nothing.
+  assert.equal(T.matchShop(line('L', '2026-07-03', 2835495, 'DUITNOW', 'SOMEONE ELSE'), ps, new Map()), null);
+  // Nothing adds up: no guess.
+  assert.equal(T.matchShop({ ...L, cents: 123 }, ps, new Map()), null);
+  // Already paid part of a bill: only what is left counts.
+  assert.equal(T.matchShop(L, ps, new Map([['c', 100000]])), null);
+  // Bills dated well after the payment are not for it.
+  assert.equal(T.matchShop(L, ps.map((x) => ({ ...x, date: '2026-09-01' })), new Map()), null);
+  // Two sets fit: still a suggestion, marked "check".
+  const two = T.matchShop({ ...L, cents: 1000000 }, [...ps, v('y', 'c6', 'QKL1', 600000, '2026-06-30')], new Map());
+  assert.equal(two.more, true);
+  // Common words ("SERVICES", "TRANS") alone are not a match.
+  assert.equal(T.sameShop('Trans Services', L), false);
+  assert.equal(T.sameShop('VENTURA', L), true);
+});
