@@ -255,8 +255,8 @@ test('shop name on the line + bills that add up (no plate): suggested, never mor
   assert.equal(T.matchShop({ ...L, cents: 123 }, ps, new Map()), null);
   // Already paid part of a bill: only what is left counts.
   assert.equal(T.matchShop(L, ps, new Map([['c', 100000]])), null);
-  // Bills dated well after the payment are not for it.
-  assert.equal(T.matchShop(L, ps.map((x) => ({ ...x, date: '2026-09-01' })), new Map()), null);
+  // Bills keyed in long after the payment (bank date wins) still count.
+  assert.equal(T.matchShop(L, ps.map((x) => ({ ...x, date: '2026-12-22' })), new Map()).bills.length, 3);
   // Two sets fit: still a suggestion, marked "check".
   const two = T.matchShop({ ...L, cents: 1000000 }, [...ps, v('y', 'c6', 'QKL1', 600000, '2026-06-30')], new Map());
   assert.equal(two.more, true);

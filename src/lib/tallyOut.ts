@@ -147,15 +147,14 @@ export function sameShop(to: string, line: OutLine): boolean {
 }
 /**
  * The app's guess when the line has no plate: bills to the shop named on the bank line (one or
- * several cars) that add up to exactly the line. Only bills dated up to 7 days after the payment,
- * nearest first. Only a suggestion: the Director still says yes. `more` = another set fits too.
+ * several cars) that add up to exactly the line. Nearest date first (bills are often keyed in
+ * long after the bank date, so a later bill still counts). Only a suggestion: the Director still says yes. `more` = another set fits too.
  */
 export function matchShop(line: OutLine, payables: Payable[], used: Map<string, number>): Proposal | null {
   const t = Date.parse(line.date.slice(0, 10)), DAY = 86400000;
   const near = (p: Payable) => { const d = Date.parse(p.date); return Number.isNaN(d) ? 365 : Math.abs(t - d) / DAY; };
   const pool = payables
     .filter((p) => !p.buy && p.to && roomOf(p, used) > 0 && roomOf(p, used) <= line.cents && sameShop(p.to, line))
-    .filter((p) => { const d = Date.parse(p.date); return Number.isNaN(d) || d <= t + 7 * DAY; })
     .sort((a, b) => near(a) - near(b)).slice(0, 40);
   if (!pool.length) return null;
   // Every set that adds up (stop after 2: one to suggest, and "another fits too"). Few steps at most.
