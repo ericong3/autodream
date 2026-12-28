@@ -11,8 +11,8 @@ export type OutLine = { id: string; date: string; cents: number; text: string; w
 /** Something a payment can pay: a bill in the app, or a car's purchase price. `cents` = its full price. */
 export type Payable = { id: string; carId?: string; plate: string; car: string; what: string; to: string; cents: number; date: string; buy?: boolean; noBill?: boolean };
 /** What the Director is about to save (or what the app suggests). */
-export type Proposal = { kind: 'car'; bills: OutItem[]; adds: OutAdd[]; overCents: number; overKind?: 'back' | 'customer'; from: 'draft' | 'match' | 'you'; known?: string[]; shop?: boolean; more?: boolean }
-  | { kind: 'general'; group: string; note?: string; tieInId?: string; from: 'draft' | 'you' };
+export type Proposal = { kind: 'car'; bills: OutItem[]; adds: OutAdd[]; overCents: number; overKind?: 'back' | 'customer'; from: 'draft' | 'match' | 'you' | 'learned'; known?: string[]; shop?: boolean; more?: boolean; times?: number; gap?: number }
+  | { kind: 'general'; group: string; note?: string; tieInId?: string; from: 'draft' | 'you' | 'learned'; times?: number };
 
 export const GROUPS = ['Rent', 'Bank charges', 'Utilities', 'Phone & internet', 'Office', 'Accountant & lawyer', 'Advertising', 'Licence & permits', 'Insurance (company)', 'Entertainment', 'Consignment costs', 'Fixed assets', 'Deposit', 'Car deposit', 'Deposit given back', 'Credit card', 'Salary', 'Director', 'Former director', 'Garage', 'Customer refund', 'Loan payoff', 'Investor / dealer', 'Other'];
 export const WAIT_WHY = ['Ask salesman', 'Bill not in yet', 'Ask accountant', 'Not sure'];

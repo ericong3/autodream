@@ -13,6 +13,7 @@ import { formatCents, useInvestorQuery } from '../lib/investorFinance';
 import { claimRequest } from '../lib/paymentClaims';
 import { loadLines } from '../lib/bankCheckLines';
 import type { InAnswer } from '../lib/tallyIn';
+import { learnedMonth, nameKey, notebook, type SlipOf } from '../lib/tallyLearn';
 import {
   ADD_WHAT, GROUP_SECTIONS, slipsToPay, slipTicks, slipGuess, rankSlips, type Slip, topUpSources, NOT_BILLS, WAIT_WHY, guessGroup, carFit, findCars, fromDraft, matchOne, matchShop, outMonths, outQueue, roomOf, tickCents, usedCents,
   type OldDraft, type OutAdd, type OutAnswer, type OutItem, type OutLine, type Payable, type Proposal,
@@ -127,13 +128,16 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
 
   const months = useMemo(() => outMonths(new Date().toISOString().slice(0, 10)), []);
   // Payslips still to pay: staff (Payroll, confirmed months) and directors (Director card, confirmed).
-  const slips = useMemo<Slip[]>(() => {
+  const payPeople = useMemo(() => {
     const people: { month: string; userId: string; name: string; paymentIds: string[] }[] = [];
     for (const m of payrollMonths) for (const p of m.people) if (p.role !== 'director') people.push({ month: m.month, userId: p.userId, name: p.name, paymentIds: p.paymentIds });
     for (const m of months) for (const p of directorMonth({ month: m, users, fees: directorFees, payslips: payslipsAll, cars, customers, payments })) if (p.confirmed) people.push({ month: m, userId: p.userId, name: p.name, paymentIds: p.paymentIds });
-    const pb = new Map(payments.map((p) => [p.id, p]));
-    return slipsToPay(people, pb, used);
-  }, [payrollMonths, months, users, directorFees, payslipsAll, cars, customers, payments, used]);
+    return people;
+  }, [payrollMonths, months, users, directorFees, payslipsAll, cars, customers, payments]);
+  const slips = useMemo<Slip[]>(() => slipsToPay(payPeople, new Map(payments.map((p) => [p.id, p])), used), [payPeople, payments, used]);
+  // The notebook: what earlier answers teach for each name on a bank line.
+  const slipOfPay = useMemo<SlipOf>(() => { const m: SlipOf = new Map(); for (const p of payPeople) for (const id of p.paymentIds) m.set(id, { userId: p.userId, month: p.month }); return m; }, [payPeople]);
+  const book = useMemo(() => notebook(answers, lineById, slipOfPay), [answers, lineById, slipOfPay]);
   const slipOf = (bills: { id: string }[]) => bills.length ? slips.find((x) => bills.every((b) => x.items.some((i) => i.id === b.id))) : undefined;
   const answered = useMemo(() => new Set(byLine.keys()), [byLine]);
   useEffect(() => {
@@ -153,9 +157,18 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
   }, [l, slips]);
   const slipProp = slipBest ? { kind: 'car' as const, bills: slipBest.items.map((i) => ({ ...i })), adds: [], overCents: 0, from: 'match' as const } : null;
   const draftProp = l ? fromDraft(l, drafts.get(l.id), payById, used, carIdOfPlate) : null;
+  // What the notebook suggests for this name: a General group, or the person's payslip of the learned month.
+  const learned = l ? book.get(nameKey(l) ?? '') : undefined;
+  const learnedGen: Proposal | null = learned?.kind === 'general' ? { kind: 'general', group: learned.group, from: 'learned', times: learned.times } : null;
+  const learnedPay: Proposal | null = (() => {
+    if (!l || learned?.kind !== 'pay') return null;
+    const s = slips.find((x) => x.userId === learned.userId && x.month === learnedMonth(l.date, learned.gap));
+    if (!s || l.cents > s.leftCents) return null;
+    return { kind: 'car', bills: slipTicks(s, l.cents).bills, adds: [], overCents: 0, from: 'learned', times: learned.times, gap: learned.gap };
+  })();
   // An old Bank check answer "Salary" / "Director" gives way to the payslip itself.
   const proposal: Proposal | null = !l ? null : pick?.lineId === l.id ? pick.p
-    : (draftProp?.kind === 'general' && ['Salary', 'Director'].includes(draftProp.group) && slipProp) || draftProp || matchOne(l, payables, used) || matchShop(l, payables, used) || slipProp;
+    : (draftProp?.kind === 'general' && ['Salary', 'Director'].includes(draftProp.group) && (learnedPay || slipProp)) || draftProp || matchOne(l, payables, used) || matchShop(l, payables, used) || learnedPay || learnedGen || slipProp;
   const oldDraft = l ? drafts.get(l.id) : undefined;
   const hadDraft = !!oldDraft && !!(oldDraft.billIds?.length || oldDraft.toAdd?.length || oldDraft.answer);
   const countOf = (k: 'car' | 'general' | 'wait') => inMonth.filter((x) => byLine.get(x.id)?.kind === k).length;
@@ -336,12 +349,14 @@ export default function TallyOut({ onClose, onSide, onGeneral }: { onClose: () =
             {proposal.more && <span className="w">Check · other bills fit too</span>}
             {proposal.from === 'draft' && <span className="w">From Bank check</span>}
             {proposal.from === 'you' && <span className="w">You picked</span>}
+            {proposal.from === 'learned' && <span>Learned · {proposal.times}×</span>}
+            {proposal.from === 'learned' && proposal.gap !== undefined && <span>{proposal.gap === 0 ? 'Same month' : proposal.gap === 1 ? 'Month before' : `${proposal.gap} months before`}</span>}
           </div>
         </> : proposal?.kind === 'general' ? <>
           <div className="tl-h g">General</div>
           <div className="tl-amt tl-grp">{proposal.group}</div>
           {proposal.note && <div className="tl-sub">“{proposal.note}”</div>}
-          <div className="tl-tags">{proposal.from === 'draft' ? <span className="w">From Bank check</span> : <span className="w">You picked</span>}</div>
+          <div className="tl-tags">{proposal.from === 'draft' ? <span className="w">From Bank check</span> : proposal.from === 'learned' ? <span>Learned · {proposal.times}×</span> : <span className="w">You picked</span>}</div>
         </> : <>
           <div className="tl-h g">What was it?</div>
           {hadDraft && <div className="tl-sub">Your Bank check draft does not add up any more</div>}
