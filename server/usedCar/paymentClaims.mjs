@@ -63,7 +63,7 @@ const ERRORS={
  DOES_NOT_ADD_UP:[409,'The ticked bills must add up to the bank line exactly.'],
  TALLY_INVESTOR_CAR:[409,'That car has investor money. Pay its bill on the investor car page first, then tally.'],
  TALLY_BANK_UNCLEAR:[409,'There is more than one company bank. Ask Claude to pick the bank for Tally.'],
- PAYMENT_WORKFLOW_REQUIRED:[409,'Dealer payout or a consignment deal bill: pay it in Dealer accounts / the consignment deal first, then tally.'],
+ PAYMENT_WORKFLOW_REQUIRED:[409,'Kept as investment, or a consignment deal bill: finish it in Dealer accounts / the deal first, then tally.'],
  CONSIGNMENT_COST_CORRECTION_REQUIRED:[409,'Fix the consignment costs of that car first.'],
  CLAIM_NOT_APPROVED:[409,'That staff claim is not checked yet. Check it first.'],
  PAYMENT_EXCEEDS_BALANCE:[409,'That bill is already paid. Reload the page.'],
