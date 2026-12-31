@@ -181,7 +181,8 @@ export default function Payroll() {
     return { ...t, bMonth, bLabel: `${t.currentMonth ? 'Keep' : 'Count'} in ${shortMonth(bMonth)}` };
   });
 
-  const canConfirm = !saved && month < thisMonth();
+  // The current month can be confirmed early (Eric, 31 Dec): later pay goes to the next month, or Unlock while nobody is paid.
+  const canConfirm = !saved && month <= thisMonth();
   const canLockAsIs = !saved && month < FULL_CONFIRM_FROM;
 
   // ── Actions ────────────────────────────────────────────────────────
@@ -462,7 +463,7 @@ export default function Payroll() {
   const stepCheck = saved ? 'Done' : needs.length ? `${needs.length} to look at` : 'All clear';
   const stepConfirm = saved
     ? `Locked ${new Date(saved.lockedAt).toLocaleDateString('en-MY', { day: 'numeric', month: 'short' })}`
-    : month >= thisMonth() ? `From 1 ${shortMonth(shiftMonth(month, 1))}` : 'Saves and locks';
+    : month > thisMonth() ? `From 1 ${shortMonth(month)}` : month === thisMonth() ? 'Month still open' : 'Saves and locks';
 
   return (
     <div className="pr-page">
@@ -707,6 +708,7 @@ export default function Payroll() {
             <div className="pr-sum-row"><span>New bills</span><b>{confirmPreview?.bills ?? 0}</b></div>
           </div>
           <p className="pr-note pr-note-gold" style={{ margin: 0 }}><LockIcon />{short} locks. Later fixes go to {shortMonth(nextOpen)}.</p>
+          {month === thisMonth() && <p className="pr-note" style={{ margin: 0 }}>Month still open · cars delivered after this go to {shortMonth(nextOpen)}. Unlock while nobody is paid.</p>}
           <p className="pr-muted" style={{ margin: 0 }}>You can unlock until the first payment.</p>
           {dialogError && <p className="pr-note pr-note-red" style={{ margin: 0 }}>{dialogError}</p>}
         </div>

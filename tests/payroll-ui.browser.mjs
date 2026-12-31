@@ -186,6 +186,8 @@ try{
   await dlg.getByText(/stays to pay with the next slip/).waitFor();
   const n=all-1;
   await dlg.getByText(new RegExp(`in this transfer · ${n} of ${all} items`)).waitFor();
+  // The Pay box opens on From bank statement (28 Dec); this test pays with a bank slip.
+  if(await dlg.getByRole('tab',{name:'Bank slip'}).count())await dlg.getByRole('tab',{name:'Bank slip'}).click();
   await dlg.getByLabel('Bank account').selectOption('bank-1');
   await dlg.getByLabel('Date paid').fill('2026-10-31');
   await dlg.getByLabel('Bank reference').fill('OCT-PAY-1');
