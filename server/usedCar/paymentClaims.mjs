@@ -12,7 +12,7 @@ const BODY_MAX=4096,UPLOAD_BODY_MAX=2_100_000;
 export const FIELDS={submit:['carId','piece','amountCents','paidOn','method','note','requestId','fileName','mimeType','base64'],mine:[],waiting:[],list:['carId'],car_money:['carId'],
  gaps:[],bank_money:[],tally:[],tally_mark:['claimId','kind','lineId','lineIds','why'],tally_undo:['id'],tally_reject:['claimId','reason'],gap_answer:['carId','kind','note','leftCents'],gap_undo:['carId'],
  out_list:[],out_mark:['lineId','kind','bills','adds','overCents','overKind','group','note','why','tieInId'],out_undo:['id'],
- bill_amount:['paymentId','amountCents','reason'],bill_changes:['carId'],
+ bill_amount:['paymentId','amountCents','reason'],bill_changes:['carId'],bill_undo:['paymentId','reason'],
  oin_list:[],oin_mark:['lineId','kind','carId','tieId','note','why','money'],oin_undo:['id'],
  confirm:['id','bankAccountId','bankReference','receivedOn'],send_back:['id','reason'],undo:['id','reason'],open_slip:['id']};
 const READ_ONLY=new Set(['mine','waiting','list','open_slip','car_money','gaps','bank_money','tally','out_list','oin_list','bill_changes']);
@@ -69,10 +69,13 @@ const ERRORS={
  PAYMENT_EXCEEDS_BALANCE:[409,'That bill is already paid. Reload the page.'],
  BANK_PAYMENT_IMMUTABLE:[409,'That bill was also paid another way, so this cannot be undone here.'],
  BILL_TYPE_NOT_ALLOWED:[409,'Only a repair or car cost bill can be changed here.'],
- BILL_OWN_PAGE:[409,'This bill is changed on its own page (investor, dealer or corrected bill).'],
+ BILL_OWN_PAGE:[409,'Investor car, approved dealer deal or corrected bill: change it on its own page.'],
  BILL_ALREADY_PAID:[409,'This bill is already paid. It cannot be changed.'],
  LESS_THAN_PAID:[409,'The bank already paid more than that. Enter at least what was paid.'],
  NO_CHANGE:[409,'That is the same amount.'],
+ BILL_HAS_DOCUMENTS:[409,'This bill has an invoice or slip. Use Change amount instead.'],
+ BILL_WAS_CHANGED:[409,'This bill was changed before. Use Change amount instead.'],
+ CONSIGNMENT_APPROVED_CORRECTION_REQUIRED:[409,'The dealer deal is approved. Undo the deal first.'],
 };
 export function claimError(error){
  const message=String(error?.message??'');
@@ -139,7 +142,7 @@ export function validateClaim(user,action,data){
  if(['submit','mine'].includes(action)&&!salesman)throw new ApiError(403,'FORBIDDEN','Only the salesman keys customer payments.');
  if(['confirm','send_back','undo'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director confirms payments.');
  if(['tally_mark','tally_undo','tally_reject'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director answers this.');
- if(['gap_answer','gap_undo','out_mark','out_undo','oin_mark','oin_undo','bill_amount','bill_changes'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director answers this.');
+ if(['gap_answer','gap_undo','out_mark','out_undo','oin_mark','oin_undo','bill_amount','bill_changes','bill_undo'].includes(action)&&!director)throw new ApiError(403,'FORBIDDEN','Only the Director answers this.');
  if(['waiting','list','car_money','gaps','bank_money','tally','out_list','oin_list'].includes(action)&&!['director','admin'].includes(user.role))throw new ApiError(403,'FORBIDDEN','Only the Director or admin can see this.');
  if(action==='open_slip'&&!['director','admin','salesperson'].includes(user.role))throw new ApiError(403,'FORBIDDEN','You cannot open this slip.');
  if(action==='submit'){
@@ -152,6 +155,10 @@ export function validateClaim(user,action,data){
   if(typeof data.requestId!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(data.requestId))throw invalid('A save reference is required.');
   if(!['image/png','image/jpeg','application/pdf'].includes(data.mimeType))throw invalid('Upload a PNG, JPG or PDF.');
   return {...data,fileName:cleanFileName(data.fileName)};
+ }
+ if(action==='bill_undo'){
+  if(typeof data.paymentId!=='string'||!/^[A-Za-z0-9_:-]{1,180}$/.test(data.paymentId))throw invalid('Reload the page.');
+  if(typeof data.reason!=='string'||data.reason.trim().length<3||data.reason.length>300)throw invalid('Say why (a few words).');
  }
  if(action==='bill_amount'){
   if(typeof data.paymentId!=='string'||!/^[A-Za-z0-9_:-]{1,180}$/.test(data.paymentId))throw invalid('Reload the page.');
