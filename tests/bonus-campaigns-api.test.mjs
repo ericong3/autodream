@@ -33,6 +33,14 @@ test('bonus payroll posting and settlement derive director from the session and 
  assert.equal((await handleSales(share.req(payment,shareCookie),share.deps)).status,403);
  assert.equal((await handleSales(share.req({scope:'bonus_campaigns',action:'post_payroll',id,month:'2026-10',requestId:'payroll-sample-002'},shareCookie),share.deps)).status,403);
 });
+test('undo confirm: Director only, campaign and month only',async()=>{
+ const w=fixture(),cookie=await w.login(),body={scope:'bonus_campaigns',action:'unconfirm_month',id,month:'2026-12',requestId:'unconfirm-request-sample-001'};
+ assert.equal((await handleSales(w.req(body,cookie),w.deps)).status,200);assert.equal(w.calls.at(-1).args.p_action,'unconfirm_month');assert.equal(w.calls.at(-1).args.p_actor,'sales-a');
+ assert.equal((await handleSales(w.req({...body,amount:1},cookie),w.deps)).status,400);
+ assert.equal((await handleSales(w.req({...body,month:'2026-13'},cookie),w.deps)).status,400);
+ const share=fixture('shareholder'),shareCookie=await share.login();
+ assert.equal((await handleSales(share.req(body,shareCookie),share.deps)).status,403);
+});
 test('campaigns use the private session and reject forged actors',async()=>{
  const w=fixture();assert.equal((await handleSales(w.req({scope:'bonus_campaigns',action:'list'}),w.deps)).status,401);const cookie=await w.login();
  assert.equal((await handleSales(w.req({scope:'bonus_campaigns',action:'list',actorId:'other'},cookie),w.deps)).status,400);

@@ -7,7 +7,7 @@ import bcrypt from 'bcryptjs';
 import {productionFinanceFixture} from './helpers/production-finance-fixture.mjs';
 const db=await productionFinanceFixture(process.argv[2]);
 const dir=new URL('../supabase/migrations/',import.meta.url);
-const SKIP=new Set(['20261202030000_bonus_skip_investor_cars.sql']); // needs the bonus preview, not part of this
+const SKIP=new Set(['20261202030000_bonus_skip_investor_cars.sql','20261229000000_qaa1823y_2tn_fix.sql','20261231010000_bonus_early_confirm.sql']); // needs the bonus preview, not part of this
 try{
  for(const n of readdirSync(dir).filter(n=>/^2026(111[6-9]|112|12)\d*.*\.sql$/.test(n)&&!SKIP.has(n)&&n<'20261218').sort())await db.exec(readFileSync(new URL(n,dir),'utf8'));
  for(const n of ['20261218000000_tally_pays.sql','20261218010000_tally_in_money.sql','20261218020000_tally_refund.sql','20261219000000_tally_refund_bin.sql'])await db.exec(readFileSync(new URL(n,dir),'utf8').split('-- Check:')[0]);

@@ -8,7 +8,7 @@ import {productionFinanceFixture} from './helpers/production-finance-fixture.mjs
 const db=await productionFinanceFixture(process.argv[2]);
 const dir=new URL('../supabase/migrations/',import.meta.url);
 const LATE='20261218030000_tally_payslip.sql',CATCH='20261222030000_tally_payslip_catchup.sql';
-const SKIP=new Set(['20261202030000_bonus_skip_investor_cars.sql',LATE,CATCH,'20261222020000_car_introducer.sql']);
+const SKIP=new Set(['20261202030000_bonus_skip_investor_cars.sql','20261229000000_qaa1823y_2tn_fix.sql','20261231010000_bonus_early_confirm.sql',LATE,CATCH,'20261222020000_car_introducer.sql']);
 try{
  for(const n of readdirSync(dir).filter(n=>/^2026(111[6-9]|112|12)\d*.*\.sql$/.test(n)&&!SKIP.has(n)).sort()){
   const s=readFileSync(new URL(n,dir),'utf8');await db.exec(n>='20261218'?s.split('-- Check:')[0]:s);

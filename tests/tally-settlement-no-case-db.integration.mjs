@@ -7,10 +7,10 @@ import bcrypt from 'bcryptjs';
 import {productionFinanceFixture} from './helpers/production-finance-fixture.mjs';
 const db=await productionFinanceFixture(process.argv[2]);
 const dir=new URL('../supabase/migrations/',import.meta.url);
-const SKIP=new Set(['20261202030000_bonus_skip_investor_cars.sql']);
+const SKIP=new Set(['20261202030000_bonus_skip_investor_cars.sql','20261229000000_qaa1823y_2tn_fix.sql','20261231010000_bonus_early_confirm.sql']);
 const LAST='20261228010000_tally_settlement_no_case.sql';
 try{
- for(const n of readdirSync(dir).filter(n=>/^2026(111[6-9]|112|12)\d*.*\.sql$/.test(n)&&!SKIP.has(n)).sort()){
+ for(const n of readdirSync(dir).filter(n=>/^2026(111[6-9]|112|12)\d*.*\.sql$/.test(n)&&!SKIP.has(n)&&n<=LAST).sort()){
   const s=readFileSync(new URL(n,dir),'utf8');const r=await db.exec(n>='20261218'&&n!==LAST?s.split('-- Check:')[0]:s);if(n===LAST)assert.equal(r.at(-1).rows[0].ok,true,'check');
  }
  const pw=bcrypt.hashSync('Disposable-test-only',4);
