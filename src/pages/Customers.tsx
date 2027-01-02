@@ -7,7 +7,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
-import { Plus, Users, MessageCircle, AlertCircle, Edit2, Trash2, ChevronRight, Car, Phone, ArrowRight, Banknote, CalendarCheck, X, Mail, Briefcase, CheckCircle, XCircle, Camera, ClipboardList, Truck, Upload, Lock, Skull, Clock, RotateCcw, MoreVertical, FileText, Download, Search, Repeat, Columns, GripVertical, Receipt } from 'lucide-react';
+import { Plus, Users, MessageCircle, AlertCircle, Edit2, Trash2, ChevronRight, Car, Phone, ArrowRight, Banknote, CalendarCheck, X, Mail, Briefcase, CheckCircle, XCircle, Camera, ClipboardList, Truck, Upload, Lock, Skull, Clock, RotateCcw, MoreVertical, FileText, Download, Search, Repeat, Columns, GripVertical } from 'lucide-react';
 import {
   DndContext,
   DragOverlay,
@@ -33,7 +33,8 @@ import { supabase } from '../lib/supabase';
 import { buildDepositReceiptPdf, uploadDepositReceipt } from '../utils/generateDepositReceipt';
 import { buildTradeInCar } from '../utils/tradeIn';
 import { toast } from '../utils/toast';
-import { CLAIM_METHODS, submitClaim, type ClaimMethod } from '../lib/paymentClaims';
+import BookingBox, { CancelBooking, MoneyHeld } from '../components/BookingFee';
+import { canUseBooking, isHeldError, listBookings, type Booking } from '../lib/bookingFee';
 
 const LEAD_STATUS_LABELS: Record<Customer['leadStatus'], string> = {
   contacted: 'Contacted',
@@ -99,7 +100,6 @@ export default function Customers() {
   const addCustomer = useStore((s) => s.addCustomer);
   const updateCustomer = useStore((s) => s.updateCustomer);
   const deleteCustomer = useStore((s) => s.deleteCustomer);
-  const addPayment = useStore((s) => s.addPayment);
   const kanbanColumns = useStore((s) => s.kanbanColumns);
   const addKanbanColumn = useStore((s) => s.addKanbanColumn);
   const updateKanbanColumn = useStore((s) => s.updateKanbanColumn);
@@ -297,28 +297,38 @@ export default function Customers() {
   const [deliveryPhotoUrl, setDeliveryPhotoUrl] = useState('');
   const [deliveryUploading, setDeliveryUploading] = useState(false);
   const deliveryPhotoRef = useRef<HTMLInputElement>(null);
-  // Booking Fee modal
-  const [showBookingFeeModal, setShowBookingFeeModal] = useState(false);
-  const [bookingFeeAmount, setBookingFeeAmount] = useState('');
-  const [bookingFeeReceiptUrl, setBookingFeeReceiptUrl] = useState('');
-  const [bookingFeeUploading, setBookingFeeUploading] = useState(false);
-  const [bookingFeeSubmitting, setBookingFeeSubmitting] = useState(false);
-  const bookingFeeReceiptRef = useRef<HTMLInputElement>(null);
-  // Salesman: the booking fee also goes to the Director as a payment proof (money in once confirmed).
-  const [bookingFeeFile, setBookingFeeFile] = useState<File | null>(null);
-  const [bookingFeePaidOn, setBookingFeePaidOn] = useState('');
-  const [bookingFeeMethod, setBookingFeeMethod] = useState<ClaimMethod>('transfer');
-  const bookingFeeRequest = useRef('');
-  const klToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-  const openBookingFee = (amount: string, receipt: string) => {
-    setBookingFeeAmount(amount); setBookingFeeReceiptUrl(receipt); setBookingFeeFile(null); setBookingFeePaidOn(klToday()); setBookingFeeMethod('transfer');
-    bookingFeeRequest.current = 'booking_' + crypto.randomUUID().replace(/-/g, '');
-    setShowBookingFeeModal(true);
+  // Booking fees: where each customer's money stands (from the server, never guessed here).
+  const [bookings, setBookings] = useState<Record<string, Booking> | null>(null);
+  const [heldLead, setHeldLead] = useState<Customer | null>(null);
+  const [cancelHeld, setCancelHeld] = useState(false);
+  useEffect(() => { if (canUseBooking(currentUser)) listBookings().then(setBookings).catch(() => {}); }, [currentUser?.id]);
+  const setBooking = (id: string, b: Booking | null) => setBookings((all) => { const next = { ...(all ?? {}) }; if (b) next[id] = b; else delete next[id]; return next; });
+  /** The bin is closed while we hold the customer's booking fee; the database checks it too. */
+  const moveToBin = async (c: Customer, dead = false): Promise<boolean> => {
+    if (bookings?.[c.id]?.held) { setHeldLead(c); return false; }
+    const now = new Date().toISOString();
+    try { await updateCustomer(c.id, { ...(dead ? { isDead: true, deadAt: now } : {}), isTrashed: true, trashedAt: now }); return true; }
+    catch (e) {
+      if (isHeldError(e)) { void listBookings().then(setBookings).catch(() => {}); setHeldLead(c); }
+      else toast.error('Could not move to the bin. Try again.');
+      return false;
+    }
   };
-  // Cancel Booking & Refund modal
-  const [showCancelBookingModal, setShowCancelBookingModal] = useState(false);
-  const [cancelRefundForm, setCancelRefundForm] = useState({ bank: '', accountNo: '', accountName: '' });
-  const [savingCancelRefund, setSavingCancelRefund] = useState(false);
+  /** The receipt we hand to the customer. */
+  const makeDepositReceipt = async (c: Customer, amount: number) => {
+    try {
+      const car = cars.find(x => x.id === c.interestedCarId);
+      const bytes = await buildDepositReceiptPdf({
+        customerName: c.name,
+        carLabel: car ? `${car.year} ${car.make} ${car.model}${car.variant ? ' ' + car.variant : ''}` : undefined,
+        carPlate: car?.carPlate,
+        salesmanName: users.find(u => u.id === c.assignedSalesId)?.name ?? currentUser?.name ?? '-',
+        amount,
+        generatedAt: new Date(),
+      });
+      await updateCustomer(c.id, { bookingFeeDepositReceiptUrl: await uploadDepositReceipt(bytes, c.id, supabase.storage.from('car-photos')) });
+    } catch { toast.error('Booking fee sent. The receipt for the customer could not be made.'); }
+  };
   // Personal Kanban board — private per-user, columns don't correspond to real
   // leadStatus, so dragging cards is pure personal organization, not a status change.
   // Defaults on (for Leads/Loan) from the restored tab, not just future tab clicks —
@@ -633,42 +643,7 @@ export default function Customers() {
 
   // ── Dead Lead ─────────────────────────────────────────────
   const handleMarkDead = async (c: Customer) => {
-    const now = new Date().toISOString();
-    updateCustomer(c.id, { isDead: true, deadAt: now, isTrashed: true, trashedAt: now });
-    setDetailLead(null);
-  };
-
-  // ── Cancel Booking & Refund — creates a customer_refund Payment (same type/flow
-  // Payments → Refund Claims already handles for delivery-stage refunds), then kills
-  // the lead since cancelling a booking means the deal is off. Director transfers the
-  // money and uploads the receipt from Payments, same as every other refund claim.
-  const handleCancelBookingRefund = async (c: Customer) => {
-    if (!c.bookingFee) return;
-    setSavingCancelRefund(true);
-    try {
-      await addPayment({
-        id: generateId(),
-        type: 'customer_refund',
-        carId: c.interestedCarId,
-        recipientType: 'customer',
-        recipientId: c.id,
-        recipientName: c.name,
-        amount: c.bookingFee,
-        description: `Booking fee refund — ${c.name} cancelled`,
-        bankName: cancelRefundForm.bank.trim(),
-        accountNumber: cancelRefundForm.accountNo.trim(),
-        accountHolder: cancelRefundForm.accountName.trim(),
-        status: 'pending',
-        createdAt: new Date().toISOString(),
-      });
-      const now = new Date().toISOString();
-      await updateCustomer(c.id, { isDead: true, deadAt: now, isTrashed: true, trashedAt: now });
-      setShowCancelBookingModal(false);
-      setCancelRefundForm({ bank: '', accountNo: '', accountName: '' });
-      setDetailLead(null);
-    } finally {
-      setSavingCancelRefund(false);
-    }
+    if (await moveToBin(c, true)) setDetailLead(null);
   };
 
   const handleReviveLead = async (c: Customer) => {
@@ -1603,7 +1578,7 @@ export default function Customers() {
                       <button onClick={() => { openEdit(c); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-300 bg-obsidian-700/60 border border-obsidian-500/30 rounded-lg transition-colors touch-manipulation">
                         <Edit2 size={12} />Edit
                       </button>
-                      <button onClick={() => { updateCustomer(c.id, { isTrashed: true, trashedAt: new Date().toISOString() }); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg transition-colors touch-manipulation">
+                      <button onClick={() => { void moveToBin(c); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg transition-colors touch-manipulation">
                         <Trash2 size={12} />Bin
                       </button>
                     </div>
@@ -1728,7 +1703,7 @@ export default function Customers() {
                         <div className="flex gap-1.5 mt-1.5" onClick={e => e.stopPropagation()}>
                           <button onClick={() => { updateCustomer(c.id, { dealType: undefined }); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-orange-400 bg-orange-500/10 border border-orange-500/20 rounded-lg touch-manipulation"><RotateCcw size={12} />Remove Cash Tag</button>
                           <button onClick={() => { openEdit(c); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-300 bg-obsidian-700/60 border border-obsidian-500/30 rounded-lg touch-manipulation"><Edit2 size={12} />Edit</button>
-                          <button onClick={() => { updateCustomer(c.id, { isTrashed: true, trashedAt: new Date().toISOString() }); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg touch-manipulation"><Trash2 size={12} />Bin</button>
+                          <button onClick={() => { void moveToBin(c); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg touch-manipulation"><Trash2 size={12} />Bin</button>
                         </div>
                       )}
                       {latestUnread && (
@@ -1897,7 +1872,7 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                           <button onClick={() => { openEdit(c); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-300 bg-obsidian-700/60 hover:bg-obsidian-600/60 border border-obsidian-400/40 rounded-lg transition-colors font-medium touch-manipulation">
                             <Edit2 size={12} />Edit
                           </button>
-                          <button onClick={() => { updateCustomer(c.id, { isTrashed: true, trashedAt: new Date().toISOString() }); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 rounded-lg transition-colors font-medium touch-manipulation">
+                          <button onClick={() => { void moveToBin(c); setOpenMenuId(null); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 rounded-lg transition-colors font-medium touch-manipulation">
                             <Trash2 size={12} />Bin
                           </button>
                         </div>
@@ -1929,7 +1904,7 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                       <div className="flex gap-2">
                         {!isShareHolder && (
                           <button
-                            onClick={() => updateCustomer(c.id, { isTrashed: true, trashedAt: new Date().toISOString() })}
+                            onClick={() => void moveToBin(c)}
                             className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl border border-red-500/20 text-xs text-red-400 hover:bg-red-500/10 transition-colors touch-manipulation"
                           >
                             <Trash2 size={12} />Close Case
@@ -2155,7 +2130,7 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                             }
                             {!isShareHolder && (
                               <button
-                                onClick={() => updateCustomer(c.id, { isTrashed: true, trashedAt: new Date().toISOString() })}
+                                onClick={() => void moveToBin(c)}
                                 className="p-1.5 text-gray-600 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
                                 title="Move to bin"
                               >
@@ -2321,7 +2296,7 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                                       <Skull size={14} />Mark as Dead Lead
                                     </button>
                                   )}
-                                  <button onClick={() => { updateCustomer(detailLead.id, { isTrashed: true, trashedAt: new Date().toISOString() }); setDetailLead(null); setShowDetailMenu(false); }} className="w-full flex items-center gap-3 px-4 py-3 text-sm text-red-400/60 hover:bg-red-500/10 hover:text-red-400 transition-colors touch-manipulation text-left">
+                                  <button onClick={() => { const lead = detailLead; setShowDetailMenu(false); void moveToBin(lead).then(ok => { if (ok) setDetailLead(null); }); }} className="w-full flex items-center gap-3 px-4 py-3 text-sm text-red-400/60 hover:bg-red-500/10 hover:text-red-400 transition-colors touch-manipulation text-left">
                                     <Trash2 size={14} />Move to Bin
                                   </button>
                                 </div>
@@ -2901,72 +2876,16 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                 </div>
 
                 {/* Booking Fee */}
-                <div className="space-y-2">
-                  <p className="text-gray-500 text-xs font-semibold uppercase tracking-wide">Booking Fee</p>
-                  {detailLead.bookingFee ? (
-                    <div className="bg-obsidian-700/60 border border-obsidian-400/70 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
-                      <div>
-                        <span className="text-gold-400 text-sm font-semibold">{formatRM(detailLead.bookingFee)}</span>
-                        {detailLead.bookingFeeRecordedAt && (
-                          <p className="text-gray-600 text-[11px] mt-0.5">
-                            {new Date(detailLead.bookingFeeRecordedAt).toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' })}
-                          </p>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-3">
-                        {detailLead.bookingFeeReceiptUrl && (
-                          <a
-                            href={detailLead.bookingFeeReceiptUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={e => e.stopPropagation()}
-                            className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300"
-                          >
-                            <FileText size={12} />Proof
-                          </a>
-                        )}
-                        {detailLead.bookingFeeDepositReceiptUrl && (
-                          <a
-                            href={detailLead.bookingFeeDepositReceiptUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={e => e.stopPropagation()}
-                            className="flex items-center gap-1 text-xs text-green-400 hover:text-green-300"
-                          >
-                            <Receipt size={12} />Deposit Receipt
-                          </a>
-                        )}
-                        {(!detailLead.bookingFeeLocked || isDirector) ? (
-                          <button
-                            onClick={() => openBookingFee(String(detailLead.bookingFee), detailLead.bookingFeeReceiptUrl ?? '')}
-                            className="text-xs text-gold-400 hover:text-gold-300 font-medium"
-                          >
-                            Edit
-                          </button>
-                        ) : (
-                          <span className="flex items-center gap-1 text-xs text-gray-600" title="Submitted — only a director can edit">
-                            <Lock size={11} />Locked
-                          </span>
-                        )}
-                        {!isShareHolder && (
-                          <button
-                            onClick={() => { setCancelRefundForm({ bank: '', accountNo: '', accountName: '' }); setShowCancelBookingModal(true); }}
-                            className="text-xs text-red-400 hover:text-red-300 font-medium"
-                          >
-                            Cancel & Refund
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      onClick={() => openBookingFee('', '')}
-                      className="w-full flex items-center justify-center gap-2 bg-obsidian-700/60 border border-dashed border-obsidian-400/70 hover:border-gold-500/50 rounded-xl px-4 py-3 text-gray-400 hover:text-gold-400 transition-colors text-sm font-medium"
-                    >
-                      <Banknote size={14} />+ Add Booking Fee
-                    </button>
-                  )}
-                </div>
+                {(detailLead.bookingFee || bookings?.[detailLead.id] || (canUseBooking(currentUser) && !detailLead.delivered)) && <BookingBox
+                  key={'booking' + detailLead.id}
+                  customer={customers.find(c => c.id === detailLead.id) ?? detailLead}
+                  booking={bookings?.[detailLead.id]}
+                  director={isDirector}
+                  canAdd={canUseBooking(currentUser) && isActiveCustomer(detailLead)}
+                  off={!bookings}
+                  onChange={b => setBooking(detailLead.id, b)}
+                  onSent={(_, amount) => makeDepositReceipt(detailLead, amount)}
+                />}
 
                 {/* Payment method — only show when not yet tagged */}
                 {detailLead.leadStatus === 'follow_up' && !detailLead.dealType && !detailLead.cashWorkOrder && !detailLead.loanWorkOrder && !isShareHolder && (
@@ -3562,160 +3481,9 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
         )}
       </Modal>
 
-      {/* ── Booking Fee Modal ──────────────────────────── */}
-      <Modal isOpen={showBookingFeeModal} onClose={() => setShowBookingFeeModal(false)} title="Booking Fee" maxWidth="max-w-sm">
-        {detailLead && (
-          <div className="space-y-4">
-            <div>
-              <label className="block text-gray-300 text-xs font-medium mb-1.5">Amount (RM)</label>
-              <div className="bg-obsidian-700/60 border border-obsidian-400/70 rounded-lg px-3 py-2.5 flex items-center gap-2">
-                <span className="text-gray-500 text-sm">RM</span>
-                <input
-                  type="number"
-                  autoFocus
-                  className="flex-1 bg-transparent text-white text-sm outline-none"
-                  placeholder="0"
-                  value={bookingFeeAmount}
-                  onChange={e => setBookingFeeAmount(e.target.value)}
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block text-gray-300 text-xs font-medium mb-1.5">Proof of Payment <span className="text-red-400">*</span></label>
-              <p className="text-gray-600 text-[11px] mb-1.5 -mt-1">Required to submit — once submitted this locks and only a director can edit it.</p>
-              {bookingFeeReceiptUrl ? (
-                <div className="relative inline-block w-full">
-                  <img src={bookingFeeReceiptUrl} alt="Receipt" className="w-full h-40 object-cover rounded-lg border border-obsidian-400/60" />
-                  <button onClick={() => { setBookingFeeReceiptUrl(''); setBookingFeeFile(null); }} className="absolute top-2 right-2 bg-black/60 text-white rounded-full p-0.5"><X size={12} /></button>
-                </div>
-              ) : (
-                <button
-                  onClick={() => bookingFeeReceiptRef.current?.click()}
-                  disabled={bookingFeeUploading}
-                  className="w-full border-2 border-dashed border-obsidian-400/60 hover:border-gold-500/50 rounded-lg p-4 flex flex-col items-center gap-2 text-gray-600 hover:text-gold-400 transition-colors"
-                >
-                  {bookingFeeUploading ? <span className="text-xs">Uploading...</span> : <><Upload size={18} /><span className="text-xs">Upload receipt</span></>}
-                </button>
-              )}
-              <input ref={bookingFeeReceiptRef} type="file" accept="image/png,image/jpeg" className="hidden" onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                setBookingFeeUploading(true);
-                try {
-                  const url = await uploadToStorage(file, 'booking-receipts');
-                  setBookingFeeReceiptUrl(url);
-                  setBookingFeeFile(file);
-                } finally {
-                  setBookingFeeUploading(false);
-                }
-                e.target.value = '';
-              }} />
-            </div>
-            {isSalesperson && detailLead.interestedCarId && <div className="space-y-2" role="group" aria-label="Paid">
-              <label className="block text-gray-300 text-xs font-medium">Date paid
-                <input type="date" className="mt-1.5 w-full bg-obsidian-700/60 border border-obsidian-400/70 rounded-lg px-3 py-2.5 text-white text-sm outline-none" max={klToday()} value={bookingFeePaidOn} onChange={e => setBookingFeePaidOn(e.target.value)} />
-              </label>
-              <div role="radiogroup" aria-label="How paid" className="grid grid-cols-3 gap-2">
-                {CLAIM_METHODS.map(m => <button key={m.id} type="button" role="radio" aria-checked={bookingFeeMethod === m.id} onClick={() => setBookingFeeMethod(m.id)}
-                  className={`rounded-lg min-h-[40px] text-sm border ${bookingFeeMethod === m.id ? 'border-gold-500 bg-gold-500/15 text-gold-300' : 'border-obsidian-400/70 text-gray-300'}`}>{m.label}</button>)}
-              </div>
-            </div>}
-            <div className="flex gap-3">
-              <button onClick={() => setShowBookingFeeModal(false)} className="flex-1 px-4 py-2.5 btn-ghost rounded-lg text-sm">Cancel</button>
-              <button
-                disabled={!bookingFeeAmount || Number(bookingFeeAmount) <= 0 || !bookingFeeReceiptUrl || bookingFeeSubmitting
-                  || (isSalesperson && !!detailLead.interestedCarId && (!bookingFeeFile || !bookingFeePaidOn || bookingFeePaidOn > klToday()))}
-                onClick={async () => {
-                  setBookingFeeSubmitting(true);
-                  try {
-                    const amount = Number(bookingFeeAmount);
-                    const toDirector = isSalesperson && !!detailLead.interestedCarId && !!bookingFeeFile;
-                    if (toDirector) await submitClaim({ carId: detailLead.interestedCarId!, piece: 'deposit', amountCents: Math.round(amount * 100), paidOn: bookingFeePaidOn,
-                      method: bookingFeeMethod, note: 'Booking fee', requestId: bookingFeeRequest.current }, bookingFeeFile!);
-                    const car = cars.find(c => c.id === detailLead.interestedCarId);
-                    const carLabel = car ? `${car.year} ${car.make} ${car.model}${car.variant ? ' ' + car.variant : ''}` : undefined;
-                    const salesmanName = users.find(u => u.id === detailLead.assignedSalesId)?.name ?? currentUser?.name ?? '-';
-                    const bytes = await buildDepositReceiptPdf({
-                      customerName: detailLead.name,
-                      carLabel,
-                      carPlate: car?.carPlate,
-                      salesmanName,
-                      amount,
-                      generatedAt: new Date(),
-                    });
-                    const receiptUrl = await uploadDepositReceipt(bytes, detailLead.id, supabase.storage.from('car-photos'));
-                    await updateCustomer(detailLead.id, {
-                      bookingFee: amount,
-                      bookingFeeReceiptUrl,
-                      bookingFeeRecordedAt: new Date().toISOString(),
-                      bookingFeeLocked: true,
-                      bookingFeeDepositReceiptUrl: receiptUrl,
-                      ...(toDirector ? { bookingFeeClaimed: true } : {}),
-                      lastActionAt: new Date().toISOString(),
-                    });
-                    setShowBookingFeeModal(false);
-                    if (toDirector) toast.success('Sent to director');
-                  } catch (err: any) {
-                    toast.error(err?.message ?? 'Failed to submit booking fee');
-                  } finally {
-                    setBookingFeeSubmitting(false);
-                  }
-                }}
-                className="flex-1 flex items-center justify-center gap-2 btn-gold px-4 py-2.5 rounded-lg text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <Banknote size={14} />{bookingFeeSubmitting ? 'Submitting…' : isSalesperson && detailLead.interestedCarId ? 'Send to director' : 'Submit'}
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
-
-      {/* ── Cancel Booking & Refund Modal ─────────────────
-          Creates a customer_refund Payment — same type/flow Payments → Refund Claims
-          already handles — then kills the lead, since a cancelled booking means the
-          deal is off. Director transfers the money and uploads the receipt from
-          Payments, same as every other refund claim in the app. */}
-      <Modal isOpen={showCancelBookingModal} onClose={() => setShowCancelBookingModal(false)} title="Cancel Booking & Refund" maxWidth="max-w-sm">
-        {detailLead && (
-          <div className="space-y-4">
-            <div className="bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2.5">
-              <p className="text-red-300 text-xs">
-                This refunds <span className="font-semibold">{formatRM(detailLead.bookingFee ?? 0)}</span> to {detailLead.name} and marks this lead as cancelled (dead). The director will see this under Payments → Refund Claims to transfer the money and upload the receipt.
-              </p>
-            </div>
-            <div className="space-y-2">
-              <input
-                value={cancelRefundForm.bank}
-                onChange={e => setCancelRefundForm(f => ({ ...f, bank: e.target.value }))}
-                placeholder="Bank name (e.g. Maybank)"
-                className="w-full px-3 py-2 rounded-lg bg-obsidian-700/40 border border-obsidian-400/40 text-white text-sm placeholder-gray-600 focus:outline-none focus:border-gold-500/50 transition-colors"
-              />
-              <input
-                value={cancelRefundForm.accountNo}
-                onChange={e => setCancelRefundForm(f => ({ ...f, accountNo: e.target.value }))}
-                placeholder="Account number"
-                className="w-full px-3 py-2 rounded-lg bg-obsidian-700/40 border border-obsidian-400/40 text-white text-sm placeholder-gray-600 focus:outline-none focus:border-gold-500/50 font-mono tracking-wider transition-colors"
-              />
-              <input
-                value={cancelRefundForm.accountName}
-                onChange={e => setCancelRefundForm(f => ({ ...f, accountName: e.target.value }))}
-                placeholder="Account holder name"
-                className="w-full px-3 py-2 rounded-lg bg-obsidian-700/40 border border-obsidian-400/40 text-white text-sm placeholder-gray-600 focus:outline-none focus:border-gold-500/50 transition-colors"
-              />
-            </div>
-            <div className="flex gap-3">
-              <button onClick={() => setShowCancelBookingModal(false)} className="flex-1 px-4 py-2.5 btn-ghost rounded-lg text-sm">Back</button>
-              <button
-                disabled={savingCancelRefund || !cancelRefundForm.bank.trim() || !cancelRefundForm.accountNo.trim() || !cancelRefundForm.accountName.trim()}
-                onClick={() => handleCancelBookingRefund(detailLead)}
-                className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold bg-red-500 hover:bg-red-600 text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {savingCancelRefund ? 'Submitting…' : 'Confirm Cancellation'}
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      {heldLead && !cancelHeld && <MoneyHeld booking={bookings?.[heldLead.id]} amountCents={Math.round((heldLead.bookingFee ?? 0) * 100)} onClose={() => setHeldLead(null)} onCancel={() => setCancelHeld(true)} />}
+      {heldLead && cancelHeld && bookings?.[heldLead.id] && <CancelBooking booking={bookings[heldLead.id]} onClose={() => { setCancelHeld(false); setHeldLead(null); }}
+        onDone={b => { setBooking(heldLead.id, b); setCancelHeld(false); setHeldLead(null); }} />}
 
       {/* ── Next Step Modal ────────────────────────────── */}
       <Modal
@@ -4220,6 +3988,7 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
                         <input
                           type="number"
                           value={woForm[row.key] || ''}
+                          readOnly={row.key === 'bookingFee' && !!workOrderCustomer?.bookingFeeClaimed}
                           onChange={e => setWoForm(f => ({ ...f, [row.key]: Number(e.target.value) }))}
                           className="w-28 bg-transparent text-red-400 text-sm text-right outline-none border-b border-transparent focus:border-red-500/40 transition-colors"
                           placeholder="0"

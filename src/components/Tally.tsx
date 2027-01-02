@@ -28,7 +28,9 @@ export default function Tally({ onClose, onSide, onPart }: { onClose: () => void
   const me = useStore((s) => s.currentUser);
   const cars = useStore((s) => s.cars), customers = useStore((s) => s.customers);
   const director = me?.role === 'director';
-  const tallyQ = useInvestorQuery(me ? `tally:${me.id}` : null, () => claimRequest<{ claims: PaymentClaim[]; marks: TallyMark[] }>('tally'));
+  const tallyQ = useInvestorQuery(me ? `tally:${me.id}` : null, () => claimRequest<{ claims: PaymentClaim[]; marks: TallyMark[] }>('tally')
+    // A booking fee can come before the car: then it goes by the customer's name.
+    .then((t) => ({ ...t, claims: t.claims.map((c) => (c.carId ? c : { ...c, carPlate: c.customerName ?? 'Booking fee', carName: 'No car yet' })) })));
   const linesQ = useInvestorQuery(me ? `tally-lines:${me.id}` : null, async () => { const r = await loadLines(); return [...r.history, ...r.lines]; });
   const [month, setMonth] = useState('');
   const [sheet, setSheet] = useState<Sheet>(null);

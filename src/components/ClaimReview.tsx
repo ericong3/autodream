@@ -86,7 +86,7 @@ export function ClaimsToConfirm({ actorId, director }: { actorId: string; direct
 /** Car page: this car's payments waiting for the Director. */
 export function CarClaims({ actorId, carId, onConfirmed }: { actorId: string; carId: string; onConfirmed: () => void }) {
   const list = useInvestorQuery<{ claims: PaymentClaim[] }>(`payment-claims-car:${actorId}:${carId}`, () => claimRequest('list', { carId }));
-  const waiting = (list.data?.claims ?? []).filter((k) => k.state === 'waiting');
+  const waiting = (list.data?.claims ?? []).filter((k) => k.state === 'waiting' && !k.customerId);
   const banks = useBanks(actorId, waiting.length > 0);
   if (!waiting.length) return null;
   return <div className="space-y-2">

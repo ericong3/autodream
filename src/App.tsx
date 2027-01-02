@@ -47,6 +47,7 @@ const InvestorFinanceConsole=lazy(()=>import('./pages/InvestorFinanceConsole'));
 const DealerAccounts=lazy(()=>import('./pages/DealerAccounts'));
 const BankCheck=lazy(()=>import('./pages/BankCheck'));
 const PdfTools=lazy(()=>import('./pages/PdfTools'));
+const BookingFees=lazy(()=>import('./pages/BookingFees'));
 import LoanCases from './pages/LoanCases';
 import BankerDashboard from './pages/BankerDashboard';
 import AdminDashboard from './pages/AdminDashboard';
@@ -325,6 +326,7 @@ export default function App() {
           <Route path="/payments" element={<Payments />} />
           <Route path="/claims" element={<Claims />} />
           <Route path="/pdf-tools" element={<Suspense fallback={<p className="p-8 text-white/60">Loading…</p>}><PdfTools /></Suspense>} />
+          <Route path="/booking-fees" element={<RequireDirector><Suspense fallback={<p className="p-8 text-white/60">Loading…</p>}><BookingFees /></Suspense></RequireDirector>} />
           <Route path="/quotations" element={<RequireSalesOrDirector><Quotations /></RequireSalesOrDirector>} />
           <Route path="/customers" element={<RequireSalesOrDirector><Customers /></RequireSalesOrDirector>} />
           <Route path="/commission" element={<RequireSalesOrDirector><Commission /></RequireSalesOrDirector>} />

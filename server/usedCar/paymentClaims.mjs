@@ -24,6 +24,8 @@ const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v);
 const invalid=m=>new ApiError(400,'INVALID',m);
 const ERRORS={
  NOT_ALLOWED:[403,'You cannot do this.'],
+ BOOKING_OWN_PAGE:[409,'This is a booking fee. Answer it in Booking fees.'],
+ BOOKING_CANCEL_OPEN:[409,'This booking fee is being cancelled. Answer it in Booking fees.'],
  NOT_YOUR_CAR:[403,'This car is not yours. Ask the Director.'],
  CAR_NOT_DELIVERED:[409,'Only delivered cars. Reload the page.'],
  NO_DEAL_YET:[409,'This car has no booking fee or Final deal yet.'],

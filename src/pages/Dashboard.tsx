@@ -26,6 +26,7 @@ import { useAnimatedRM } from '../hooks/useAnimatedRM';
 import DocTodo from '../components/DocTodo';
 import { companyBankPaymentsEnabled } from '../lib/companyBankPayments';
 import { ClaimsToConfirm } from '../components/ClaimReview';
+import { BookingFeesCard } from './BookingFees';
 
 export default function Dashboard() {
   const cars = useStore((s) => s.cars);
@@ -247,6 +248,8 @@ export default function Dashboard() {
       </div>
 
       <MyPayslipCard />
+
+      {companyBankPaymentsEnabled && currentUser && <BookingFeesCard />}
 
       {companyBankPaymentsEnabled && currentUser && <ClaimsToConfirm actorId={currentUser.id} director={currentUser.role === 'director'} />}
 

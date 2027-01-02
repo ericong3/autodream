@@ -12,6 +12,7 @@ export type PaymentClaim = {
   id: string; carId: string; piece: ClaimPiece; amountCents: number; paidOn: string; method: ClaimMethod; note: string;
   slipName: string; submittedBy: string | null; submittedAt: string; state: 'waiting' | 'confirmed' | 'sent_back';
   reviewedBy: string | null; reviewedAt: string | null; reason: string | null; moneyId: string | null; carPlate: string | null; carName: string | null;
+  customerId?: string | null; customerName?: string | null;   // a booking fee: answered in Booking fees
 };
 export type MyClaimCar = { carId: string; owed: OwedIn[]; money: MoneyLine[]; claims: PaymentClaim[] };
 

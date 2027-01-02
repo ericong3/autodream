@@ -29,6 +29,7 @@ import {handleMoneyReceived} from '../usedCar/moneyReceived.mjs';
 import {handlePaymentClaims} from '../usedCar/paymentClaims.mjs';
 import {handleDocTodo} from '../usedCar/docTodo.mjs';
 import {handleCustomerPapers} from '../usedCar/customerPapers.mjs';
+import {handleBookingFee} from '../usedCar/bookingFee.mjs';
 export async function handleSales(req,deps){
  let scope,action;try{const body=typeof req.body==='string'?JSON.parse(req.body):req.body;scope=body?.scope;action=body?.action;}catch{}
  if(scope==='investor_finance'&&action==='complete_repair')return handleInvestorRepairCompletion(req,deps);
@@ -43,6 +44,7 @@ export async function handleSales(req,deps){
  if(scope==='payment_claims')return handlePaymentClaims(req,deps);
  if(scope==='doc_todo')return handleDocTodo(req,deps);
  if(scope==='customer_papers')return handleCustomerPapers(req,deps);
+ if(scope==='booking_fee')return handleBookingFee(req,deps);
  if(scope==='investor_money_evidence')return handleInvestorMoneyEvidence(req,deps);
  if(scope==='investor_claims')return handleInvestorClaims(req,deps);
  if(scope==='trade_in_funding')return handleTradeInFunding(req,deps);
