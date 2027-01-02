@@ -3,7 +3,7 @@ import type { AppNotification } from '../types';
 import { createPortal } from 'react-dom';
 import {
   LogOut, Bell, MoreHorizontal, X, ArrowLeftRight,
-  LayoutDashboard, Car, Users, CalendarDays,
+  LayoutDashboard, Car, Users, CalendarDays, Files,
   FileText, Calculator, GitCompare,
   ClipboardList, Bot, TrendingUp, UsersRound,
   History, Banknote, Briefcase, Search,
@@ -30,6 +30,7 @@ const SALESPERSON_MORE = [
   { to: '/quotations',      icon: FileText,      label: 'Quotations'      },
   { to: '/loan-calculator', icon: Calculator,    label: 'Loan Calculator' },
   { to: '/car-compare',     icon: GitCompare,    label: 'Car Compare'     },
+  { to: '/pdf-tools', icon: Files, label: 'PDF tools' },
   { to: '/data',            icon: Database,      label: 'Bankers'         },
   { to: '/history',         icon: History,       label: 'Delivered'       },
   { to: '/claims',          icon: Receipt,       label: 'Claims'          },
@@ -54,6 +55,7 @@ const DIRECTOR_MORE = [
   ...(import.meta.env.VITE_INVESTOR_FINANCE==='1'?[{ to: '/investor-finance', icon: Briefcase, label: 'Investor accounts' },{ to: '/dealer-accounts', icon: Briefcase, label: 'Dealer accounts' }]:[]),
   { to: '/investors',       icon: Briefcase,     label: 'Consignment' },
   { to: '/quotations',      icon: FileText,      label: 'Quotations'   },
+  { to: '/pdf-tools', icon: Files, label: 'PDF tools' },
   { to: '/commission',      icon: Banknote,      label: 'Commission'   },
   { to: '/data',            icon: Database,      label: 'Data'         },
   { to: '/claims',          icon: Receipt,       label: 'Claims'       },
@@ -71,6 +73,7 @@ const MECHANIC_PRIMARY = [
   { to: '/history',      icon: History,       label: 'Delivered'    },
   { to: '/claims',       icon: Receipt,       label: 'Claims'       },
   { to: '/reminders',    icon: ClipboardList, label: 'Instructions' },
+  { to: '/pdf-tools',    icon: Files,         label: 'PDF'          },
   { to: '/ai-assistant', icon: Bot,           label: 'AI'           },
 ];
 
@@ -80,6 +83,7 @@ const ADMIN_PRIMARY = [
   { to: '/payments',        icon: Wallet,   label: 'Payments'  },
   { to: '/claims',          icon: Receipt,  label: 'Claims'    },
   { to: '/history',         icon: History,  label: 'Delivered' },
+  { to: '/pdf-tools',       icon: Files,    label: 'PDF'       },
 ];
 
 export default function Layout() {

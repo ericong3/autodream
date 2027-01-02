@@ -1,0 +1,77 @@
+/* PDF tools and the customer's Papers box: black liquid glass, bright gold only for the main action. */
+.pt { color: #F5F5F4; }
+.pt-page { position: relative; min-height: 100%; display: flex; flex-direction: column; }
+.pt-page::before {
+  content: ""; position: absolute; inset: -16px -16px 0; pointer-events: none; z-index: 0;
+  background: radial-gradient(620px 480px at 96% 0%, rgba(234,184,32,.22), rgba(234,184,32,0) 70%), radial-gradient(560px 520px at 0% 60%, rgba(196,120,24,.16), rgba(196,120,24,0) 70%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - 200px), transparent 100%); mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - 200px), transparent 100%);
+}
+@media (min-width: 768px) { .pt-page::before { inset: -24px -24px 0; } }
+.pt-page > * { position: relative; z-index: 1; }
+.pt :is(button, a, input):focus-visible { outline: 2px solid #EAB820; outline-offset: 2px; }
+.pt button:disabled { opacity: .45; cursor: default; }
+.pt-glass {
+  border-radius: 26px; border: 1px solid rgba(255,255,255,.12); box-shadow: inset 0 1px 0 rgba(255,255,255,.20);
+  background: linear-gradient(145deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,.03) 100%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%);
+}
+.pt-head { display: flex; align-items: center; gap: 8px; margin: 4px 0 18px; }
+.pt-head h1 { margin: 0 auto 0 2px; font-size: 28px; font-weight: 400; line-height: 1.1; letter-spacing: -.02em; }
+.pt-sub { color: #A3A3A3; font-size: 13px; }
+.pt-bad { color: #F87171; font-size: 13px; }
+.pt-red { color: #F87171 !important; }
+.pt-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #4ADE80; margin-right: 12px; vertical-align: middle; }
+
+.pt-btn { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 52px; width: 100%; padding: 0 16px; border-radius: 18px; font-size: 15px; font-weight: 500; cursor: pointer; }
+.pt-gold { border: 0; color: #16120A; font-weight: 600; background: linear-gradient(180deg, #F7D24A 0%, #D9A10C 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 12px 26px -14px rgba(234,184,32,.7); }
+.pt-plain, .pt-round { color: #F5F5F4; border: 1px solid rgba(255,255,255,.14); background: linear-gradient(145deg, rgba(255,255,255,.12) 0%, rgba(255,255,255,.04) 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,.22); }
+.pt-quiet { border: 0; background: none; color: #A3A3A3; }
+.pt-round { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; min-height: 44px; padding: 0 16px; border-radius: 22px; font-size: 14px; cursor: pointer; }
+.pt-icon { flex: none; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: none; color: #A3A3A3; cursor: pointer; }
+.pt-icon:hover { color: #F87171; }
+.pt-input { width: 100%; min-height: 48px; padding: 0 16px; border-radius: 16px; border: 1px solid rgba(255,255,255,.14); background: rgba(0,0,0,.35); color: #F5F5F4; font-size: 16px; }
+
+.pt-drop { flex: 1; min-height: 420px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; }
+.pt-drop .pt-btn { max-width: 260px; }
+.pt-big { font-size: 26px; font-weight: 300; margin-bottom: 6px; }
+
+.pt-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 12px; padding-bottom: 20px; }
+@media (min-width: 768px) { .pt-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px 18px; } }
+.pt-tile { padding: 0; border: 0; background: none; text-align: center; cursor: pointer; -webkit-touch-callout: none; user-select: none; touch-action: manipulation; }
+.pt-tile.is-moving { z-index: 5; opacity: .75; cursor: grabbing; }
+.pt-sheet { display: flex; align-items: center; justify-content: center; aspect-ratio: 1 / 1.4; border-radius: 12px; overflow: hidden; color: #737373; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); }
+.pt-sheet img { width: 100%; height: 100%; object-fit: contain; transition: transform .18s ease; -webkit-user-drag: none; }
+.pt-tile.is-on .pt-sheet { box-shadow: 0 0 0 3px #EAB820; }
+.pt-num { display: block; margin-top: 7px; font-size: 13px; color: #A3A3A3; font-variant-numeric: tabular-nums; }
+.pt-tile.is-on .pt-num { color: #EAB820; font-weight: 600; }
+/* The page already keeps room for the phone's bottom menu, so the bar stops above it. */
+.pt-page > .pt-bar { position: sticky; bottom: 0; z-index: 6; display: flex; gap: 8px; margin-top: auto; padding-top: 10px; }
+.pt-bar .pt-btn { flex: 1; width: auto; padding: 0 8px; -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
+.pt-bar .pt-plain { background: rgba(30,28,24,.86); }
+@media (min-width: 768px) { .pt-page > .pt-bar { width: 440px; margin-left: auto; } }
+
+.pt-mid { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 12px; width: 100%; max-width: 420px; margin: 0 auto; }
+.pt-card { padding: 26px 22px; text-align: center; margin-bottom: 6px; }
+.pt-card .pt-input { margin-top: 16px; text-align: center; }
+.pt-count { font-size: 46px; font-weight: 300; line-height: 1.1; letter-spacing: -.03em; }
+
+.pt-list { padding: 4px 0 20px; }
+.pt-row { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 8px; padding: 13px 16px; border-radius: 18px; text-align: left; font-size: 15px; color: #F5F5F4; cursor: pointer; border: 1px solid rgba(255,255,255,.10); background: linear-gradient(145deg, rgba(255,255,255,.09), rgba(255,255,255,.03)); box-shadow: inset 0 1px 0 rgba(255,255,255,.14); }
+.pt-row.is-on { border-color: #EAB820; }
+.pt-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pt-row small, .pt-who small, .pt-paper small, .pt-lock small { display: block; font-size: 13px; color: #A3A3A3; }
+.pt-lock small.pt-bad { color: #F87171; }
+.pt-who { font-size: 18px; margin-bottom: 14px; }
+.pt-after { margin-top: 14px; }
+
+.pt-lock { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 16px 18px; margin-bottom: 16px; }
+.pt-lock label { flex: 1 1 180px; overflow-wrap: anywhere; font-size: 15px; }
+.pt-lock .pt-input { flex: 1 1 180px; width: auto; }
+
+.pt-papers { padding: 16px; }
+.pt-papers-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.pt-papers-head h3 { margin-right: auto; font-size: 17px; font-weight: 400; }
+.pt-paper { display: flex; align-items: center; gap: 6px; border-top: 1px solid rgba(255,255,255,.08); }
+.pt-paper-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 11px; padding: 11px 0; border: 0; background: none; text-align: left; font-size: 14px; cursor: pointer; }
+.pt-paper-open svg { flex: none; color: #A3A3A3; }
+.pt-paper-open span { min-width: 0; overflow-wrap: anywhere; }

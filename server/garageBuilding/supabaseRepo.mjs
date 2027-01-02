@@ -33,6 +33,13 @@ export function supabaseRepo(config) {
       if(result.error&&String(result.error.statusCode)!=='409')throw result.error;
     },
     async investorProofUrl(path) {return check(await sb.storage.from('finance-evidence').createSignedUrl(path,60)).signedUrl;},
+    async customerPaperUpload(path) {return check(await sb.storage.from('customer-papers').createSignedUploadUrl(path));},
+    async customerPaperUrl(path) {return check(await sb.storage.from('customer-papers').createSignedUrl(path,60)).signedUrl;},
+    async removeCustomerPapers(paths) {check(await sb.storage.from('customer-papers').remove(paths));},
+    async copyCustomerPaper(from,to) {
+      const r=await sb.storage.from('customer-papers').copy(from,to,{destinationBucket:'loan-documents'});
+      if(r.error&&String(r.error.statusCode)!=='409')throw r.error;
+    },
     async trackingOrders(user) {
       if(!['director','shareholder','garage_head'].includes(user.role)||!['garage','both'].includes(user.business_access))throw Error('NOT_ALLOWED');
       const rows=[];

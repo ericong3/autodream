@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Upload, Trash2, FileText, Loader2, RefreshCw, Plus } from 'lucide-react';
 import { useStore } from '../store';
@@ -6,6 +6,7 @@ import { supabase } from '../lib/supabase';
 import { Customer, LoanCase, LoanCaseDocument, LoanOrder, WorkOrderItem, BANKS } from '../types';
 import { PDFDocument } from 'pdf-lib';
 import { toast } from '../utils/toast';
+import { canUsePapers, copyPapers, listPapers, type Paper, type PaperCopy } from '../lib/customerPapers';
 
 async function compressPdf(file: File): Promise<File> {
   try {
@@ -100,6 +101,16 @@ export default function LoanSubmitModal({ customer, initialCarId, initialBanks, 
   const [reuseDocs, setReuseDocs] = useState(prevApplicantDocs.length > 0);
   const [submitting, setSubmitting] = useState(false);
   const [compressing, setCompressing] = useState(false);
+  // Papers kept on the customer: tick the ones this bank should get.
+  const [papers, setPapers] = useState<Paper[]>([]);
+  const [paperPicks, setPaperPicks] = useState<Record<string, 'applicant' | 'guarantor'>>({});
+  const mayUsePapers = canUsePapers(currentUser);
+  useEffect(() => {
+    let stop = false;
+    if (mayUsePapers) listPapers(customer.id).then(list => { if (!stop) setPapers(list); }).catch(() => undefined);
+    return () => { stop = true; };
+  }, [customer.id, mayUsePapers]);
+  const pickedPapers = papers.filter(p => paperPicks[p.id]).map(p => ({ id: p.id, type: paperPicks[p.id] }));
   const applicantRef = useRef<HTMLInputElement>(null);
   const guarantorRef = useRef<HTMLInputElement>(null);
 
@@ -107,7 +118,7 @@ export default function LoanSubmitModal({ customer, initialCarId, initialBanks, 
     ['available', 'ready', 'photo_complete', 'coming_soon'].includes(c.status) || c.id === initialCarId
   );
   const selectedBanks = Object.keys(bankPicks).filter(b => bankPicks[b] !== '');
-  const hasApplicantDocs = reuseDocs ? prevApplicantDocs.length > 0 : applicantFiles.length > 0;
+  const hasApplicantDocs = pickedPapers.some(p => p.type === 'applicant') || (reuseDocs ? prevApplicantDocs.length > 0 : applicantFiles.length > 0);
 
   function addAdditionalItem() {
     setAdditionalItems(prev => [...prev, { label: '', amount: 0 }]);
@@ -129,6 +140,15 @@ export default function LoanSubmitModal({ customer, initialCarId, initialBanks, 
     setSubmitting(true);
     try {
       const now = new Date().toISOString();
+
+      // Each bank gets its own copy of the ticked papers, made before anything is
+      // saved: if a copy fails, no half-made case is left behind.
+      const caseIds: Record<string, string> = {};
+      const paperCopies: Record<string, PaperCopy[]> = {};
+      for (const bank of selectedBanks) {
+        caseIds[bank] = crypto.randomUUID();
+        if (pickedPapers.length) paperCopies[bank] = await copyPapers(customer.id, caseIds[bank], pickedPapers);
+      }
 
       // Save loan order to customer
       const loanOrder: LoanOrder = {
@@ -162,7 +182,7 @@ export default function LoanSubmitModal({ customer, initialCarId, initialBanks, 
       for (const bank of selectedBanks) {
         const bankerId = bankPicks[bank];
         const bankerProfile = bankers.find(b => b.id === bankerId);
-        const caseId = crypto.randomUUID();
+        const caseId = caseIds[bank];
         const newCase: LoanCase = {
           id: caseId,
           customerId: customer.id,
@@ -179,6 +199,10 @@ export default function LoanSubmitModal({ customer, initialCarId, initialBanks, 
           updatedAt: now,
         };
         await addLoanCase(newCase);
+
+        for (const copy of paperCopies[bank] ?? []) {
+          await addLoanCaseDocument({ id: crypto.randomUUID(), caseId, ...copy, uploadedAt: now });
+        }
 
         if (reuseDocs && prevApplicantDocs.length > 0) {
           for (const doc of prevDocs) {
@@ -463,6 +487,28 @@ export default function LoanSubmitModal({ customer, initialCarId, initialBanks, 
                 </button>
               )}
             </div>
+
+            {papers.length > 0 && (
+              <div role="group" aria-label="Customer papers" className="rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-1">
+                {papers.map(p => (
+                  <div key={p.id} className="flex items-center gap-2 min-h-[44px] border-b border-white/5 last:border-0">
+                    <label className="flex items-center gap-2.5 flex-1 min-w-0 text-sm text-gray-200 cursor-pointer">
+                      <input type="checkbox" className="w-4 h-4 accent-[#EAB820]" checked={!!paperPicks[p.id]}
+                        onChange={e => setPaperPicks(prev => { const next = { ...prev }; if (e.target.checked) next[p.id] = 'applicant'; else delete next[p.id]; return next; })} />
+                      <span className="truncate">{p.fileName}</span>
+                    </label>
+                    {paperPicks[p.id] && (
+                      <select aria-label={`${p.fileName} goes in`} value={paperPicks[p.id]}
+                        onChange={e => setPaperPicks(prev => ({ ...prev, [p.id]: e.target.value as 'applicant' | 'guarantor' }))}
+                        className="shrink-0 rounded-lg border border-white/15 bg-black px-2 py-1.5 text-xs text-[#EAB820]">
+                        <option value="applicant">Applicant</option>
+                        <option value="guarantor">Guarantor</option>
+                      </select>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
 
             {reuseDocs && prevApplicantDocs.length > 0 ? (
               <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 px-3 py-2.5 space-y-1.5">

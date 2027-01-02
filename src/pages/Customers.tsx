@@ -22,6 +22,8 @@ import {
 import { useStore } from '../store';
 import { Customer, CashWorkOrder, LoanWorkOrder, LoanCase, WorkOrderItem, BANKS, KanbanColumn, Car as CarType } from '../types';
 import LoanSubmitModal from './LoanSubmitModal';
+import CustomerPapers from '../components/CustomerPapers';
+import { canUsePapers, isActiveCustomer } from '../lib/customerPapers';
 import LoanCaseDetail from './LoanCaseDetail';
 import Modal from '../components/Modal';
 import DeleteConfirmModal from '../components/DeleteConfirmModal';
@@ -2480,6 +2482,8 @@ const hasApproved = c.loanApplications?.some(a => a.status === 'approved');
 
                   {/* Scrollable content — Details tab */}
                   {detailTab === 'details' && <div className="flex-1 overflow-y-auto p-5 space-y-5 min-h-0 pb-20">
+
+                {canUsePapers(currentUser) && <CustomerPapers key={detailLead.id} customerId={detailLead.id} canAdd={isActiveCustomer(detailLead)} />}
 
                 {/* Loan Documents */}
                 {(() => {

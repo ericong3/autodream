@@ -26,6 +26,7 @@ import {
   Receipt,
   PiggyBank,
   Landmark,
+  Files,
 } from 'lucide-react';
 import { useStore } from '../store';
 import './nav.css';
@@ -66,6 +67,7 @@ const salesGroupItems: NavItem[] = [
   { to: '/garage-referrals', icon: Banknote, label: 'Garage referrals' },
   { to: '/loan-calculator', icon: Calculator, label: 'Loan Calculator' },
   { to: '/car-compare', icon: GitCompare, label: 'Car Compare' },
+  { to: '/pdf-tools', icon: Files, label: 'PDF tools' },
   { to: '/calendar', icon: CalendarDays, label: 'Calendar' },
 ];
 
@@ -77,6 +79,7 @@ const salespersonItems: NavItem[] = [
   { to: '/quotations', icon: FileText, label: 'Quotations' },
   { to: '/loan-calculator', icon: Calculator, label: 'Loan Calculator' },
   { to: '/car-compare', icon: GitCompare, label: 'Car Compare' },
+  { to: '/pdf-tools', icon: Files, label: 'PDF tools' },
   { to: '/calendar', icon: CalendarDays, label: 'Calendar' },
   { to: '/data', icon: Database, label: 'Bankers' },
   { to: '/history', icon: History, label: 'Delivered' },
@@ -89,6 +92,7 @@ const mechanicItems: NavItem[] = [
   { to: '/inventory', icon: Car, label: 'Inventory' },
   { to: '/history', icon: History, label: 'Delivered' },
   { to: '/claims', icon: Receipt, label: 'Claims' },
+  { to: '/pdf-tools', icon: Files, label: 'PDF tools' },
   { to: '/reminders', icon: ClipboardList, label: 'Instructions' },
   { to: '/ai-assistant', icon: Bot, label: 'AI Assistant' },
 ];
@@ -104,6 +108,7 @@ const adminItems: NavItem[] = [
   { to: '/data',            icon: Database,        label: 'Register Merchant' },
   { to: '/payments',        icon: Wallet,          label: 'Payments'  },
   { to: '/claims',          icon: Receipt,         label: 'Claims'    },
+  { to: '/pdf-tools', icon: Files, label: 'PDF tools' },
   { to: '/history',         icon: History,         label: 'Delivered' },
   { to: '/reminders',       icon: ClipboardList,   label: 'Instructions' },
   { to: '/ai-assistant',    icon: Bot,             label: 'AI Assistant' },
